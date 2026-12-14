@@ -1,0 +1,1469 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Room, Team10pSide } from '../engine/types';
+import {
+  buildRoomEventsUrl,
+  checkServerHealth,
+  consumeRemoteIngest,
+  createRemoteRoom,
+  deleteRemoteRoom,
+  fetchDownloadsManifest,
+  fetchLobbyTables,
+  fetchNetworkInfo,
+  fetchRemoteRoom,
+  joinRemoteSeat,
+  normalizeBaseUrl,
+  parseJoinParamsFromSearch,
+  pushRemoteRoom,
+  updateRemoteTableMeta,
+  verifyRoomPin,
+} from './syncClient';
+import {
+  DownloadArtifactInfo,
+  LiveTelemetryPayload,
+  LobbyStats,
+  LobbyTableSummary,
+  MatchIngestPayload,
+  RecentCloudTable,
+  RemoteRoomSnapshot,
+  SyncConflictInfo,
+  SyncConnectionStatus,
+  SyncNetworkInfo,
+  SyncParticipant,
+  SyncRole,
+  SyncServerHealth,
+  TableStatus,
+  TableVisibility,
+} from './types';
+
+const RECENT_TABLES_KEY = 'hex_aram_recent_cloud_tables_v1';
+const HOST_TOKENS_KEY = 'hex_aram_host_tokens_v1';
+
+function loadHostToken(roomCode: string): string {
+  if (typeof window === 'undefined' || !roomCode) return '';
+  try {
+    const raw = window.localStorage.getItem(HOST_TOKENS_KEY);
+    if (!raw) return '';
+    const map = JSON.parse(raw) as Record<string, string>;
+    return typeof map?.[roomCode] === 'string' ? map[roomCode] : '';
+  } catch {
+    return '';
+  }
+}
+
+function saveHostToken(roomCode: string, token: string) {
+  if (typeof window === 'undefined' || !roomCode || !token) return;
+  try {
+    const raw = window.localStorage.getItem(HOST_TOKENS_KEY);
+    const map: Record<string, string> = raw ? (JSON.parse(raw) as Record<string, string>) : {};
+    map[roomCode] = token;
+    // Keep at most 30 recent host tokens
+    const keys = Object.keys(map);
+    if (keys.length > 30) {
+      for (const k of keys.slice(0, keys.length - 30)) {
+        delete map[k];
+      }
+    }
+    window.localStorage.setItem(HOST_TOKENS_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function removeHostToken(roomCode: string) {
+  if (typeof window === 'undefined' || !roomCode) return;
+  try {
+    const raw = window.localStorage.getItem(HOST_TOKENS_KEY);
+    if (!raw) return;
+    const map = JSON.parse(raw) as Record<string, string>;
+    delete map[roomCode];
+    window.localStorage.setItem(HOST_TOKENS_KEY, JSON.stringify(map));
+  } catch {
+    // ignore
+  }
+}
+
+function createSessionClientId(): string {
+  if (typeof window !== 'undefined') {
+    try {
+      const existing = window.sessionStorage.getItem('hex_aram_sync_client_id');
+      if (existing) return existing;
+      const fresh = `dev_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+      window.sessionStorage.setItem('hex_aram_sync_client_id', fresh);
+      return fresh;
+    } catch {
+      // Ignore storage access errors
+    }
+  }
+  return `dev_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
+function getDefaultNickname(): string {
+  if (typeof window !== 'undefined') {
+    try {
+      const saved = window.localStorage.getItem('hex_aram_sync_nickname');
+      if (saved && saved.trim()) return saved.trim();
+    } catch {
+      // Ignore
+    }
+    const ua = window.navigator?.userAgent || '';
+    if (/Mobile|Android|iPhone|iPad/i.test(ua)) return '手机玩家';
+    // Remote teammates arriving via ?join=CODE should not collide with host default '桌长'
+    if (parseJoinParamsFromSearch(window.location.search)) return '队友';
+  }
+  return '桌长';
+}
+
+function loadRecentTables(): RecentCloudTable[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(RECENT_TABLES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item) =>
+          item &&
+          typeof item.roomCode === 'string' &&
+          typeof item.name === 'string'
+      )
+      .slice(0, 12);
+  } catch {
+    return [];
+  }
+}
+
+function saveRecentTables(list: RecentCloudTable[]) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(RECENT_TABLES_KEY, JSON.stringify(list.slice(0, 12)));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function syncBrowserUrlWithSession(
+  sess: { roomCode: string; role: SyncRole; serverBaseUrl: string } | null
+) {
+  if (typeof window === 'undefined' || !window.history?.replaceState) return;
+  try {
+    const url = new URL(window.location.href);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
+    if (sess) {
+      url.searchParams.set('join', sess.roomCode);
+      if (sess.role === 'viewer') {
+        url.searchParams.set('mode', 'view');
+      } else {
+        url.searchParams.delete('mode');
+      }
+      if (sess.serverBaseUrl) {
+        url.searchParams.set('syncServer', sess.serverBaseUrl);
+      } else {
+        url.searchParams.delete('syncServer');
+      }
+    } else {
+      url.searchParams.delete('join');
+      url.searchParams.delete('mode');
+      url.searchParams.delete('syncServer');
+    }
+    window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+  } catch {
+    // ignore history errors in sandboxed iframes
+  }
+}
+
+export interface LiveSyncSessionInfo {
+  roomCode: string;
+  localRoomId: string;
+  serverBaseUrl: string;
+  role: SyncRole;
+  hasPin: boolean;
+  pin: string;
+  hostToken?: string;
+  version: number;
+  visibility?: TableVisibility;
+  status?: TableStatus;
+  settledAt?: string | null;
+  hostNickname?: string;
+  maxSeats?: number;
+}
+
+export interface UseLiveRoomSyncOptions {
+  activeRoom: Room;
+  onApplyRemoteRoom: (room: Room, options?: { select?: boolean }) => void;
+  onNotify?: (message: string) => void;
+  onAutoJoinSuccess?: (info: { roomCode: string; status: TableStatus; role: SyncRole }) => void;
+}
+
+export function useLiveRoomSync({
+  activeRoom,
+  onApplyRemoteRoom,
+  onNotify,
+  onAutoJoinSuccess,
+}: UseLiveRoomSyncOptions) {
+  const [clientId] = useState<string>(() => createSessionClientId());
+  const [nickname, setNicknameState] = useState<string>(() => getDefaultNickname());
+  const [serverBaseUrl, setServerBaseUrl] = useState<string>('');
+  const [serverOnline, setServerOnline] = useState<boolean | null>(null);
+  const [serverHealth, setServerHealth] = useState<SyncServerHealth | null>(null);
+  const [networkInfo, setNetworkInfo] = useState<SyncNetworkInfo | null>(null);
+
+  const [lobbyTables, setLobbyTables] = useState<LobbyTableSummary[]>([]);
+  const [lobbyStats, setLobbyStats] = useState<LobbyStats | null>(null);
+  const [lobbyLoading, setLobbyLoading] = useState<boolean>(false);
+  const [recentTables, setRecentTables] = useState<RecentCloudTable[]>(() =>
+    loadRecentTables()
+  );
+
+  const [session, setSession] = useState<LiveSyncSessionInfo | null>(null);
+  const [status, setStatus] = useState<SyncConnectionStatus>('offline');
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [participants, setParticipants] = useState<SyncParticipant[]>([]);
+  const [pendingIngests, setPendingIngests] = useState<MatchIngestPayload[]>([]);
+  const [liveTelemetry, setLiveTelemetry] = useState<LiveTelemetryPayload | null>(null);
+  const [downloadArtifacts, setDownloadArtifacts] = useState<DownloadArtifactInfo[]>([]);
+  const [conflict, setConflict] = useState<SyncConflictInfo | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+
+  // Refs for echo suppression, conflict protection & serialized pushing
+  const sessionRef = useRef<LiveSyncSessionInfo | null>(null);
+  const statusRef = useRef<SyncConnectionStatus>('offline');
+  const activeRoomRef = useRef<Room>(activeRoom);
+  const hasReceivedInitialSnapshotRef = useRef<boolean>(false);
+  const lastSyncedRoomJsonRef = useRef<string>('');
+  const pushInFlightRef = useRef<boolean>(false);
+  const pendingRoomToPushRef = useRef<Room | null>(null);
+  const pushDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const eventSourceRef = useRef<EventSource | null>(null);
+  const opSeqRef = useRef<number>(0);
+  const nicknameRef = useRef<string>(nickname);
+  const onApplyRemoteRoomRef = useRef(onApplyRemoteRoom);
+  const onNotifyRef = useRef(onNotify);
+  const onAutoJoinSuccessRef = useRef(onAutoJoinSuccess);
+
+  useEffect(() => {
+    sessionRef.current = session;
+  }, [session]);
+
+  useEffect(() => {
+    statusRef.current = status;
+  }, [status]);
+
+  useEffect(() => {
+    activeRoomRef.current = activeRoom;
+  }, [activeRoom]);
+
+  useEffect(() => {
+    nicknameRef.current = nickname;
+  }, [nickname]);
+
+  useEffect(() => {
+    onApplyRemoteRoomRef.current = onApplyRemoteRoom;
+    onNotifyRef.current = onNotify;
+    onAutoJoinSuccessRef.current = onAutoJoinSuccess;
+  }, [onApplyRemoteRoom, onNotify, onAutoJoinSuccess]);
+
+  const setStatusSynced = useCallback((next: SyncConnectionStatus) => {
+    statusRef.current = next;
+    setStatus(next);
+  }, []);
+
+  const updateSessionRefAndState = useCallback(
+    (updater: (prev: LiveSyncSessionInfo | null) => LiveSyncSessionInfo | null) => {
+      const next = updater(sessionRef.current);
+      sessionRef.current = next;
+      setSession(next);
+    },
+    []
+  );
+
+  const recordRecentTable = useCallback((entry: RecentCloudTable) => {
+    setRecentTables((prev) => {
+      const filtered = prev.filter((item) => item.roomCode !== entry.roomCode);
+      const next = [entry, ...filtered].slice(0, 12);
+      saveRecentTables(next);
+      return next;
+    });
+  }, []);
+
+  const removeRecentTable = useCallback((roomCode: string) => {
+    setRecentTables((prev) => {
+      const next = prev.filter((item) => item.roomCode !== roomCode);
+      saveRecentTables(next);
+      return next;
+    });
+  }, []);
+
+  const setNickname = useCallback((next: string) => {
+    const clean = next.slice(0, 24);
+    setNicknameState(clean);
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem('hex_aram_sync_nickname', clean);
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
+
+  const refreshLobby = useCallback(
+    async (opts?: { baseUrl?: string; status?: 'open' | 'settled' | 'all'; q?: string }) => {
+      const base = normalizeBaseUrl(
+        opts?.baseUrl !== undefined ? opts.baseUrl : serverBaseUrl
+      );
+      setLobbyLoading(true);
+      const res = await fetchLobbyTables(base, {
+        status: opts?.status,
+        q: opts?.q,
+      });
+      setLobbyLoading(false);
+      if (res.ok) {
+        setLobbyTables(res.data.tables || []);
+        setLobbyStats(res.data.stats || null);
+        return true;
+      }
+      return false;
+    },
+    [serverBaseUrl]
+  );
+
+  const probeServer = useCallback(
+    async (customBase?: string) => {
+      const base = normalizeBaseUrl(
+        customBase !== undefined ? customBase : serverBaseUrl
+      );
+      const res = await checkServerHealth(base);
+      if (res.online) {
+        setServerOnline(true);
+        setServerHealth(res.health);
+        const [net, downloads] = await Promise.all([
+          fetchNetworkInfo(base),
+          fetchDownloadsManifest(base),
+          refreshLobby({ baseUrl: base }),
+        ]);
+        setNetworkInfo(net);
+        setDownloadArtifacts(downloads);
+        return true;
+      }
+      setServerOnline(false);
+      setServerHealth(null);
+      return false;
+    },
+    [refreshLobby, serverBaseUrl]
+  );
+
+  const clearPendingPushes = useCallback(() => {
+    if (pushDebounceRef.current) {
+      clearTimeout(pushDebounceRef.current);
+      pushDebounceRef.current = null;
+    }
+    pendingRoomToPushRef.current = null;
+  }, []);
+
+  const disconnect = useCallback(() => {
+    opSeqRef.current += 1;
+    clearPendingPushes();
+    if (eventSourceRef.current) {
+      eventSourceRef.current.close();
+      eventSourceRef.current = null;
+    }
+    sessionRef.current = null;
+    statusRef.current = 'offline';
+    hasReceivedInitialSnapshotRef.current = false;
+    pushInFlightRef.current = false;
+    setSession(null);
+    setStatus('offline');
+    setParticipants([]);
+    setPendingIngests([]);
+    setLiveTelemetry(null);
+    setConflict(null);
+    setErrorMessage(null);
+    syncBrowserUrlWithSession(null);
+  }, [clearPendingPushes]);
+
+  const openSseStream = useCallback(
+    (sess: LiveSyncSessionInfo, options?: { selectOnSnapshot?: boolean }) => {
+      if (typeof EventSource === 'undefined') {
+        setStatusSynced('connected');
+        return;
+      }
+      if (eventSourceRef.current) {
+        eventSourceRef.current.close();
+        eventSourceRef.current = null;
+      }
+
+      hasReceivedInitialSnapshotRef.current = !options?.selectOnSnapshot;
+
+      const url = buildRoomEventsUrl(sess.serverBaseUrl, sess.roomCode, {
+        clientId,
+        nickname: nicknameRef.current.trim() || '队友',
+        role: sess.role,
+      });
+
+      const es = new EventSource(url);
+      eventSourceRef.current = es;
+
+      const hasUnpushedLocalEdits = (incomingRoomJson: string): boolean => {
+        const curSess = sessionRef.current;
+        if (!curSess || curSess.role !== 'editor' || curSess.status === 'settled') {
+          return false;
+        }
+        const curRoom = activeRoomRef.current;
+        if (curRoom.id !== curSess.localRoomId) return false;
+        const localJson = JSON.stringify(curRoom);
+        return (
+          localJson !== lastSyncedRoomJsonRef.current &&
+          localJson !== incomingRoomJson
+        );
+      };
+
+      es.addEventListener('open', () => {
+        if (statusRef.current !== 'conflict') {
+          setStatusSynced('connected');
+        }
+        setErrorMessage(null);
+      });
+
+      es.addEventListener('snapshot', (ev) => {
+        try {
+          const snap = JSON.parse((ev as MessageEvent).data) as RemoteRoomSnapshot;
+          const snapJson = JSON.stringify(snap.room);
+          setParticipants(snap.participants || []);
+          setPendingIngests(snap.pendingIngests || []);
+          setLiveTelemetry(snap.liveTelemetry ?? null);
+          setLastSyncedAt(snap.updatedAt);
+
+          const isInitialSnapshot = !hasReceivedInitialSnapshotRef.current;
+
+          if (
+            !isInitialSnapshot &&
+            (statusRef.current === 'conflict' || hasUnpushedLocalEdits(snapJson))
+          ) {
+            const conflictInfo: SyncConflictInfo = {
+              latestVersion: snap.version,
+              room: snap.room,
+              updatedAt: snap.updatedAt,
+              message: `服务器当前版本已更新至 v${snap.version}，本地存在未同步修改，请在「联机面板」中选择保留哪一方。`,
+            };
+            setConflict(conflictInfo);
+            setStatusSynced('conflict');
+            setErrorMessage(conflictInfo.message);
+            return;
+          }
+
+          lastSyncedRoomJsonRef.current = snapJson;
+          activeRoomRef.current = snap.room;
+          updateSessionRefAndState((prev) =>
+            prev && prev.roomCode === snap.roomCode
+              ? {
+                  ...prev,
+                  version: snap.version,
+                  localRoomId: snap.room.id,
+                  hasPin: snap.hasPin,
+                  visibility: snap.visibility ?? prev.visibility,
+                  status: snap.status ?? prev.status,
+                  settledAt: snap.settledAt ?? null,
+                  hostNickname: snap.hostNickname ?? prev.hostNickname,
+                  maxSeats: snap.maxSeats ?? prev.maxSeats,
+                }
+              : prev
+          );
+          setConflict(null);
+          setStatusSynced('connected');
+          hasReceivedInitialSnapshotRef.current = true;
+          onApplyRemoteRoomRef.current(
+            snap.room,
+            isInitialSnapshot ? { select: true } : undefined
+          );
+        } catch {
+          // ignore malformed SSE event
+        }
+      });
+
+      es.addEventListener('room_updated', (ev) => {
+        try {
+          const data = JSON.parse((ev as MessageEvent).data) as {
+            roomCode: string;
+            version: number;
+            updatedAt: string;
+            updatedByClientId?: string;
+            updatedByNickname?: string;
+            room: Room;
+          };
+          if (data.updatedByClientId === clientId) {
+            const incomingJson = JSON.stringify(data.room);
+            lastSyncedRoomJsonRef.current = incomingJson;
+            updateSessionRefAndState((prev) =>
+              prev && prev.roomCode === data.roomCode
+                ? { ...prev, version: Math.max(prev.version, data.version) }
+                : prev
+            );
+            setLastSyncedAt(data.updatedAt);
+            return;
+          }
+          const incomingJson = JSON.stringify(data.room);
+          setLastSyncedAt(data.updatedAt);
+
+          if (statusRef.current === 'conflict' || hasUnpushedLocalEdits(incomingJson)) {
+            const conflictInfo: SyncConflictInfo = {
+              latestVersion: data.version,
+              room: data.room,
+              updatedAt: data.updatedAt,
+              message: `队友「${data.updatedByNickname || '其他设备'}」已将本桌更新至 v${data.version}，与本地未同步修改冲突。`,
+            };
+            setConflict(conflictInfo);
+            setStatusSynced('conflict');
+            setErrorMessage(conflictInfo.message);
+            onNotifyRef.current?.(
+              `同步冲突：队友已更新至 v${data.version}，请点顶部联机按钮选择保留方案！`
+            );
+            return;
+          }
+
+          lastSyncedRoomJsonRef.current = incomingJson;
+          activeRoomRef.current = data.room;
+          updateSessionRefAndState((prev) =>
+            prev && prev.roomCode === data.roomCode
+              ? { ...prev, version: data.version, localRoomId: data.room.id }
+              : prev
+          );
+          setConflict(null);
+          setStatusSynced('connected');
+          onApplyRemoteRoomRef.current(data.room);
+          if (data.updatedByNickname) {
+            onNotifyRef.current?.(`已同步「${data.updatedByNickname}」的最新记账/入座更新`);
+          }
+        } catch {
+          // ignore
+        }
+      });
+
+      es.addEventListener('meta_updated', (ev) => {
+        try {
+          const data = JSON.parse((ev as MessageEvent).data) as {
+            roomCode: string;
+            version: number;
+            visibility: TableVisibility;
+            status: TableStatus;
+            settledAt: string | null;
+            hostNickname?: string;
+            maxSeats?: number;
+            updatedAt: string;
+          };
+          setLastSyncedAt(data.updatedAt);
+          updateSessionRefAndState((prev) =>
+            prev && prev.roomCode === data.roomCode
+              ? {
+                  ...prev,
+                  version: Math.max(prev.version, data.version),
+                  visibility: data.visibility,
+                  status: data.status,
+                  settledAt: data.settledAt,
+                  hostNickname: data.hostNickname ?? prev.hostNickname,
+                  maxSeats: data.maxSeats ?? prev.maxSeats,
+                }
+              : prev
+          );
+          if (data.status === 'settled') {
+            onNotifyRef.current?.('本桌已被标记为「已结算封账」（当前进入只读归档视图）');
+          } else {
+            onNotifyRef.current?.('本桌状态已更新，当前可继续协作记账');
+          }
+        } catch {
+          // ignore
+        }
+      });
+
+      es.addEventListener('room_closed', () => {
+        onNotifyRef.current?.('房主已解散该云端房间，已自动切回本地离线模式。');
+        disconnect();
+      });
+
+      es.addEventListener('presence', (ev) => {
+        try {
+          const data = JSON.parse((ev as MessageEvent).data) as {
+            participants: SyncParticipant[];
+          };
+          setParticipants(data.participants || []);
+        } catch {
+          // ignore
+        }
+      });
+
+      es.addEventListener('live_telemetry', (ev) => {
+        try {
+          const data = JSON.parse((ev as MessageEvent).data) as {
+            telemetry: LiveTelemetryPayload | null;
+          };
+          setLiveTelemetry(data.telemetry && data.telemetry.active ? data.telemetry : null);
+        } catch {
+          // ignore
+        }
+      });
+
+      es.addEventListener('match_ingested', (ev) => {
+        try {
+          const data = JSON.parse((ev as MessageEvent).data) as {
+            ingest: MatchIngestPayload;
+          };
+          if (data.ingest) {
+            setLiveTelemetry(null);
+            setPendingIngests((prev) =>
+              prev.some((x) => x.id === data.ingest.id)
+                ? prev
+                : [...prev, data.ingest]
+            );
+            onNotifyRef.current?.(
+              `收到客户端自动推送战绩（${data.ingest.queueName} · ${data.ingest.players.length}人），可在「快速记一局」一键填入！`
+            );
+          }
+        } catch {
+          // ignore
+        }
+      });
+
+      es.addEventListener('ingest_consumed', (ev) => {
+        try {
+          const data = JSON.parse((ev as MessageEvent).data) as { ingestId: string };
+          setPendingIngests((prev) => prev.filter((x) => x.id !== data.ingestId));
+        } catch {
+          // ignore
+        }
+      });
+
+      es.onerror = () => {
+        if (statusRef.current !== 'offline' && statusRef.current !== 'conflict') {
+          setStatusSynced('reconnecting');
+        }
+      };
+    },
+    [clientId, disconnect, setStatusSynced, updateSessionRefAndState]
+  );
+
+  const hostCurrentRoom = useCallback(
+    async (options?: {
+      room?: Room;
+      pin?: string;
+      customRoomCode?: string;
+      baseUrl?: string;
+      visibility?: TableVisibility;
+      maxSeats?: number;
+      hostNickname?: string;
+    }) => {
+      const mySeq = ++opSeqRef.current;
+      const hadActiveSession = Boolean(sessionRef.current);
+      const targetRoom = options?.room ?? activeRoomRef.current;
+      const base = normalizeBaseUrl(
+        options?.baseUrl !== undefined ? options.baseUrl : serverBaseUrl
+      );
+      if (!hadActiveSession) {
+        setServerBaseUrl(base);
+        setStatusSynced('connecting');
+        setErrorMessage(null);
+      }
+
+      const res = await createRemoteRoom(base, {
+        room: targetRoom,
+        pin: options?.pin?.trim() || undefined,
+        roomCode: options?.customRoomCode?.trim() || undefined,
+        visibility: options?.visibility ?? 'private',
+        hostNickname: (options?.hostNickname ?? nicknameRef.current).trim() || '桌长',
+        maxSeats: options?.maxSeats,
+      });
+      if (mySeq !== opSeqRef.current) {
+        return { ok: false as const, error: '操作已被新请求取代。' };
+      }
+      if (!res.ok) {
+        if (res.networkError) {
+          setServerOnline(false);
+        } else {
+          setServerOnline(true);
+        }
+        if (!hadActiveSession) {
+          setStatusSynced('error');
+          setErrorMessage(res.error);
+        }
+        return { ok: false as const, error: res.error };
+      }
+
+      clearPendingPushes();
+      if (eventSourceRef.current) {
+        eventSourceRef.current.close();
+        eventSourceRef.current = null;
+      }
+      setServerBaseUrl(base);
+      setServerOnline(true);
+      const [net, downloads] = await Promise.all([
+        fetchNetworkInfo(base),
+        fetchDownloadsManifest(base),
+      ]);
+      if (mySeq !== opSeqRef.current) {
+        return { ok: false as const, error: '操作已被新请求取代。' };
+      }
+      setNetworkInfo(net);
+      setDownloadArtifacts(downloads);
+
+      if (res.snapshot.hostToken) {
+        saveHostToken(res.snapshot.roomCode, res.snapshot.hostToken);
+      }
+      lastSyncedRoomJsonRef.current = JSON.stringify(res.snapshot.room);
+      activeRoomRef.current = res.snapshot.room;
+      const nextSess: LiveSyncSessionInfo = {
+        roomCode: res.snapshot.roomCode,
+        localRoomId: res.snapshot.room.id,
+        serverBaseUrl: base,
+        role: 'editor',
+        hasPin: res.snapshot.hasPin,
+        pin: options?.pin?.trim() || '',
+        hostToken: res.snapshot.hostToken || undefined,
+        version: res.snapshot.version,
+        visibility: res.snapshot.visibility ?? options?.visibility ?? 'private',
+        status: res.snapshot.status ?? 'open',
+        settledAt: res.snapshot.settledAt ?? null,
+        hostNickname: res.snapshot.hostNickname ?? nicknameRef.current,
+        maxSeats: res.snapshot.maxSeats ?? options?.maxSeats ?? 5,
+      };
+      sessionRef.current = nextSess;
+      setSession(nextSess);
+      setParticipants(res.snapshot.participants);
+      setPendingIngests(res.snapshot.pendingIngests);
+      setLiveTelemetry(res.snapshot.liveTelemetry ?? null);
+      setLastSyncedAt(res.snapshot.updatedAt);
+      setConflict(null);
+      setErrorMessage(null);
+      syncBrowserUrlWithSession(nextSess);
+      recordRecentTable({
+        roomCode: nextSess.roomCode,
+        name: res.snapshot.room.name,
+        role: 'editor',
+        serverBaseUrl: base,
+        status: nextSess.status ?? 'open',
+        lastJoinedAt: new Date().toISOString(),
+      });
+      openSseStream(nextSess, { selectOnSnapshot: false });
+      void refreshLobby({ baseUrl: base });
+      onNotifyRef.current?.(`云端开桌成功！房号 ${nextSess.roomCode}，发链接给各地队友即可上桌`);
+      return { ok: true as const, roomCode: nextSess.roomCode };
+    },
+    [
+      clearPendingPushes,
+      openSseStream,
+      recordRecentTable,
+      refreshLobby,
+      serverBaseUrl,
+      setStatusSynced,
+    ]
+  );
+
+  const joinRoom = useCallback(
+    async (options: {
+      roomCode: string;
+      role?: SyncRole;
+      pin?: string;
+      baseUrl?: string;
+    }) => {
+      const cleanCode = options.roomCode.trim().toUpperCase();
+      if (!cleanCode) {
+        return { ok: false as const, error: '请输入房间码。' };
+      }
+      const mySeq = ++opSeqRef.current;
+      const hadActiveSession = Boolean(sessionRef.current);
+      const base = normalizeBaseUrl(
+        options.baseUrl !== undefined ? options.baseUrl : serverBaseUrl
+      );
+      if (!hadActiveSession) {
+        setServerBaseUrl(base);
+        setStatusSynced('connecting');
+        setErrorMessage(null);
+      }
+
+      const res = await fetchRemoteRoom(base, cleanCode);
+      if (mySeq !== opSeqRef.current) {
+        return { ok: false as const, error: '操作已被新请求取代。' };
+      }
+      if (!res.ok) {
+        if (res.networkError) {
+          setServerOnline(false);
+        } else {
+          setServerOnline(true);
+        }
+        if (!hadActiveSession) {
+          setStatusSynced('error');
+          setErrorMessage(res.error);
+        }
+        return { ok: false as const, error: res.error };
+      }
+
+      clearPendingPushes();
+      if (eventSourceRef.current) {
+        eventSourceRef.current.close();
+        eventSourceRef.current = null;
+      }
+      setServerBaseUrl(base);
+      setServerOnline(true);
+      const [net, downloads] = await Promise.all([
+        fetchNetworkInfo(base),
+        fetchDownloadsManifest(base),
+      ]);
+      if (mySeq !== opSeqRef.current) {
+        return { ok: false as const, error: '操作已被新请求取代。' };
+      }
+      setNetworkInfo(net);
+      setDownloadArtifacts(downloads);
+
+      lastSyncedRoomJsonRef.current = JSON.stringify(res.snapshot.room);
+      activeRoomRef.current = res.snapshot.room;
+      onApplyRemoteRoomRef.current(res.snapshot.room, { select: true });
+
+      const tableStatus: TableStatus = res.snapshot.status ?? 'open';
+      const savedHostToken = loadHostToken(res.snapshot.roomCode);
+      const nextSess: LiveSyncSessionInfo = {
+        roomCode: res.snapshot.roomCode,
+        localRoomId: res.snapshot.room.id,
+        serverBaseUrl: base,
+        role: options.role ?? 'editor',
+        hasPin: res.snapshot.hasPin,
+        pin: options.pin?.trim() || '',
+        hostToken: savedHostToken || undefined,
+        version: res.snapshot.version,
+        visibility: res.snapshot.visibility ?? 'private',
+        status: tableStatus,
+        settledAt: res.snapshot.settledAt ?? null,
+        hostNickname: res.snapshot.hostNickname ?? '',
+        maxSeats: res.snapshot.maxSeats ?? Math.max(5, res.snapshot.room.players.length),
+      };
+      sessionRef.current = nextSess;
+      setSession(nextSess);
+      setParticipants(res.snapshot.participants);
+      setPendingIngests(res.snapshot.pendingIngests);
+      setLiveTelemetry(res.snapshot.liveTelemetry ?? null);
+      setLastSyncedAt(res.snapshot.updatedAt);
+      setConflict(null);
+      setErrorMessage(null);
+      syncBrowserUrlWithSession(nextSess);
+      recordRecentTable({
+        roomCode: nextSess.roomCode,
+        name: res.snapshot.room.name,
+        role: nextSess.role,
+        serverBaseUrl: base,
+        status: tableStatus,
+        lastJoinedAt: new Date().toISOString(),
+      });
+      openSseStream(nextSess, { selectOnSnapshot: true });
+      void refreshLobby({ baseUrl: base });
+
+      if (tableStatus === 'settled') {
+        onNotifyRef.current?.(
+          `已进入云端桌 ${nextSess.roomCode}（本桌已结算封账，可查看最终账单与转账方案）`
+        );
+      } else if (nextSess.hasPin && nextSess.role === 'editor' && !nextSess.pin) {
+        onNotifyRef.current?.(
+          `已加入房间 ${nextSess.roomCode}（请在下方输入编辑口令 PIN 解锁协作）`
+        );
+      } else {
+        onNotifyRef.current?.(
+          `已加入云端桌 ${nextSess.roomCode}（${
+            nextSess.role === 'viewer' ? '只读观战' : '协作同录'
+          }）`
+        );
+      }
+      return {
+        ok: true as const,
+        roomCode: nextSess.roomCode,
+        status: tableStatus,
+        role: nextSess.role,
+      };
+    },
+    [
+      clearPendingPushes,
+      openSseStream,
+      recordRecentTable,
+      refreshLobby,
+      serverBaseUrl,
+      setStatusSynced,
+    ]
+  );
+
+  const joinSeat = useCallback(
+    async (payload: {
+      name: string;
+      role?: 'player' | 'spectator';
+      team10p?: Team10pSide;
+      replacePlayerId?: string;
+      pin?: string;
+    }): Promise<{ ok: true; alreadySeated: boolean } | { ok: false; error: string }> => {
+      const currentSess = sessionRef.current;
+      if (!currentSess) return { ok: false, error: '当前未加入云端房间。' };
+      const effectivePin = payload.pin?.trim() || currentSess.pin || undefined;
+      const res = await joinRemoteSeat(currentSess.serverBaseUrl, currentSess.roomCode, {
+        ...payload,
+        clientId,
+        nickname: nicknameRef.current.trim() || payload.name.trim(),
+        pin: effectivePin,
+      });
+      if (!res.ok) {
+        setErrorMessage(res.error);
+        onNotifyRef.current?.(`入座失败：${res.error}`);
+        return { ok: false, error: res.error };
+      }
+      lastSyncedRoomJsonRef.current = JSON.stringify(res.room);
+      activeRoomRef.current = res.room;
+      updateSessionRefAndState((prev) =>
+        prev && prev.roomCode === currentSess.roomCode
+          ? {
+              ...prev,
+              version: Math.max(prev.version, res.version),
+              ...(effectivePin && !prev.pin ? { pin: effectivePin } : {}),
+            }
+          : prev
+      );
+      setLastSyncedAt(res.updatedAt);
+      setErrorMessage(null);
+      if (statusRef.current === 'error') {
+        setStatusSynced('connected');
+      }
+      onApplyRemoteRoomRef.current(res.room);
+      onNotifyRef.current?.(
+        res.alreadySeated
+          ? `「${res.player.name}」已在桌内座位上`
+          : `已成功报名入座：「${res.player.name}」`
+      );
+      return { ok: true, alreadySeated: res.alreadySeated };
+    },
+    [clientId, setStatusSynced, updateSessionRefAndState]
+  );
+
+  const updateTableMeta = useCallback(
+    async (patch: {
+      status?: TableStatus;
+      visibility?: TableVisibility;
+      maxSeats?: number;
+    }): Promise<{ ok: true } | { ok: false; error: string }> => {
+      const currentSess = sessionRef.current;
+      if (!currentSess) return { ok: false, error: '当前未加入云端房间。' };
+      if (currentSess.hasPin && !currentSess.pin && !currentSess.hostToken) {
+        const msg = '请先输入编辑口令 PIN 验证后再修改房间状态。';
+        setErrorMessage(msg);
+        onNotifyRef.current?.(`操作失败：${msg}`);
+        return { ok: false, error: msg };
+      }
+      const res = await updateRemoteTableMeta(
+        currentSess.serverBaseUrl,
+        currentSess.roomCode,
+        {
+          ...patch,
+          pin: currentSess.pin || undefined,
+          hostToken: currentSess.hostToken || undefined,
+        }
+      );
+      if (!res.ok) {
+        setErrorMessage(res.error);
+        onNotifyRef.current?.(`操作失败：${res.error}`);
+        return { ok: false, error: res.error };
+      }
+      const snap = res.snapshot;
+      const nextStatus: TableStatus = snap.status ?? currentSess.status ?? 'open';
+      updateSessionRefAndState((prev) =>
+        prev && prev.roomCode === currentSess.roomCode
+          ? {
+              ...prev,
+              version: Math.max(prev.version, snap.version),
+              visibility: snap.visibility ?? prev.visibility,
+              status: nextStatus,
+              settledAt: snap.settledAt ?? null,
+              maxSeats: snap.maxSeats ?? prev.maxSeats,
+            }
+          : prev
+      );
+      setLastSyncedAt(snap.updatedAt);
+      setErrorMessage(null);
+      recordRecentTable({
+        roomCode: currentSess.roomCode,
+        name: snap.room.name,
+        role: currentSess.role,
+        serverBaseUrl: currentSess.serverBaseUrl,
+        status: nextStatus,
+        lastJoinedAt: new Date().toISOString(),
+      });
+      void refreshLobby({ baseUrl: currentSess.serverBaseUrl });
+      if (patch.status === 'settled') {
+        onNotifyRef.current?.('本桌已标记「结算封账」，账本已锁定为最终只读统计视图！');
+      } else if (patch.status === 'open') {
+        onNotifyRef.current?.('已重新开启本桌记账！');
+      } else if (patch.visibility === 'public') {
+        onNotifyRef.current?.('本桌已设为「大厅公开」，同群好友可在大厅直接点进');
+      } else if (patch.visibility === 'private') {
+        onNotifyRef.current?.('本桌已设为「私密桌」，仅凭房号或邀请链接可进入');
+      }
+      return { ok: true };
+    },
+    [recordRecentTable, refreshLobby, updateSessionRefAndState]
+  );
+
+  const executePush = useCallback(
+    async (roomToPush: Room, force: boolean = false) => {
+      if (pushInFlightRef.current && !force) {
+        pendingRoomToPushRef.current = roomToPush;
+        return;
+      }
+
+      let currentRoom: Room | null = roomToPush;
+      let currentForce = force;
+
+      pushInFlightRef.current = true;
+      try {
+        while (currentRoom) {
+          const currentSess = sessionRef.current;
+          if (!currentSess || currentSess.role !== 'editor') return;
+          if (currentSess.status === 'settled') return;
+          if (currentSess.hasPin && !currentSess.pin) return;
+          if (currentRoom.id !== currentSess.localRoomId) return;
+
+          const serialized = JSON.stringify(currentRoom);
+          if (!currentForce && serialized === lastSyncedRoomJsonRef.current) {
+            return;
+          }
+
+          const result = await pushRemoteRoom(
+            currentSess.serverBaseUrl,
+            currentSess.roomCode,
+            {
+              room: currentRoom,
+              baseVersion: currentSess.version,
+              clientId,
+              nickname: nicknameRef.current.trim() || '队友',
+              pin: currentSess.pin || undefined,
+              force: currentForce,
+            }
+          );
+
+          if (result.ok) {
+            lastSyncedRoomJsonRef.current = serialized;
+            updateSessionRefAndState((prev) =>
+              prev && prev.roomCode === currentSess.roomCode
+                ? { ...prev, version: result.version }
+                : prev
+            );
+            setLastSyncedAt(result.updatedAt);
+            setConflict(null);
+            setErrorMessage(null);
+            setStatusSynced('connected');
+
+            const queued = pendingRoomToPushRef.current;
+            pendingRoomToPushRef.current = null;
+            if (queued && JSON.stringify(queued) !== serialized) {
+              currentRoom = queued;
+              currentForce = false;
+            } else {
+              currentRoom = null;
+            }
+          } else if (result.kind === 'conflict') {
+            pendingRoomToPushRef.current = null;
+            setConflict(result.conflict);
+            setStatusSynced('conflict');
+            setErrorMessage(result.conflict.message);
+            onNotifyRef.current?.(
+              `同步版本冲突（服务器 v${result.conflict.latestVersion}），请点击顶部联机按钮处理！`
+            );
+            return;
+          } else if (result.kind === 'locked') {
+            pendingRoomToPushRef.current = null;
+            updateSessionRefAndState((prev) =>
+              prev && prev.roomCode === currentSess.roomCode
+                ? { ...prev, status: 'settled' }
+                : prev
+            );
+            setErrorMessage(result.error);
+            onNotifyRef.current?.(result.error);
+            return;
+          } else if (result.kind === 'forbidden') {
+            pendingRoomToPushRef.current = null;
+            setStatusSynced('error');
+            setErrorMessage(result.error);
+            onNotifyRef.current?.(
+              `同步被拒：${result.error}（请点击顶部联机按钮输入正确 PIN 口令）`
+            );
+            return;
+          } else {
+            pendingRoomToPushRef.current = null;
+            setStatusSynced('error');
+            setErrorMessage(result.error);
+            onNotifyRef.current?.(`同步失败：${result.error}`);
+            return;
+          }
+        }
+      } finally {
+        pushInFlightRef.current = false;
+      }
+    },
+    [clientId, setStatusSynced, updateSessionRefAndState]
+  );
+
+  // Automatically push local changes when connected as editor on an open synced room
+  useEffect(() => {
+    if (!session || session.role !== 'editor' || session.status === 'settled') return;
+    if (session.hasPin && !session.pin) return;
+    if (activeRoom.id !== session.localRoomId) return;
+    if (status === 'conflict' || status === 'error') return;
+
+    const serialized = JSON.stringify(activeRoom);
+    if (serialized === lastSyncedRoomJsonRef.current) return;
+
+    if (pushDebounceRef.current) {
+      clearTimeout(pushDebounceRef.current);
+    }
+    pushDebounceRef.current = setTimeout(() => {
+      void executePush(activeRoom, false);
+    }, 150);
+
+    return () => {
+      if (pushDebounceRef.current) {
+        clearTimeout(pushDebounceRef.current);
+      }
+    };
+  }, [activeRoom, executePush, session, status]);
+
+  const resolveConflictKeepRemote = useCallback(() => {
+    if (!conflict || !sessionRef.current) return;
+    lastSyncedRoomJsonRef.current = JSON.stringify(conflict.room);
+    activeRoomRef.current = conflict.room;
+    updateSessionRefAndState((prev) =>
+      prev ? { ...prev, version: conflict.latestVersion } : prev
+    );
+    onApplyRemoteRoomRef.current(conflict.room, { select: true });
+    setConflict(null);
+    setErrorMessage(null);
+    setStatusSynced('connected');
+    onNotifyRef.current?.('已拉取服务器最新版本并解除冲突');
+  }, [conflict, setStatusSynced, updateSessionRefAndState]);
+
+  const resolveConflictForceLocal = useCallback(async () => {
+    if (!sessionRef.current) return;
+    await executePush(activeRoom, true);
+  }, [activeRoom, executePush]);
+
+  const updateSessionPin = useCallback(
+    (nextPin: string) => {
+      updateSessionRefAndState((prev) =>
+        prev ? { ...prev, pin: nextPin.trim() } : prev
+      );
+    },
+    [updateSessionRefAndState]
+  );
+
+  const verifyAndSetSessionPin = useCallback(
+    async (candidatePin: string): Promise<{ ok: boolean; error?: string }> => {
+      const currentSess = sessionRef.current;
+      if (!currentSess) return { ok: false, error: '当前未加入联机房间。' };
+      const cleanPin = candidatePin.trim();
+      const check = await verifyRoomPin(
+        currentSess.serverBaseUrl,
+        currentSess.roomCode,
+        cleanPin
+      );
+      if (!check.ok) {
+        setErrorMessage(check.error);
+        return { ok: false, error: check.error };
+      }
+      updateSessionRefAndState((prev) =>
+        prev ? { ...prev, pin: cleanPin } : prev
+      );
+      setErrorMessage(null);
+      if (statusRef.current === 'error') {
+        setStatusSynced('connected');
+      }
+      if (
+        currentSess.role === 'editor' &&
+        currentSess.status !== 'settled' &&
+        activeRoomRef.current.id === currentSess.localRoomId &&
+        JSON.stringify(activeRoomRef.current) !== lastSyncedRoomJsonRef.current
+      ) {
+        await executePush(activeRoomRef.current, false);
+      }
+      onNotifyRef.current?.('编辑口令验证通过，已恢复实时协作同步！');
+      return { ok: true };
+    },
+    [executePush, setStatusSynced, updateSessionRefAndState]
+  );
+
+  const retryPushSync = useCallback(async () => {
+    if (!sessionRef.current) return;
+    setErrorMessage(null);
+    setStatusSynced('connected');
+    await executePush(activeRoomRef.current, false);
+  }, [executePush, setStatusSynced]);
+
+  const commitNickname = useCallback(() => {
+    const currentSess = sessionRef.current;
+    if (!currentSess) return;
+    openSseStream(currentSess, { selectOnSnapshot: false });
+  }, [openSseStream]);
+
+  const switchSessionRole = useCallback(
+    (nextRole: SyncRole) => {
+      if (!sessionRef.current) return;
+      const updated: LiveSyncSessionInfo = {
+        ...sessionRef.current,
+        role: nextRole,
+      };
+      sessionRef.current = updated;
+      setSession(updated);
+      syncBrowserUrlWithSession(updated);
+      openSseStream(updated, { selectOnSnapshot: false });
+    },
+    [openSseStream]
+  );
+
+  const dismissPendingIngest = useCallback(async (ingestId: string) => {
+    setPendingIngests((prev) => prev.filter((x) => x.id !== ingestId));
+    const currentSess = sessionRef.current;
+    if (currentSess) {
+      await consumeRemoteIngest(
+        currentSess.serverBaseUrl,
+        currentSess.roomCode,
+        ingestId,
+        currentSess.pin || undefined
+      );
+    }
+  }, []);
+
+  const deleteCurrentRoom = useCallback(async (): Promise<
+    { ok: true } | { ok: false; error: string }
+  > => {
+    const currentSess = sessionRef.current;
+    if (!currentSess) return { ok: false, error: '当前未加入云端房间。' };
+    const res = await deleteRemoteRoom(
+      currentSess.serverBaseUrl,
+      currentSess.roomCode,
+      currentSess.pin || undefined,
+      currentSess.hostToken || undefined
+    );
+    if (!res.ok) {
+      setErrorMessage(res.error);
+      onNotifyRef.current?.(`解散失败：${res.error}`);
+      return { ok: false, error: res.error };
+    }
+    const deletedCode = currentSess.roomCode;
+    const base = currentSess.serverBaseUrl;
+    removeHostToken(deletedCode);
+    removeRecentTable(deletedCode);
+    disconnect();
+    void refreshLobby({ baseUrl: base });
+    onNotifyRef.current?.(`已解散云端房间 ${deletedCode}（本地账本副本仍保留）`);
+    return { ok: true };
+  }, [disconnect, refreshLobby, removeRecentTable]);
+
+  // Auto-probe server & auto-join via URL query (?join=CODE&mode=view|edit&syncServer=...) on mount.
+  // React 19 StrictMode safe: only marks initCompletedRef inside the timer callback so double-mount
+  // cleanup does not cancel and permanently skip initial probe / auto-join.
+  const initCompletedRef = useRef(false);
+  useEffect(() => {
+    if (typeof window === 'undefined' || initCompletedRef.current) return;
+    let cancelled = false;
+    const joinParams = parseJoinParamsFromSearch(window.location.search);
+    const timer = setTimeout(() => {
+      if (cancelled || initCompletedRef.current) return;
+      initCompletedRef.current = true;
+      if (joinParams) {
+        void joinRoom({
+          roomCode: joinParams.roomCode,
+          role: joinParams.role,
+          baseUrl: joinParams.syncServer,
+        }).then((res) => {
+          if (res.ok) {
+            onAutoJoinSuccessRef.current?.({
+              roomCode: res.roomCode,
+              status: res.status,
+              role: res.role,
+            });
+          }
+        });
+      } else {
+        void probeServer();
+      }
+    }, 0);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [joinRoom, probeServer]);
+
+  // Recover seamlessly when mobile screen unlocks or browser tab returns to foreground
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') return;
+      const curSess = sessionRef.current;
+      if (!curSess || statusRef.current === 'conflict') return;
+
+      // Re-open SSE stream if mobile OS / reverse proxy dropped it while backgrounded
+      if (
+        typeof EventSource !== 'undefined' &&
+        (!eventSourceRef.current ||
+          eventSourceRef.current.readyState === EventSource.CLOSED ||
+          statusRef.current === 'reconnecting')
+      ) {
+        openSseStream(curSess, { selectOnSnapshot: false });
+      }
+
+      void fetchRemoteRoom(curSess.serverBaseUrl, curSess.roomCode).then((res) => {
+        const latestSess = sessionRef.current;
+        if (!latestSess || latestSess.roomCode !== curSess.roomCode) return;
+        if (!res.ok) {
+          if (res.httpStatus === 404) {
+            onNotifyRef.current?.('该云端房间已解散或到期清理，已自动切回本地离线模式。');
+            disconnect();
+          }
+          return;
+        }
+        setParticipants(res.snapshot.participants);
+        setPendingIngests(res.snapshot.pendingIngests);
+        setLiveTelemetry(res.snapshot.liveTelemetry ?? null);
+        setLastSyncedAt(res.snapshot.updatedAt);
+
+        const incomingJson = JSON.stringify(res.snapshot.room);
+        const localJson = JSON.stringify(activeRoomRef.current);
+        const localDirty =
+          latestSess.role === 'editor' &&
+          latestSess.status !== 'settled' &&
+          activeRoomRef.current.id === latestSess.localRoomId &&
+          localJson !== lastSyncedRoomJsonRef.current &&
+          localJson !== incomingJson;
+
+        if (res.snapshot.version > latestSess.version) {
+          if (localDirty) {
+            const conflictInfo: SyncConflictInfo = {
+              latestVersion: res.snapshot.version,
+              room: res.snapshot.room,
+              updatedAt: res.snapshot.updatedAt,
+              message: `切回前台时发现服务器已更新至 v${res.snapshot.version}，与本地未同步修改冲突，请在「联机面板」中选择保留方案。`,
+            };
+            setConflict(conflictInfo);
+            setStatusSynced('conflict');
+            setErrorMessage(conflictInfo.message);
+            updateSessionRefAndState((prev) =>
+              prev && prev.roomCode === res.snapshot.roomCode
+                ? {
+                    ...prev,
+                    status: res.snapshot.status ?? prev.status,
+                    settledAt: res.snapshot.settledAt ?? null,
+                    visibility: res.snapshot.visibility ?? prev.visibility,
+                  }
+                : prev
+            );
+            return;
+          }
+          lastSyncedRoomJsonRef.current = incomingJson;
+          activeRoomRef.current = res.snapshot.room;
+          updateSessionRefAndState((prev) =>
+            prev && prev.roomCode === res.snapshot.roomCode
+              ? {
+                  ...prev,
+                  version: res.snapshot.version,
+                  status: res.snapshot.status ?? prev.status,
+                  settledAt: res.snapshot.settledAt ?? null,
+                  visibility: res.snapshot.visibility ?? prev.visibility,
+                }
+              : prev
+          );
+          onApplyRemoteRoomRef.current(res.snapshot.room);
+        } else {
+          updateSessionRefAndState((prev) =>
+            prev && prev.roomCode === res.snapshot.roomCode
+              ? {
+                  ...prev,
+                  status: res.snapshot.status ?? prev.status,
+                  settledAt: res.snapshot.settledAt ?? null,
+                  visibility: res.snapshot.visibility ?? prev.visibility,
+                }
+              : prev
+          );
+        }
+      });
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, [disconnect, openSseStream, setStatusSynced, updateSessionRefAndState]);
+
+  // Auto-expire stale live telemetry on the client if the desktop assistant drops mid-game
+  useEffect(() => {
+    if (!liveTelemetry || !liveTelemetry.active) return;
+    const parsedTs = Date.parse(liveTelemetry.updatedAt || '');
+    const remainingMs = Number.isFinite(parsedTs)
+      ? Math.max(5_000, 125_000 - (Date.now() - parsedTs))
+      : 125_000;
+    const timer = setTimeout(() => {
+      setLiveTelemetry((cur) =>
+        cur && cur.updatedAt === liveTelemetry.updatedAt ? null : cur
+      );
+    }, remainingMs);
+    return () => clearTimeout(timer);
+  }, [liveTelemetry]);
+
+  // Cleanup SSE on unmount
+  useEffect(() => {
+    return () => {
+      if (pushDebounceRef.current) clearTimeout(pushDebounceRef.current);
+      if (eventSourceRef.current) {
+        eventSourceRef.current.close();
+        eventSourceRef.current = null;
+      }
+    };
+  }, []);
+
+  const isActiveRoomSynced = Boolean(session && session.localRoomId === activeRoom.id);
+  const isReadOnlyView = Boolean(isActiveRoomSynced && session?.role === 'viewer');
+  const isTableSettled = Boolean(isActiveRoomSynced && session?.status === 'settled');
+  const needsPinVerification = Boolean(
+    isActiveRoomSynced &&
+      session?.role === 'editor' &&
+      session?.hasPin &&
+      !session?.pin
+  );
+
+  return {
+    clientId,
+    nickname,
+    setNickname,
+    serverBaseUrl,
+    setServerBaseUrl,
+    serverOnline,
+    serverHealth,
+    networkInfo,
+    lobbyTables,
+    lobbyStats,
+    lobbyLoading,
+    recentTables,
+    removeRecentTable,
+    session,
+    status,
+    errorMessage,
+    participants,
+    pendingIngests,
+    liveTelemetry,
+    downloadArtifacts,
+    conflict,
+    lastSyncedAt,
+    isActiveRoomSynced,
+    isReadOnlyView,
+    isTableSettled,
+    needsPinVerification,
+    isEffectiveReadOnly: isReadOnlyView || isTableSettled || needsPinVerification,
+    probeServer,
+    refreshLobby,
+    hostCurrentRoom,
+    joinRoom,
+    joinSeat,
+    updateTableMeta,
+    deleteCurrentRoom,
+    disconnect,
+    resolveConflictKeepRemote,
+    resolveConflictForceLocal,
+    updateSessionPin,
+    verifyAndSetSessionPin,
+    retryPushSync,
+    commitNickname,
+    switchSessionRole,
+    dismissPendingIngest,
+  };
+}

@@ -1,0 +1,24 @@
+[Unit]
+Description=Hex ARAM Ledger Multi-Table Cloud Statistics Service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/data/projects/hex-aram-ledger
+Environment=NODE_ENV=production
+Environment=DEPLOY_MODE=cloud
+Environment=HOST=127.0.0.1
+Environment=PORT=8787
+Environment=TRUST_PROXY=true
+Environment=SYNC_DATA_DIR=/data/projects/hex-aram-ledger/data
+Environment=DOWNLOADS_DIR=/data/projects/hex-aram-ledger/downloads
+EnvironmentFile=-/etc/hex-aram-ledger/app.env
+ExecStart=/usr/bin/node /data/projects/hex-aram-ledger/server/index.mjs
+Restart=always
+RestartSec=3
+MemoryMax=192M
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

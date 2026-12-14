@@ -1,0 +1,4095 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Activity,
+  AlertTriangle,
+  BookmarkCheck,
+  Camera,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Eraser,
+  Eye,
+  Plus,
+  QrCode,
+  RefreshCw,
+  Save,
+  ShieldAlert,
+  Shuffle,
+  SlidersHorizontal,
+  Sparkles,
+  Tag,
+  Trash2,
+  UserPlus,
+  Users,
+  X,
+  Zap,
+} from 'lucide-react';
+import {
+  formatAmount,
+  formatRanch,
+  fromCents,
+  toCents,
+} from '../engine/currency';
+import { materializePenaltyPresetToBonusFine } from '../engine/houseRules';
+import { calculateRoundSettlement } from '../engine/roundEngine';
+import { METRIC_META_MAP } from '../engine/scoring';
+import {
+  AdHocHook,
+  BANNED_HEXTECH_AUGMENTS,
+  BonusFineCategory,
+  BonusFineItem,
+  DisplayCurrencyMode,
+  MainMode,
+  MatchOutcome,
+  MetricType,
+  PersistentHookRoundEntry,
+  Room,
+  RoundInput,
+  RoundPlayerStats,
+  RoundRecord,
+  RuleSnapshot,
+  SideBet,
+  SpecialPenaltyPreset,
+  Team10pSide,
+  Team212Id,
+  VARIANT_TAG_PRESETS,
+  VoidScope,
+} from '../engine/types';
+import { applyMappedRowsToRoundStats } from '../ocr/scoreboardParser';
+import { MappedPlayerImportRow } from '../ocr/types';
+import {
+  DownloadArtifactInfo,
+  LiveTelemetryPayload,
+  MatchIngestPayload,
+} from '../sync/types';
+import { AmountBadge } from './AmountBadge';
+import { AutoEntryModal, AutoEntryTab } from './AutoEntryModal';
+
+interface RecordRoundTabProps {
+  room: Room;
+  displayMode: DisplayCurrencyMode;
+  editingRound: RoundRecord | null;
+  initialVariantTag?: string;
+  onCancelEdit: () => void;
+  onSaveRound: (input: RoundInput) => void;
+  isReadOnlyView?: boolean;
+  needsPinUnlock?: boolean;
+  liveRoomCode?: string;
+  syncServerBaseUrl?: string;
+  publicOrigin?: string | null;
+  livePin?: string;
+  shareUrl?: string;
+  inviteCopied?: boolean;
+  onCopyInvite?: () => void;
+  onOpenLiveSync?: () => void;
+  onQuickAddPlayer?: (name: string) => Promise<{ ok: boolean; error?: string }>;
+  onQuickFillFiveSeats?: () => Promise<void>;
+  pendingIngests?: MatchIngestPayload[];
+  liveTelemetry?: LiveTelemetryPayload | null;
+  downloadArtifacts?: DownloadArtifactInfo[];
+  onDismissIngest?: (ingestId: string) => void;
+  onSaveRulesAsRoomDefault?: (
+    rules: RuleSnapshot,
+    variantTags: string[]
+  ) => void;
+}
+
+const MAIN_MODE_OPTIONS: Array<{
+  key: MainMode;
+  label: string;
+  desc: string;
+}> = [
+  { key: 'grab_1', label: '4抓1', desc: '末位向其余人发包' },
+  { key: 'grab_2', label: '保三 / 2抓2', desc: '前2赢后2发或全梯度' },
+  { key: 'mode_212', label: '212 / 2v2', desc: '3楼单人×2分与2×筹码' },
+  { key: 'custom_10p', label: '10人内战', desc: '5v5胜负/伤害/护送王子' },
+  { key: 'vote_culprit', label: '战犯 / 卧底', desc: '投票定发包或抓卧底' },
+  { key: 'none', label: '仅副盘', desc: '只算把挂/牛牛/奖罚' },
+];
+
+function default212TeamForIndex(idx: number, groupLen: number): Team212Id {
+  if (groupLen === 5) return idx < 2 ? 'A' : idx === 2 ? 'B' : 'C';
+  if (groupLen === 4) return idx < 2 ? 'A' : 'B';
+  return idx === 0 ? 'A' : idx === 1 ? 'B' : 'C';
+}
+
+function buildInitialPlayerStats(room: Room, mode: MainMode): RoundPlayerStats[] {
+  const activePlayers = room.players
+    .filter((p) => p.role === 'player' && p.active)
+    .sort((a, b) => a.seat - b.seat);
+  const selected =
+    activePlayers.length > 0 ? activePlayers : room.players.slice(0, 5);
+  const half = Math.ceil(selected.length / 2);
+
+  return selected.map((p, idx) => {
+    const team10p: Team10pSide = idx < half ? 'blue' : 'red';
+    const team212: Team212Id =
+      selected.length > 5
+        ? default212TeamForIndex(
+            idx < half ? idx : idx - half,
+            idx < half ? half : selected.length - half
+          )
+        : default212TeamForIndex(idx, selected.length);
+
+    return {
+      playerId: p.id,
+      damage: 0,
+      damageTaken: 0,
+      gold: 0,
+      kills: 0,
+      deaths: 0,
+      assists: 0,
+      healing: 0,
+      heartsteelStacks: 0,
+      customScore: 0,
+      pentakills: 0,
+      forcedBottom: false,
+      handicapMultiplier: p.handicapMultiplier,
+      handicapBonus: p.handicapBonus,
+      team212,
+      team10p,
+      isPrince: mode === 'custom_10p' && (idx === 0 || idx === half),
+      votesReceived: 0,
+      isUndercover: false,
+    };
+  });
+}
+
+function normalizeEscortPrinces(stats: RoundPlayerStats[]): RoundPlayerStats[] {
+  const half = Math.ceil(stats.length / 2);
+  const withSides = stats.map((s, idx) => ({
+    ...s,
+    team10p: (s.team10p ?? (idx < half ? 'blue' : 'red')) as Team10pSide,
+  }));
+  const firstBluePrince =
+    withSides.find((s) => s.team10p === 'blue' && s.isPrince)?.playerId ??
+    withSides.find((s) => s.team10p === 'blue')?.playerId;
+  const firstRedPrince =
+    withSides.find((s) => s.team10p === 'red' && s.isPrince)?.playerId ??
+    withSides.find((s) => s.team10p === 'red')?.playerId;
+
+  return withSides.map((s) => ({
+    ...s,
+    isPrince: s.playerId === firstBluePrince || s.playerId === firstRedPrince,
+  }));
+}
+
+function generateDraftId(prefix: string): string {
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
+function createFreshDraft(room: Room, initialVariantTag?: string): RoundInput {
+  const nextNum =
+    room.rounds.reduce((max, r) => Math.max(max, r.roundNumber), 0) + 1;
+  const rulesCopy: RuleSnapshot = JSON.parse(
+    JSON.stringify({
+      ...room.defaultRules,
+      unitPresetSnapshot: room.unitPreset,
+      persistentHooksSnapshot: room.persistentHooks,
+    })
+  );
+
+  const baseTags = Array.isArray(room.defaultVariantTags)
+    ? [...room.defaultVariantTags]
+    : [];
+  if (initialVariantTag && !baseTags.includes(initialVariantTag)) {
+    baseTags.push(initialVariantTag);
+  }
+
+  return {
+    id: generateDraftId('round'),
+    roundNumber: nextNum,
+    createdAt: new Date().toISOString(),
+    matchOutcome: 'win',
+    variantTags: baseTags,
+    note: '',
+    voidScope: 'none',
+    voidReason: '',
+    luckySeed: Math.floor(Math.random() * 1_000_000) + 1,
+    playerStats: buildInitialPlayerStats(room, rulesCopy.main.mode),
+    ruleSnapshot: rulesCopy,
+    persistentHookEntries: [],
+    adhocHooks: [],
+    bonusFines: [],
+    sideBets: [],
+  };
+}
+
+type SidePanelKey =
+  | 'hooks'
+  | 'niuniu'
+  | 'jinhua'
+  | 'damageDiff'
+  | 'fines'
+  | 'sideBets';
+
+export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
+  room,
+  displayMode,
+  editingRound,
+  initialVariantTag,
+  onCancelEdit,
+  onSaveRound,
+  isReadOnlyView = false,
+  needsPinUnlock = false,
+  liveRoomCode,
+  syncServerBaseUrl,
+  publicOrigin,
+  livePin,
+  shareUrl,
+  inviteCopied = false,
+  onCopyInvite,
+  onOpenLiveSync,
+  onQuickAddPlayer,
+  onQuickFillFiveSeats,
+  pendingIngests = [],
+  liveTelemetry = null,
+  downloadArtifacts = [],
+  onDismissIngest,
+  onSaveRulesAsRoomDefault,
+}) => {
+  const [draft, setDraft] = useState<RoundInput>(() =>
+    editingRound
+      ? JSON.parse(JSON.stringify(editingRound))
+      : createFreshDraft(room, initialVariantTag)
+  );
+
+  // Incrementally sync newly seated/removed active players without wiping typed stats
+  const [prevActiveRosterIds, setPrevActiveRosterIds] = useState<string[]>(() =>
+    room.players
+      .filter((p) => p.role === 'player' && p.active)
+      .map((p) => p.id)
+  );
+  const currentActiveRosterIds = room.players
+    .filter((p) => p.role === 'player' && p.active)
+    .map((p) => p.id);
+  const rosterChanged =
+    !editingRound &&
+    (currentActiveRosterIds.length !== prevActiveRosterIds.length ||
+      currentActiveRosterIds.some((id, idx) => id !== prevActiveRosterIds[idx]));
+
+  if (rosterChanged) {
+    setPrevActiveRosterIds(currentActiveRosterIds);
+    const prevSet = new Set(prevActiveRosterIds);
+    const addedIds = currentActiveRosterIds.filter((id) => !prevSet.has(id));
+    setDraft((prev) => {
+      let nextStats = prev.playerStats.filter((s) => {
+        const pl = room.players.find((p) => p.id === s.playerId);
+        return Boolean(pl && (pl.active || pl.role === 'spectator'));
+      });
+      for (const addedId of addedIds) {
+        if (nextStats.some((s) => s.playerId === addedId)) continue;
+        const pl = room.players.find((p) => p.id === addedId);
+        if (!pl) continue;
+        const blueCount = nextStats.filter((s) => s.team10p === 'blue').length;
+        const redCount = nextStats.length - blueCount;
+        const nextSide: Team10pSide =
+          pl.team10p ?? (blueCount <= redCount ? 'blue' : 'red');
+        const sameSideCount = nextSide === 'blue' ? blueCount : redCount;
+        nextStats = [
+          ...nextStats,
+          {
+            playerId: pl.id,
+            damage: 0,
+            damageTaken: 0,
+            gold: 0,
+            kills: 0,
+            deaths: 0,
+            assists: 0,
+            healing: 0,
+            heartsteelStacks: 0,
+            customScore: 0,
+            pentakills: 0,
+            forcedBottom: false,
+            handicapMultiplier: pl.handicapMultiplier,
+            handicapBonus: pl.handicapBonus,
+            team212:
+              prev.ruleSnapshot.main.mode === 'custom_10p'
+                ? default212TeamForIndex(sameSideCount, 5)
+                : default212TeamForIndex(nextStats.length, nextStats.length + 1),
+            team10p: nextSide,
+            isPrince: false,
+            votesReceived: 0,
+            isUndercover: false,
+          },
+        ];
+      }
+      if (
+        prev.ruleSnapshot.main.mode === 'custom_10p' &&
+        prev.ruleSnapshot.main.custom10pVariant === 'escort_prince'
+      ) {
+        nextStats = normalizeEscortPrinces(nextStats);
+      }
+      return { ...prev, playerStats: nextStats };
+    });
+  }
+
+  const [openSidePanel, setOpenSidePanel] = useState<SidePanelKey | null>(null);
+  const [showAllSidePots, setShowAllSidePots] = useState<boolean>(false);
+  const [showRosterPicker, setShowRosterPicker] = useState<boolean>(false);
+  const [showRuleEditor, setShowRuleEditor] = useState<boolean>(() =>
+    Boolean(editingRound || initialVariantTag)
+  );
+  const [showRuleMultipliers, setShowRuleMultipliers] = useState<boolean>(false);
+  const [showRoundExtras, setShowRoundExtras] = useState<boolean>(() =>
+    Boolean(editingRound)
+  );
+  const [showAdvancedCols, setShowAdvancedCols] = useState<boolean>(() =>
+    Boolean(editingRound)
+  );
+  const [showDetailedBreakdown, setShowDetailedBreakdown] = useState<boolean>(false);
+  const [autoEntryOpen, setAutoEntryOpen] = useState(false);
+  const [autoEntryTab, setAutoEntryTab] = useState<AutoEntryTab>('ocr');
+  const [autoEntryIngest, setAutoEntryIngest] =
+    useState<MatchIngestPayload | null>(null);
+  const [autoOpenOnIngest, setAutoOpenOnIngest] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    try {
+      const saved = window.localStorage.getItem('hex_aram_auto_open_ingest_v1');
+      return saved === null ? true : saved === '1';
+    } catch {
+      return true;
+    }
+  });
+  const seenIngestIdsRef = useRef<Set<string>>(
+    new Set(pendingIngests.map((i) => i.id))
+  );
+  const [importFeedback, setImportFeedback] = useState<string | null>(null);
+
+  const handleToggleAutoOpenOnIngest = (next: boolean) => {
+    setAutoOpenOnIngest(next);
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem('hex_aram_auto_open_ingest_v1', next ? '1' : '0');
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (!autoOpenOnIngest) {
+      for (const ing of pendingIngests) {
+        seenIngestIdsRef.current.add(ing.id);
+      }
+      return;
+    }
+    const newlyArrived = pendingIngests.filter(
+      (ing) => !seenIngestIdsRef.current.has(ing.id)
+    );
+    if (
+      newlyArrived.length === 0 ||
+      isReadOnlyView ||
+      editingRound ||
+      autoEntryOpen
+    ) {
+      return;
+    }
+    const latest = newlyArrived[newlyArrived.length - 1];
+    // Mark seen INSIDE timer callback so React 19 StrictMode cleanup does not swallow newly arrived ingests
+    const timer = setTimeout(() => {
+      for (const ing of newlyArrived) {
+        seenIngestIdsRef.current.add(ing.id);
+      }
+      setAutoEntryTab('lcu');
+      setAutoEntryIngest(latest);
+      setAutoEntryOpen(true);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [autoEntryOpen, autoOpenOnIngest, editingRound, isReadOnlyView, pendingIngests]);
+  const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const [quickPlayerName, setQuickPlayerName] = useState('');
+  const [quickAddBusy, setQuickAddBusy] = useState(false);
+  const [quickAddError, setQuickAddError] = useState<string | null>(null);
+
+  const handleQuickAddSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onQuickAddPlayer || isReadOnlyView) return;
+    const clean = quickPlayerName.trim();
+    if (!clean) return;
+    setQuickAddBusy(true);
+    setQuickAddError(null);
+    const res = await onQuickAddPlayer(clean);
+    setQuickAddBusy(false);
+    if (res.ok) {
+      setQuickPlayerName('');
+    } else {
+      setQuickAddError(res.error || '添加队友失败，请稍后重试。');
+    }
+  };
+
+  const playersById = useMemo(
+    () => new Map(room.players.map((p) => [p.id, p])),
+    [room.players]
+  );
+
+  const nameOf = (id: string) => playersById.get(id)?.name ?? id;
+
+  const hooksForDraft = useMemo(
+    () =>
+      editingRound && Array.isArray(draft.ruleSnapshot.persistentHooksSnapshot)
+        ? draft.ruleSnapshot.persistentHooksSnapshot
+        : room.persistentHooks,
+    [
+      editingRound,
+      draft.ruleSnapshot.persistentHooksSnapshot,
+      room.persistentHooks,
+    ]
+  );
+
+  const effectiveDraft = useMemo<RoundInput>(() => {
+    if (editingRound) return draft;
+    const nextRoundNumber =
+      room.rounds.reduce((max, r) => Math.max(max, r.roundNumber), 0) + 1;
+    const overrideMap = new Map(
+      draft.persistentHookEntries.map((e) => [e.hookId, e])
+    );
+    const mergedHookEntries: PersistentHookRoundEntry[] = hooksForDraft.map(
+      (h) =>
+        overrideMap.get(h.id) ?? {
+          hookId: h.id,
+          enabled: h.active,
+          overrideWinner: 'auto',
+        }
+    );
+    const validStats = draft.playerStats.filter((s) =>
+      playersById.has(s.playerId)
+    );
+    const safePlayerStats =
+      validStats.length >= 2
+        ? validStats
+        : buildInitialPlayerStats(room, draft.ruleSnapshot.main.mode);
+    return {
+      ...draft,
+      roundNumber: nextRoundNumber,
+      playerStats: safePlayerStats,
+      ruleSnapshot: {
+        ...draft.ruleSnapshot,
+        unitPresetSnapshot: room.unitPreset,
+        persistentHooksSnapshot: hooksForDraft,
+      },
+      persistentHookEntries: mergedHookEntries,
+    };
+  }, [draft, editingRound, hooksForDraft, playersById, room]);
+
+  const preview = useMemo(
+    () => calculateRoundSettlement(effectiveDraft, room.players, hooksForDraft),
+    [effectiveDraft, room.players, hooksForDraft]
+  );
+
+  const rules = draft.ruleSnapshot;
+  const metricMeta = METRIC_META_MAP[rules.metric.metricType];
+  const hasEnoughPlayers = effectiveDraft.playerStats.length >= 2;
+  const hasEnoughRoomPlayers = room.players.length >= 2;
+
+  const hasAnyTypedStats = useMemo(
+    () =>
+      draft.playerStats.some(
+        (s) =>
+          s.damage > 0 ||
+          s.damageTaken > 0 ||
+          s.gold > 0 ||
+          s.kills > 0 ||
+          s.deaths > 0 ||
+          s.assists > 0 ||
+          s.healing > 0 ||
+          s.heartsteelStacks > 0 ||
+          s.customScore !== 0 ||
+          s.pentakills > 0 ||
+          s.forcedBottom ||
+          (s.votesReceived ?? 0) > 0 ||
+          Boolean(s.isUndercover)
+      ),
+    [draft.playerStats]
+  );
+
+  const showAdvancedColumns = showAdvancedCols;
+
+  const updateRules = (updater: (r: RuleSnapshot) => RuleSnapshot) => {
+    if (isReadOnlyView) return;
+    setDraft((prev) => ({
+      ...prev,
+      ruleSnapshot: updater(prev.ruleSnapshot),
+    }));
+  };
+
+  const updatePlayerStat = (
+    playerId: string,
+    patch: Partial<RoundPlayerStats>
+  ) => {
+    if (isReadOnlyView) return;
+    setDraft((prev) => ({
+      ...prev,
+      playerStats: prev.playerStats.map((s) =>
+        s.playerId === playerId ? { ...s, ...patch } : s
+      ),
+    }));
+  };
+
+  const toggleParticipant = (playerId: string) => {
+    if (isReadOnlyView) return;
+    setDraft((prev) => {
+      const exists = prev.playerStats.some((s) => s.playerId === playerId);
+      if (exists) {
+        if (prev.playerStats.length <= 2) return prev;
+        const remaining = prev.playerStats.filter((s) => s.playerId !== playerId);
+        return {
+          ...prev,
+          playerStats:
+            prev.ruleSnapshot.main.mode === 'custom_10p' &&
+            prev.ruleSnapshot.main.custom10pVariant === 'escort_prince'
+              ? normalizeEscortPrinces(remaining)
+              : remaining,
+        };
+      }
+      const pl = playersById.get(playerId);
+      const nextIdx = prev.playerStats.length;
+      const blueCount = prev.playerStats.filter((s) => s.team10p === 'blue').length;
+      const redCount = prev.playerStats.length - blueCount;
+      const nextSide: Team10pSide = blueCount <= redCount ? 'blue' : 'red';
+      const sameSideCount = nextSide === 'blue' ? blueCount : redCount;
+      const newStat: RoundPlayerStats = {
+        playerId,
+        damage: 0,
+        damageTaken: 0,
+        gold: 0,
+        kills: 0,
+        deaths: 0,
+        assists: 0,
+        healing: 0,
+        heartsteelStacks: 0,
+        customScore: 0,
+        pentakills: 0,
+        forcedBottom: false,
+        handicapMultiplier: pl?.handicapMultiplier ?? 1,
+        handicapBonus: pl?.handicapBonus ?? 0,
+        team212:
+          prev.ruleSnapshot.main.mode === 'custom_10p'
+            ? default212TeamForIndex(sameSideCount, 5)
+            : default212TeamForIndex(nextIdx, nextIdx + 1),
+        team10p: nextSide,
+        isPrince: false,
+        votesReceived: 0,
+        isUndercover: false,
+      };
+      const added = [...prev.playerStats, newStat];
+      return {
+        ...prev,
+        playerStats:
+          prev.ruleSnapshot.main.mode === 'custom_10p' &&
+          prev.ruleSnapshot.main.custom10pVariant === 'escort_prince'
+            ? normalizeEscortPrinces(added)
+            : added,
+      };
+    });
+  };
+
+  const assignDual212BySeat = () => {
+    if (isReadOnlyView) return;
+    setDraft((prev) => {
+      const half = Math.ceil(prev.playerStats.length / 2);
+      const blueIds = prev.playerStats
+        .filter((s, i) => (s.team10p ? s.team10p === 'blue' : i < half))
+        .map((s) => s.playerId);
+      const redIds = prev.playerStats
+        .filter((s, i) => (s.team10p ? s.team10p === 'red' : i >= half))
+        .map((s) => s.playerId);
+      return {
+        ...prev,
+        playerStats: prev.playerStats.map((s) => {
+          const bIdx = blueIds.indexOf(s.playerId);
+          if (bIdx >= 0) {
+            return {
+              ...s,
+              team10p: 'blue',
+              team212: default212TeamForIndex(bIdx, blueIds.length),
+            };
+          }
+          const rIdx = redIds.indexOf(s.playerId);
+          return {
+            ...s,
+            team10p: 'red',
+            team212: default212TeamForIndex(Math.max(0, rIdx), redIds.length),
+          };
+        }),
+      };
+    });
+  };
+
+  const randomizeDual212Teams = () => {
+    if (isReadOnlyView) return;
+    const makeSlots = (n: number): Team212Id[] => {
+      const slots: Team212Id[] =
+        n === 4
+          ? ['A', 'A', 'B', 'B']
+          : n === 5
+          ? ['A', 'A', 'B', 'C', 'C']
+          : Array.from({ length: n }, (_, i) =>
+              i % 3 === 0 ? 'A' : i % 3 === 1 ? 'B' : 'C'
+            );
+      for (let i = slots.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [slots[i], slots[j]] = [slots[j], slots[i]];
+      }
+      return slots;
+    };
+    setDraft((prev) => {
+      const half = Math.ceil(prev.playerStats.length / 2);
+      const blueIds = prev.playerStats
+        .filter((s, i) => (s.team10p ? s.team10p === 'blue' : i < half))
+        .map((s) => s.playerId);
+      const redIds = prev.playerStats
+        .filter((s, i) => (s.team10p ? s.team10p === 'red' : i >= half))
+        .map((s) => s.playerId);
+      const blueSlots = makeSlots(blueIds.length);
+      const redSlots = makeSlots(redIds.length);
+      return {
+        ...prev,
+        playerStats: prev.playerStats.map((s) => {
+          const bIdx = blueIds.indexOf(s.playerId);
+          if (bIdx >= 0) return { ...s, team10p: 'blue', team212: blueSlots[bIdx] };
+          const rIdx = redIds.indexOf(s.playerId);
+          return { ...s, team10p: 'red', team212: redSlots[Math.max(0, rIdx)] };
+        }),
+      };
+    });
+  };
+
+  const selectSidePrince = (playerId: string) => {
+    if (isReadOnlyView) return;
+    setDraft((prev) => {
+      const target = prev.playerStats.find((s) => s.playerId === playerId);
+      if (!target) return prev;
+      const targetSide = target.team10p ?? 'blue';
+      return {
+        ...prev,
+        playerStats: prev.playerStats.map((s) => {
+          const side = s.team10p ?? 'blue';
+          if (side !== targetSide) return s;
+          return { ...s, isPrince: s.playerId === playerId };
+        }),
+      };
+    });
+  };
+
+  const assign212BySeat = () => {
+    if (isReadOnlyView) return;
+    setDraft((prev) => ({
+      ...prev,
+      playerStats: prev.playerStats.map((s, idx) => ({
+        ...s,
+        team212:
+          prev.playerStats.length === 4
+            ? idx < 2
+              ? 'A'
+              : 'B'
+            : idx < 2
+            ? 'A'
+            : idx === 2
+            ? 'B'
+            : 'C',
+      })),
+    }));
+  };
+
+  const randomize212Teams = () => {
+    if (isReadOnlyView) return;
+    setDraft((prev) => {
+      const n = prev.playerStats.length;
+      const slots: Team212Id[] =
+        n === 4
+          ? ['A', 'A', 'B', 'B']
+          : n === 5
+          ? ['A', 'A', 'B', 'C', 'C']
+          : prev.playerStats.map((_, i) =>
+              i % 3 === 0 ? 'A' : i % 3 === 1 ? 'B' : 'C'
+            );
+      for (let i = slots.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [slots[i], slots[j]] = [slots[j], slots[i]];
+      }
+      return {
+        ...prev,
+        playerStats: prev.playerStats.map((s, idx) => ({
+          ...s,
+          team212: slots[idx],
+        })),
+      };
+    });
+  };
+
+  const fillSimulatedData = () => {
+    if (isReadOnlyView) return;
+    setDraft((prev) => ({
+      ...prev,
+      luckySeed: Math.floor(Math.random() * 1_000_000) + 1,
+      playerStats: prev.playerStats.map((s) => ({
+        ...s,
+        damage: Math.floor(18000 + Math.random() * 48000),
+        damageTaken: Math.floor(16000 + Math.random() * 34000),
+        gold: Math.floor(11000 + Math.random() * 6500),
+        kills: Math.floor(3 + Math.random() * 15),
+        deaths: Math.floor(3 + Math.random() * 11),
+        assists: Math.floor(8 + Math.random() * 20),
+        healing: Math.floor(500 + Math.random() * 12000),
+        heartsteelStacks: Math.floor(150 + Math.random() * 700),
+        customScore: Math.floor(1 + Math.random() * 12),
+      })),
+    }));
+  };
+
+  const clearTypedStats = () => {
+    if (isReadOnlyView) return;
+    setDraft((prev) => ({
+      ...prev,
+      playerStats: prev.playerStats.map((s) => ({
+        ...s,
+        damage: 0,
+        damageTaken: 0,
+        gold: 0,
+        kills: 0,
+        deaths: 0,
+        assists: 0,
+        healing: 0,
+        heartsteelStacks: 0,
+        customScore: 0,
+        pentakills: 0,
+        forcedBottom: false,
+        votesReceived: 0,
+        isUndercover: false,
+      })),
+    }));
+  };
+
+  const toggleVariantTag = (tag: string) => {
+    if (isReadOnlyView) return;
+    setDraft((prev) => ({
+      ...prev,
+      variantTags: prev.variantTags.includes(tag)
+        ? prev.variantTags.filter((t) => t !== tag)
+        : [...prev.variantTags, tag],
+    }));
+  };
+
+  const addQuickBannedAugmentFine = (augmentId: number) => {
+    if (isReadOnlyView || !hasEnoughPlayers) return;
+    const aug = BANNED_HEXTECH_AUGMENTS.find((a) => a.id === augmentId);
+    if (!aug || draft.playerStats.length === 0) return;
+    const defaultActor = draft.playerStats[0].playerId;
+    const fine: BonusFineItem = {
+      id: generateDraftId('fine'),
+      category: 'banned_augment',
+      label: `禁炸违约：${aug.cnName}(${aug.id} ${aug.tier})`,
+      pattern: 'one_pays_others',
+      actorId: defaultActor,
+      targetIds: [],
+      amountPerPersonCents: rules.main.baseStakeCents,
+      augmentId: aug.id,
+    };
+    setDraft((prev) => ({
+      ...prev,
+      variantTags: prev.variantTags.includes('禁炸局')
+        ? prev.variantTags
+        : [...prev.variantTags, '禁炸局'],
+      bonusFines: [...prev.bonusFines, fine],
+    }));
+    setOpenSidePanel('fines');
+  };
+
+  const addQuickFineOrBonus = (
+    category: BonusFineCategory,
+    label: string,
+    pattern: BonusFineItem['pattern']
+  ) => {
+    if (isReadOnlyView || draft.playerStats.length < 2) return;
+    const item: BonusFineItem = {
+      id: `bf_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      category,
+      label,
+      pattern,
+      actorId: draft.playerStats[0].playerId,
+      targetIds: pattern === 'direct' ? [draft.playerStats[1].playerId] : [],
+      amountPerPersonCents: rules.main.baseStakeCents,
+    };
+    setDraft((prev) => ({
+      ...prev,
+      bonusFines: [...prev.bonusFines, item],
+    }));
+  };
+
+  const addCustomPenaltyPreset = (preset: SpecialPenaltyPreset) => {
+    if (isReadOnlyView || draft.playerStats.length < 2) return;
+    const actorId = draft.playerStats[0].playerId;
+    const fallbackTarget = draft.playerStats[1]?.playerId;
+    const item = materializePenaltyPresetToBonusFine(
+      preset,
+      actorId,
+      fallbackTarget
+    );
+    setDraft((prev) => ({
+      ...prev,
+      bonusFines: [...prev.bonusFines, item],
+      playerStats: preset.forceBottom
+        ? prev.playerStats.map((s) =>
+            s.playerId === actorId ? { ...s, forcedBottom: true } : s
+          )
+        : prev.playerStats,
+    }));
+    setOpenSidePanel('fines');
+  };
+
+  const handleConfirmAutoImport = (payload: {
+    mappings: MappedPlayerImportRow[];
+    matchOutcome: MatchOutcome | null;
+    autoFlagBannedAugments: boolean;
+    consumedIngestId?: string;
+  }) => {
+    if (isReadOnlyView) return;
+    const applied = applyMappedRowsToRoundStats(
+      draft.playerStats,
+      payload.mappings,
+      room.players,
+      {
+        matchOutcome: payload.matchOutcome,
+        defaultFineCents: rules.main.baseStakeCents,
+        autoFlagBannedAugments: payload.autoFlagBannedAugments,
+        applyFloorTo212: rules.main.mode === 'mode_212',
+      }
+    );
+    setDraft((prev) => ({
+      ...prev,
+      matchOutcome: applied.matchOutcome ?? prev.matchOutcome,
+      playerStats: applied.playerStats,
+      bonusFines:
+        applied.suggestedFines.length > 0
+          ? [...prev.bonusFines, ...applied.suggestedFines]
+          : prev.bonusFines,
+      variantTags:
+        applied.suggestedFines.length > 0 && !prev.variantTags.includes('禁炸局')
+          ? [...prev.variantTags, '禁炸局']
+          : prev.variantTags,
+    }));
+    if (applied.suggestedFines.length > 0) {
+      setOpenSidePanel('fines');
+    }
+    if (payload.consumedIngestId && onDismissIngest) {
+      onDismissIngest(payload.consumedIngestId);
+    }
+    setImportFeedback(
+      `已填入 ${applied.importedCount} 名队友战绩${
+        applied.suggestedFines.length > 0
+          ? `，检出 ${applied.suggestedFines.length} 条禁炸罚款`
+          : ''
+      }，核对后点保存即可。`
+    );
+  };
+
+  const addAdHocHook = (is1v4: boolean) => {
+    if (isReadOnlyView || draft.playerStats.length < 2) return;
+    const challengerId = draft.playerStats[0].playerId;
+    const opponentIds = is1v4
+      ? draft.playerStats.slice(1).map((s) => s.playerId)
+      : [draft.playerStats[1].playerId];
+    const item: AdHocHook = {
+      id: `adhoc_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      label: is1v4 ? '1v4 围剿' : '临挂 1v1',
+      challengerId,
+      opponentIds,
+      stakePerOpponentCents: rules.main.baseStakeCents,
+      resolution: 'metric',
+    };
+    setDraft((prev) => ({
+      ...prev,
+      adhocHooks: [...prev.adhocHooks, item],
+    }));
+  };
+
+  const addSideBet = () => {
+    if (isReadOnlyView || room.players.length < 2) return;
+    const spec = room.players.find((p) => p.role === 'spectator');
+    const p1 = room.players[0];
+    const p2 = spec && spec.id !== p1.id ? spec : room.players[1];
+    const bet: SideBet = {
+      id: `bet_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      label: '外围买马',
+      fromPlayerId: p1.id,
+      toPlayerId: p2.id,
+      amountCents: rules.main.baseStakeCents,
+    };
+    setDraft((prev) => ({
+      ...prev,
+      sideBets: [...prev.sideBets, bet],
+    }));
+  };
+
+  const handleSave = () => {
+    if (isReadOnlyView) return;
+    if (!editingRound && effectiveDraft.playerStats.length < 2) return;
+    const roundToSave: RoundInput = {
+      ...effectiveDraft,
+      ruleSnapshot: {
+        ...effectiveDraft.ruleSnapshot,
+        unitPresetSnapshot: JSON.parse(
+          JSON.stringify(effectiveDraft.ruleSnapshot.unitPresetSnapshot)
+        ),
+        persistentHooksSnapshot: JSON.parse(JSON.stringify(hooksForDraft)),
+      },
+    };
+    onSaveRound(roundToSave);
+
+    if (editingRound) {
+      onCancelEdit();
+    } else {
+      const nextDraft = createFreshDraft({
+        ...room,
+        rounds: [...room.rounds, { ...roundToSave, result: preview }],
+      });
+      nextDraft.ruleSnapshot = {
+        ...JSON.parse(JSON.stringify(draft.ruleSnapshot)),
+        unitPresetSnapshot: JSON.parse(JSON.stringify(room.unitPreset)),
+        persistentHooksSnapshot: JSON.parse(JSON.stringify(room.persistentHooks)),
+      };
+      nextDraft.variantTags = [...draft.variantTags];
+      nextDraft.playerStats = effectiveDraft.playerStats.map((s) => {
+        const pl = playersById.get(s.playerId);
+        return {
+          ...s,
+          damage: 0,
+          damageTaken: 0,
+          gold: 0,
+          kills: 0,
+          deaths: 0,
+          assists: 0,
+          healing: 0,
+          heartsteelStacks: 0,
+          customScore: 0,
+          pentakills: 0,
+          forcedBottom: false,
+          handicapMultiplier: pl?.handicapMultiplier ?? 1,
+          handicapBonus: pl?.handicapBonus ?? 0,
+          votesReceived: 0,
+          isUndercover: false,
+        };
+      });
+      setDraft(nextDraft);
+    }
+  };
+
+  const activeHookList = hooksForDraft.filter((h) => {
+    const ids = new Set(draft.playerStats.map((s) => s.playerId));
+    return ids.has(h.playerAId) && ids.has(h.playerBId);
+  });
+
+  const breakdownByPlayerId = useMemo(
+    () => new Map(preview.playerBreakdowns.map((b) => [b.playerId, b])),
+    [preview.playerBreakdowns]
+  );
+
+  const hasSidePotActivity =
+    activeHookList.length > 0 ||
+    draft.adhocHooks.length > 0 ||
+    rules.niuniu.enabled ||
+    rules.jinhua.enabled ||
+    rules.damageDiff.enabled ||
+    draft.bonusFines.length > 0 ||
+    draft.sideBets.length > 0;
+
+  const showDamageCol =
+    metricMeta.needsDamage ||
+    rules.niuniu.enabled ||
+    rules.jinhua.enabled ||
+    rules.damageDiff.enabled ||
+    rules.damageGapCrit.enabled ||
+    rules.metric.metricType === 'damage';
+
+  return (
+    <div className="space-y-4">
+      {/* Read-only viewer notice (omit when inline PIN unlock banner is already shown above) */}
+      {isReadOnlyView && !needsPinUnlock && (
+        <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-white/[0.04] border border-white/[0.12] text-zinc-200 text-xs">
+          <Eye className="w-4 h-4 shrink-0 text-[#e5c886]" aria-hidden="true" />
+          <span>
+            当前为只读同步模式：实时同步查看账单，增改与保存已锁定。
+          </span>
+        </div>
+      )}
+
+      {/* Waiting-for-squad card when < 2 players seated */}
+      {!editingRound && effectiveDraft.playerStats.length < 2 && (
+        <section className="p-4 rounded-2xl surface-hero space-y-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div>
+              <div className="text-sm font-semibold text-[#f5efe0] flex items-center gap-1.5">
+                <Users className="w-4 h-4 text-[#e5c886]" aria-hidden="true" />
+                还差队友入座（当前 {effectiveDraft.playerStats.length} 人）
+              </div>
+              <p className="text-zinc-400 mt-0.5">
+                可点下方补齐 5 人直接录数，或发链接给队友自己报名。
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {onCopyInvite && (
+                <button
+                  type="button"
+                  onClick={onCopyInvite}
+                  className="px-3 py-1.5 rounded-lg btn-gold font-semibold flex items-center gap-1 cursor-pointer"
+                >
+                  {inviteCopied ? (
+                    <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                  )}
+                  {inviteCopied ? '已复制邀请' : '复制邀请'}
+                </button>
+              )}
+              {onOpenLiveSync && liveRoomCode && (
+                <button
+                  type="button"
+                  onClick={onOpenLiveSync}
+                  className="px-2.5 py-1.5 rounded-lg btn-ghost text-[#f2dfb0] border-[#d8b56c]/30 flex items-center gap-1 cursor-pointer"
+                >
+                  <QrCode className="w-3.5 h-3.5" aria-hidden="true" />
+                  扫码
+                </button>
+              )}
+              {!isReadOnlyView && onQuickFillFiveSeats && (
+                <button
+                  type="button"
+                  disabled={quickAddBusy}
+                  onClick={async () => {
+                    setQuickAddBusy(true);
+                    await onQuickFillFiveSeats();
+                    setQuickAddBusy(false);
+                  }}
+                  className="px-3 py-1.5 rounded-lg btn-ghost text-zinc-100 disabled:opacity-40 cursor-pointer"
+                >
+                  一键补齐 5 人
+                </button>
+              )}
+            </div>
+          </div>
+
+          {shareUrl && (
+            <div className="px-3 py-1.5 rounded-lg surface-recessed text-[11px] text-zinc-400 truncate">
+              链接：
+              <code translate="no" className="text-[#e8cb8a]">
+                {shareUrl}
+              </code>
+            </div>
+          )}
+
+          {!isReadOnlyView && onQuickAddPlayer && (
+            <form
+              onSubmit={(e) => void handleQuickAddSubmit(e)}
+              className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/[0.08]"
+            >
+              <input
+                type="text"
+                name="quickAddPlayer"
+                autoComplete="off"
+                spellCheck={false}
+                maxLength={24}
+                value={quickPlayerName}
+                onChange={(e) => setQuickPlayerName(e.target.value)}
+                placeholder="输入队友昵称回车添加…"
+                aria-label="快速添加队友昵称"
+                className="flex-1 min-w-[160px] max-w-xs px-3 py-1.5 rounded-lg input-luxe focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={quickAddBusy || !quickPlayerName.trim()}
+                className="px-3 py-1.5 rounded-lg btn-ghost text-[#f2dfb0] border-[#d8b56c]/35 disabled:opacity-40 font-medium flex items-center gap-1 cursor-pointer"
+              >
+                <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                {quickAddBusy ? '添加中…' : '添加入座'}
+              </button>
+              {quickAddError && (
+                <span role="alert" className="text-rose-300 text-[11px]">
+                  {quickAddError}
+                </span>
+              )}
+            </form>
+          )}
+        </section>
+      )}
+
+      {/* Live In-Game Telemetry Strip (shown only when desktop assistant streams active match data) */}
+      {liveTelemetry && liveTelemetry.active && (
+        <section
+          aria-label="实时对局状态"
+          className="p-3.5 rounded-2xl surface-hero border-[#d8b56c]/35 space-y-2.5 text-xs"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/18 border border-emerald-400/40 text-emerald-200 font-semibold text-[11px]">
+                <Activity className="w-3 h-3 animate-pulse" aria-hidden="true" />
+                {liveTelemetry.isDemo ? '演示模拟 · ' : ''}
+                {liveTelemetry.phase === 'ChampSelect'
+                  ? '选人阶段 · 1F-5F 楼层已捕获'
+                  : `对局进行中 ${String(Math.floor(liveTelemetry.gameTimeSec / 60)).padStart(2, '0')}:${String(liveTelemetry.gameTimeSec % 60).padStart(2, '0')}`}
+              </span>
+              <span className="text-zinc-300 font-medium">
+                {liveTelemetry.mapName || '极地大乱斗'}
+              </span>
+              {liveTelemetry.recentEvents.length > 0 && (
+                <span className="px-2 py-0.5 rounded-md bg-[#d8b56c]/16 text-[#f2dfb0] text-[11px] font-medium">
+                  {liveTelemetry.recentEvents[liveTelemetry.recentEvents.length - 1].summary}
+                </span>
+              )}
+            </div>
+            <span className="text-[11px] text-zinc-400">
+              {liveTelemetry.damageAvailable
+                ? '官方只读接口实时同步'
+                : '官方只读实时 KDA/装备经济 · 局末自动读取精准伤害'}
+            </span>
+          </div>
+
+          {liveTelemetry.players.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-1.5">
+              {liveTelemetry.players.slice(0, 10).map((pl, idx) => (
+                <div
+                  key={`${pl.summonerName}_${idx}`}
+                  className="px-2.5 py-2 rounded-xl bg-[#0c0f16]/90 border border-white/[0.07] space-y-1"
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="font-semibold text-zinc-100 truncate">
+                      {pl.floor ? (
+                        <span className="text-[#e5c886] mr-1">{pl.floor}F</span>
+                      ) : null}
+                      {pl.summonerName.split('#')[0]}
+                    </span>
+                    {liveTelemetry.phase === 'ChampSelect' ? (
+                      <span className="text-[10px] text-[#e5c886] shrink-0">已锁楼层</span>
+                    ) : pl.pentakills > 0 ? (
+                      <span className="px-1.5 py-0.2 rounded bg-[#d8b56c]/22 text-[#f5e3b3] text-[10px] font-bold shrink-0">
+                        五杀×{pl.pentakills}
+                      </span>
+                    ) : pl.isDead ? (
+                      <span className="text-[10px] text-rose-300 tabular-nums shrink-0">
+                        复活 {Math.ceil(pl.respawnTimerSec)}s
+                      </span>
+                    ) : (
+                      <span className="text-[10px] text-emerald-300 shrink-0">存活</span>
+                    )}
+                  </div>
+                  {liveTelemetry.phase === 'ChampSelect' ? (
+                    <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                      <span className="truncate">{pl.championName || '选人中'}</span>
+                      <span className="text-[10px] text-zinc-500">等待进入游戏</span>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex items-center justify-between text-[11px] text-zinc-400 tabular-nums">
+                        <span className="truncate">{pl.championName || '-'}</span>
+                        <span className="text-zinc-200 font-medium">
+                          {pl.kills}/{pl.deaths}/{pl.assists}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-[10px] text-zinc-500 tabular-nums">
+                        <span>
+                          {liveTelemetry.damageAvailable &&
+                          typeof pl.damageDealtToChampions === 'number'
+                            ? '实时伤害'
+                            : '实时装备经济'}
+                        </span>
+                        <span className="text-[#e5c886] font-semibold">
+                          {liveTelemetry.damageAvailable &&
+                          typeof pl.damageDealtToChampions === 'number'
+                            ? pl.damageDealtToChampions.toLocaleString()
+                            : `${pl.itemGold.toLocaleString()}g`}
+                        </span>
+                      </div>
+                    </>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Incoming Windows LCU pushed match banner */}
+      {pendingIngests.length > 0 && (
+        <div className="p-3 rounded-xl bg-emerald-500/12 border border-emerald-400/40 text-emerald-100 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+          <div className="flex items-center gap-2">
+            <Zap className="w-4 h-4 text-emerald-300 shrink-0" aria-hidden="true" />
+            <span>
+              <strong>收到 Windows LCU 自动推送战绩</strong>：
+              {pendingIngests[pendingIngests.length - 1].queueName}（
+              {pendingIngests[pendingIngests.length - 1].players.length}人）
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={isReadOnlyView}
+              onClick={() => {
+                setAutoEntryTab('lcu');
+                setAutoEntryIngest(pendingIngests[pendingIngests.length - 1]);
+                setAutoEntryOpen(true);
+              }}
+              className="px-3 py-1 rounded-lg btn-gold disabled:opacity-40 font-semibold cursor-pointer"
+            >
+              填入本局
+            </button>
+            {onDismissIngest && !isReadOnlyView && (
+              <button
+                type="button"
+                onClick={() =>
+                  onDismissIngest(pendingIngests[pendingIngests.length - 1].id)
+                }
+                className="px-2.5 py-1 rounded-lg btn-ghost text-zinc-300 cursor-pointer"
+              >
+                忽略
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {importFeedback && (
+        <div className="flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-[#d8b56c]/14 border border-[#d8b56c]/35 text-[#e8cb8a] text-xs">
+          <span>✓ {importFeedback}</span>
+          <button
+            type="button"
+            aria-label="关闭提示"
+            onClick={() => setImportFeedback(null)}
+            className="text-zinc-400 hover:text-zinc-200 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
+      {/* Editing indicator banner */}
+      {editingRound && (
+        <div className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-xl bg-[#d8b56c]/16 border border-[#d8b56c]/38 text-[#f2dfb0] text-xs">
+          <div className="flex items-center gap-2 font-medium">
+            <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>
+              正在编辑历史第 <strong>{editingRound.roundNumber}</strong> 局（保存后自动重算总账）
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onCancelEdit}
+            className="px-2.5 py-1 rounded-lg btn-ghost text-zinc-200 flex items-center gap-1 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" aria-hidden="true" />
+            取消编辑
+          </button>
+        </div>
+      )}
+
+      {/* CARD 1: MERGED ROUND HEADER + MAIN RULE SUMMARY */}
+      <section className="rounded-2xl surface-card p-4 space-y-3 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="px-2.5 py-1 rounded-lg bg-[#d8b56c]/18 border border-[#d8b56c]/35 text-[#f2dfb0] font-semibold text-sm tabular-nums">
+              第 {effectiveDraft.roundNumber} 局
+            </span>
+
+            {/* Match outcome */}
+            <div className="inline-flex rounded-lg bg-[#0d1016] p-0.5 border border-white/[0.08]">
+              {(
+                [
+                  { k: 'win', label: '赢局' },
+                  { k: 'loss', label: '输局' },
+                  { k: 'custom', label: '内战' },
+                ] as Array<{ k: MatchOutcome; label: string }>
+              ).map((o) => (
+                <button
+                  key={o.k}
+                  type="button"
+                  disabled={isReadOnlyView}
+                  onClick={() => setDraft((p) => ({ ...p, matchOutcome: o.k }))}
+                  className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer disabled:opacity-60 ${
+                    draft.matchOutcome === o.k
+                      ? o.k === 'win'
+                        ? 'bg-emerald-500/20 text-emerald-200'
+                        : o.k === 'loss'
+                        ? 'bg-rose-500/20 text-rose-200'
+                        : 'bg-[#d8b56c]/20 text-[#f2dfb0]'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  {o.label}
+                </button>
+              ))}
+            </div>
+
+            <span className="text-zinc-500 hidden sm:inline">·</span>
+            <span className="text-zinc-400">本局主盘玩法：</span>
+            <span className="px-2 py-0.5 rounded-md bg-[#d8b56c]/14 border border-[#d8b56c]/35 text-[#f2dfb0] font-medium">
+              {MAIN_MODE_OPTIONS.find((m) => m.key === rules.main.mode)?.label ??
+                rules.main.mode}
+            </span>
+            <span className="px-2 py-0.5 rounded-md bg-white/[0.05] text-zinc-300">
+              {metricMeta.shortLabel}
+            </span>
+            {rules.main.mode !== 'none' && (
+              <span className="px-2 py-0.5 rounded-md bg-white/[0.05] text-zinc-200 tabular-nums">
+                底注 {formatRanch(rules.main.baseStakeCents, room.unitPreset, { withEmoji: false })}
+              </span>
+            )}
+            {draft.voidScope !== 'none' && (
+              <span className="px-2 py-0.5 rounded-md bg-rose-500/15 border border-rose-400/35 text-rose-200">
+                {draft.voidScope === 'all' ? '整局流局' : '仅主盘流局'}
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowRuleEditor((v) => !v)}
+              className={`px-2.5 py-1.5 rounded-lg font-medium flex items-center gap-1 cursor-pointer transition-colors ${
+                showRuleEditor
+                  ? 'bg-[#d8b56c]/18 border border-[#d8b56c]/40 text-[#f5e3b3]'
+                  : 'btn-ghost text-[#e5c886] border-[#d8b56c]/25'
+              }`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+              {showRuleEditor ? '收起规则' : '改规则'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowRoundExtras((v) => !v)}
+              className={`px-2.5 py-1.5 rounded-lg flex items-center gap-1 cursor-pointer transition-colors ${
+                showRoundExtras || draft.voidScope !== 'none' || draft.note
+                  ? 'bg-white/[0.1] border border-white/[0.18] text-zinc-100'
+                  : 'btn-ghost text-zinc-300'
+              }`}
+            >
+              <Tag className="w-3.5 h-3.5" aria-hidden="true" />
+              备注 / 流局
+            </button>
+          </div>
+        </div>
+
+        {/* Applied reasons chips (only after user enters stats or marks void) */}
+        {(hasAnyTypedStats || draft.voidScope !== 'none') &&
+          preview.mainAppliedReasons.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {preview.mainAppliedReasons.map((r, i) => (
+              <span
+                key={i}
+                className={`px-2 py-0.5 rounded-full text-[11px] border ${
+                  r.includes('作废') || r.includes('流局')
+                    ? 'bg-white/[0.04] border-white/[0.1] text-zinc-400'
+                    : 'bg-emerald-500/12 border-emerald-400/30 text-emerald-200'
+                }`}
+              >
+                {r}
+              </span>
+            ))}
+          </div>
+        )}
+
+        {/* Collapsible Extras: Void scope, Note, Variant Tags */}
+        {showRoundExtras && (
+          <fieldset
+            disabled={isReadOnlyView}
+            className="space-y-2.5 pt-3 border-t border-white/[0.07] border-x-0 border-b-0 m-0 p-0 min-w-0 disabled:opacity-60"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="流局状态"
+                value={draft.voidScope}
+                onChange={(e) =>
+                  setDraft((p) => ({
+                    ...p,
+                    voidScope: e.target.value as VoidScope,
+                  }))
+                }
+                className={`px-2.5 py-1.5 rounded-lg font-medium border cursor-pointer ${
+                  draft.voidScope === 'none'
+                    ? 'input-luxe text-zinc-200'
+                    : 'bg-rose-500/15 border-rose-400/45 text-rose-200'
+                }`}
+              >
+                <option value="none">正常结算</option>
+                <option value="main_only">仅主盘流局 (保留把挂/副盘)</option>
+                <option value="all">整局流局作废 (全流水归0)</option>
+              </select>
+
+              {draft.voidScope !== 'none' && (
+                <input
+                  type="text"
+                  value={draft.voidReason || ''}
+                  onChange={(e) =>
+                    setDraft((p) => ({ ...p, voidReason: e.target.value }))
+                  }
+                  placeholder="流局原因（如：怨恨锁链）…"
+                  aria-label="流局原因"
+                  className="px-3 py-1.5 rounded-lg input-luxe border-rose-500/40 text-rose-100 w-48"
+                />
+              )}
+
+              <input
+                type="text"
+                value={draft.note}
+                onChange={(e) => setDraft((p) => ({ ...p, note: e.target.value }))}
+                placeholder="本局备注（可选）…"
+                aria-label="本局备注"
+                className="flex-1 min-w-[180px] px-3 py-1.5 rounded-lg input-luxe text-zinc-200 focus:outline-none"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] text-zinc-500">标签：</span>
+              {VARIANT_TAG_PRESETS.map((tag) => {
+                const active = draft.variantTags.includes(tag);
+                return (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => toggleVariantTag(tag)}
+                    className={`px-2 py-0.5 rounded-full text-[11px] border transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#d8b56c]/16 border-[#d8b56c]/40 text-[#f2dfb0]'
+                        : 'surface-recessed text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    {active ? '✓ ' : '+ '}
+                    {tag}
+                  </button>
+                );
+              })}
+            </div>
+          </fieldset>
+        )}
+
+        {/* Collapsible Main Rule Editor */}
+        {showRuleEditor && (
+          <div className="space-y-3 pt-3 border-t border-white/[0.07]">
+            <fieldset
+              disabled={isReadOnlyView}
+              className="space-y-3 border-0 m-0 p-0 min-w-0 disabled:opacity-65"
+            >
+            {/* Mode buttons */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+              {MAIN_MODE_OPTIONS.map((m) => {
+                const active = rules.main.mode === m.key;
+                return (
+                  <button
+                    key={m.key}
+                    type="button"
+                    onClick={() =>
+                      setDraft((prev) => {
+                        const nextRules = {
+                          ...prev.ruleSnapshot,
+                          main: { ...prev.ruleSnapshot.main, mode: m.key },
+                        };
+                        let nextStats = prev.playerStats;
+                        if (
+                          m.key === 'custom_10p' &&
+                          nextRules.main.custom10pVariant === 'escort_prince'
+                        ) {
+                          nextStats = normalizeEscortPrinces(nextStats);
+                        }
+                        return {
+                          ...prev,
+                          ruleSnapshot: nextRules,
+                          playerStats: nextStats,
+                        };
+                      })
+                    }
+                    className={`text-left p-2.5 rounded-xl border transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#d8b56c]/16 border-[#d8b56c]/45 text-[#f5e3b3]'
+                        : 'surface-recessed text-zinc-300 hover:border-white/[0.15]'
+                    }`}
+                  >
+                    <div className="font-semibold">{m.label}</div>
+                    <div className="text-[11px] text-zinc-400 mt-0.5 leading-snug">
+                      {m.desc}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Stake + Mode sub-option + Metric */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+              {rules.main.mode !== 'none' && (
+                <div className="p-3 rounded-xl surface-recessed space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-zinc-300 font-medium">
+                      {rules.main.mode === 'mode_212'
+                        ? '每队筹码'
+                        : rules.main.mode === 'grab_1' &&
+                          rules.main.grab1PayoutStyle !== 'per_winner'
+                        ? '单包总金额'
+                        : '基础底注'}
+                    </span>
+                    <span className="text-[11px] text-[#e8cb8a] tabular-nums">
+                      ≈ {formatRanch(rules.main.baseStakeCents, room.unitPreset, { withEmoji: false })}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      min={0}
+                      step="any"
+                      aria-label="主盘底注金额"
+                      value={fromCents(rules.main.baseStakeCents)}
+                      onChange={(e) =>
+                        updateRules((r) => ({
+                          ...r,
+                          main: {
+                            ...r.main,
+                            baseStakeCents: Math.max(0, toCents(Number(e.target.value))),
+                          },
+                        }))
+                      }
+                      className="w-full px-2.5 py-1.5 rounded-lg input-luxe text-sm font-semibold text-[#f2dfb0] tabular-nums"
+                    />
+                    {[...room.unitPreset.units]
+                      .sort((a, b) => a.valueCents - b.valueCents)
+                      .slice(0, 2)
+                      .map((u) => (
+                        <button
+                          key={u.id}
+                          type="button"
+                          onClick={() =>
+                            updateRules((r) => ({
+                              ...r,
+                              main: { ...r.main, baseStakeCents: u.valueCents },
+                            }))
+                          }
+                          className="px-2 py-1.5 rounded-lg btn-ghost text-zinc-200 whitespace-nowrap cursor-pointer"
+                        >
+                          1{u.name}
+                        </button>
+                      ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Mode-specific controls */}
+              {rules.main.mode === 'grab_1' && (
+                <div className="p-3 rounded-xl surface-recessed space-y-2">
+                  <span className="text-zinc-300 font-medium block">发包方式与平局</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        { k: 'per_winner', l: '每人1份' },
+                        { k: 'pool_equal', l: '单包平分' },
+                        { k: 'pool_lucky', l: '拼手气' },
+                      ] as const
+                    ).map((o) => (
+                      <button
+                        key={o.k}
+                        type="button"
+                        onClick={() =>
+                          updateRules((r) => ({
+                            ...r,
+                            main: { ...r.main, grab1PayoutStyle: o.k },
+                          }))
+                        }
+                        className={`px-2 py-1 rounded-lg border cursor-pointer ${
+                          rules.main.grab1PayoutStyle === o.k
+                            ? 'bg-[#d8b56c]/16 border-[#d8b56c]/40 text-[#f2dfb0]'
+                            : 'surface-card text-zinc-400'
+                        }`}
+                      >
+                        {o.l}
+                      </button>
+                    ))}
+                    {rules.main.grab1PayoutStyle === 'pool_lucky' && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDraft((p) => ({
+                            ...p,
+                            luckySeed: Math.floor(Math.random() * 1_000_000) + 1,
+                          }))
+                        }
+                        className="px-2 py-1 rounded-lg bg-rose-500/20 border border-rose-400/40 text-rose-200 flex items-center gap-1 cursor-pointer"
+                      >
+                        <RefreshCw className="w-3 h-3" aria-hidden="true" />
+                        重抽
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-3 text-[11px] text-zinc-400">
+                    <span>并列垫底:</span>
+                    <label className="inline-flex items-center gap-1 cursor-pointer">
+                      <input
+                        type="radio"
+                        checked={rules.main.grab1TiePolicy === 'void'}
+                        onChange={() =>
+                          updateRules((r) => ({
+                            ...r,
+                            main: { ...r.main, grab1TiePolicy: 'void' },
+                          }))
+                        }
+                      />
+                      作废
+                    </label>
+                    <label className="inline-flex items-center gap-1 cursor-pointer">
+                      <input
+                        type="radio"
+                        checked={rules.main.grab1TiePolicy === 'split_losers'}
+                        onChange={() =>
+                          updateRules((r) => ({
+                            ...r,
+                            main: { ...r.main, grab1TiePolicy: 'split_losers' },
+                          }))
+                        }
+                      />
+                      平摊
+                    </label>
+                  </div>
+                </div>
+              )}
+
+              {rules.main.mode === 'grab_2' && (
+                <div className="p-3 rounded-xl surface-recessed space-y-2">
+                  <span className="text-zinc-300 font-medium block">保三 / 阶梯变体</span>
+                  <select
+                    aria-label="保三变体"
+                    value={rules.main.grab2Variant}
+                    onChange={(e) =>
+                      updateRules((r) => ({
+                        ...r,
+                        main: {
+                          ...r.main,
+                          grab2Variant: e.target.value as RuleSnapshot['main']['grab2Variant'],
+                        },
+                      }))
+                    }
+                    className="w-full px-2.5 py-1.5 rounded-lg input-luxe text-zinc-100"
+                  >
+                    <option value="keep3_paired">保三对位 (第5→1, 第4→2, 第3保本)</option>
+                    <option value="keep3_pool_equal">后2合发奖池 → 前2平分</option>
+                    <option value="keep3_pool_lucky">后2合发奖池 → 前2拼手气</option>
+                    <option value="keep3_double_last">保三加重 (第5出2×→1, 第4出1×→2)</option>
+                    <option value="full_ladder">全梯度排位 (+2, +1, 0, -1, -2)</option>
+                  </select>
+                  {rules.main.grab2Variant === 'keep3_pool_lucky' && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDraft((p) => ({
+                          ...p,
+                          luckySeed: Math.floor(Math.random() * 1_000_000) + 1,
+                        }))
+                      }
+                      className="px-2 py-1 rounded-lg bg-rose-500/20 border border-rose-400/40 text-rose-200 inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <RefreshCw className="w-3 h-3" aria-hidden="true" />
+                      重抽手气
+                    </button>
+                  )}
+                  {rules.main.grab2Variant === 'full_ladder' &&
+                    (() => {
+                      const n = draft.playerStats.length;
+                      const currentWeights =
+                        rules.main.ladderWeights.length === n
+                          ? rules.main.ladderWeights
+                          : n === 5
+                          ? [2, 1, 0, -1, -2]
+                          : n === 4
+                          ? [2, 1, -1, -2]
+                          : n === 3
+                          ? [1, 0, -1]
+                          : Array.from({ length: n }, (_, i) => n - 1 - 2 * i);
+                      const wSum = currentWeights.reduce((a, b) => a + b, 0);
+                      return (
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="text-zinc-400">名次权重 (之和=0):</span>
+                            <span
+                              className={
+                                Math.abs(wSum) < 1e-6 ? 'text-emerald-400' : 'text-rose-400'
+                              }
+                            >
+                              和={wSum}
+                              {Math.abs(wSum) >= 1e-6 ? '（≠0 将按默认阶梯）' : ''}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap gap-1">
+                            {currentWeights.map((w, idx) => (
+                              <label key={idx} className="inline-flex items-center gap-0.5 text-[11px] text-zinc-400">
+                                <span>#{idx + 1}</span>
+                                <input
+                                  type="number"
+                                  step={0.5}
+                                  value={w}
+                                  onChange={(e) => {
+                                    const next = [...currentWeights];
+                                    next[idx] = Number(e.target.value) || 0;
+                                    updateRules((r) => ({
+                                      ...r,
+                                      main: { ...r.main, ladderWeights: next },
+                                    }));
+                                  }}
+                                  className="w-11 px-1 py-0.5 rounded input-luxe text-[#f2dfb0] text-center tabular-nums"
+                                />
+                              </label>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })()}
+                </div>
+              )}
+
+              {rules.main.mode === 'mode_212' && (
+                <div className="p-3 rounded-xl surface-recessed space-y-2">
+                  <span className="text-zinc-300 font-medium block">212 分队（单人×2）</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={assign212BySeat}
+                      className="px-2 py-1 rounded-lg btn-ghost text-zinc-200 cursor-pointer"
+                    >
+                      按楼层 1+2 / 3 / 4+5
+                    </button>
+                    <button
+                      type="button"
+                      onClick={randomize212Teams}
+                      className="px-2 py-1 rounded-lg bg-[#d8b56c]/14 border border-[#d8b56c]/35 text-[#e8cb8a] inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Shuffle className="w-3 h-3" aria-hidden="true" />
+                      随机分队
+                    </button>
+                  </div>
+                  <label className="inline-flex items-center gap-1.5 text-[11px] text-zinc-400 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={rules.main.mode212VoidOnTie}
+                      onChange={(e) =>
+                        updateRules((r) => ({
+                          ...r,
+                          main: { ...r.main, mode212VoidOnTie: e.target.checked },
+                        }))
+                      }
+                    />
+                    极值并列平局作废
+                  </label>
+                </div>
+              )}
+
+              {rules.main.mode === 'custom_10p' && (
+                <div className="p-3 rounded-xl surface-recessed space-y-2">
+                  <span className="text-zinc-300 font-medium block">10人内战子模式</span>
+                  <select
+                    aria-label="10人内战子模式"
+                    value={rules.main.custom10pVariant}
+                    onChange={(e) => {
+                      const nextVar = e.target.value as RuleSnapshot['main']['custom10pVariant'];
+                      setDraft((prev) => ({
+                        ...prev,
+                        ruleSnapshot: {
+                          ...prev.ruleSnapshot,
+                          main: { ...prev.ruleSnapshot.main, custom10pVariant: nextVar },
+                        },
+                        playerStats:
+                          nextVar === 'escort_prince'
+                            ? normalizeEscortPrinces(prev.playerStats)
+                            : prev.playerStats,
+                      }));
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded-lg input-luxe text-zinc-100"
+                  >
+                    <option value="team_5v5_win">5v5 胜负内战</option>
+                    <option value="team_5v5_damage">5v5 团队总伤害</option>
+                    <option value="escort_prince">护送王子 (比双方王子)</option>
+                    <option value="dual_212">双边独立 212</option>
+                  </select>
+                  {rules.main.custom10pVariant === 'team_5v5_win' && (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateRules((r) => ({
+                            ...r,
+                            main: { ...r.main, custom10pWinnerSide: 'blue' },
+                          }))
+                        }
+                        className={`flex-1 py-1 rounded border cursor-pointer ${
+                          rules.main.custom10pWinnerSide === 'blue'
+                            ? 'bg-sky-500/25 border-sky-400 text-sky-200'
+                            : 'input-luxe text-zinc-400'
+                        }`}
+                      >
+                        蓝方胜
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateRules((r) => ({
+                            ...r,
+                            main: { ...r.main, custom10pWinnerSide: 'red' },
+                          }))
+                        }
+                        className={`flex-1 py-1 rounded border cursor-pointer ${
+                          rules.main.custom10pWinnerSide === 'red'
+                            ? 'bg-rose-500/25 border-rose-400 text-rose-200'
+                            : 'input-luxe text-zinc-400'
+                        }`}
+                      >
+                        红方胜
+                      </button>
+                    </div>
+                  )}
+                  {rules.main.custom10pVariant === 'escort_prince' && (
+                    <label className="inline-flex items-center gap-1.5 text-[11px] text-[#f2dfb0] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={rules.main.princeDoubleStake}
+                        onChange={(e) =>
+                          updateRules((r) => ({
+                            ...r,
+                            main: { ...r.main, princeDoubleStake: e.target.checked },
+                          }))
+                        }
+                      />
+                      双方王子双倍赏罚 (2×)
+                    </label>
+                  )}
+                  {rules.main.custom10pVariant === 'dual_212' && (
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={assignDual212BySeat}
+                        className="px-2 py-1 rounded-lg btn-ghost text-[11px] text-zinc-200 cursor-pointer"
+                      >
+                        双边按楼层
+                      </button>
+                      <button
+                        type="button"
+                        onClick={randomizeDual212Teams}
+                        className="px-2 py-1 rounded-lg bg-[#d8b56c]/14 border border-[#d8b56c]/35 text-[11px] text-[#e8cb8a] inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Shuffle className="w-3 h-3" aria-hidden="true" />
+                        双边随机
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {rules.main.mode === 'vote_culprit' && (
+                <div className="p-3 rounded-xl surface-recessed space-y-2">
+                  <span className="text-zinc-300 font-medium block">投票模式</span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateRules((r) => ({
+                          ...r,
+                          main: { ...r.main, voteUndercoverMode: false },
+                        }))
+                      }
+                      className={`flex-1 py-1 rounded border cursor-pointer ${
+                        !rules.main.voteUndercoverMode
+                          ? 'bg-[#d8b56c]/16 border-[#d8b56c]/45 text-[#f2dfb0]'
+                          : 'input-luxe text-zinc-400'
+                      }`}
+                    >
+                      暗投战犯
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateRules((r) => ({
+                          ...r,
+                          main: { ...r.main, voteUndercoverMode: true },
+                        }))
+                      }
+                      className={`flex-1 py-1 rounded border cursor-pointer ${
+                        rules.main.voteUndercoverMode
+                          ? 'bg-purple-500/20 border-purple-400 text-purple-200'
+                          : 'input-luxe text-zinc-400'
+                      }`}
+                    >
+                      抓卧底
+                    </button>
+                  </div>
+                  {rules.main.voteUndercoverMode && (
+                    <div className="flex items-center gap-3 text-[11px]">
+                      <label className="inline-flex items-center gap-1 text-emerald-300 cursor-pointer">
+                        <input
+                          type="radio"
+                          checked={rules.main.undercoverCaught}
+                          onChange={() =>
+                            updateRules((r) => ({
+                              ...r,
+                              main: { ...r.main, undercoverCaught: true },
+                            }))
+                          }
+                        />
+                        卧底被抓
+                      </label>
+                      <label className="inline-flex items-center gap-1 text-rose-300 cursor-pointer">
+                        <input
+                          type="radio"
+                          checked={!rules.main.undercoverCaught}
+                          onChange={() =>
+                            updateRules((r) => ({
+                              ...r,
+                              main: { ...r.main, undercoverCaught: false },
+                            }))
+                          }
+                        />
+                        卧底逃脱
+                      </label>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Metric selector */}
+              <div className="p-3 rounded-xl surface-recessed space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-zinc-300 font-medium">计分指标</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateRules((r) => ({
+                        ...r,
+                        metric: {
+                          ...r.metric,
+                          rankDirection:
+                            r.metric.rankDirection === 'higher_wins'
+                              ? 'lower_wins'
+                              : 'higher_wins',
+                        },
+                      }))
+                    }
+                    className="text-[11px] px-2 py-0.5 rounded btn-ghost text-[#e8cb8a] cursor-pointer"
+                  >
+                    {rules.metric.rankDirection === 'higher_wins' ? '高分胜' : '低分胜'}
+                  </button>
+                </div>
+                <select
+                  aria-label="计分指标"
+                  value={rules.metric.metricType}
+                  onChange={(e) => {
+                    const nextType = e.target.value as MetricType;
+                    updateRules((r) => ({
+                      ...r,
+                      metric: {
+                        ...r.metric,
+                        metricType: nextType,
+                        rankDirection: METRIC_META_MAP[nextType].defaultDirection,
+                      },
+                    }));
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-lg input-luxe text-zinc-100"
+                >
+                  {Object.values(METRIC_META_MAP).map((m) => (
+                    <option key={m.type} value={m.type}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            </fieldset>
+
+            {/* Inner collapsible: Multipliers & Compensation (toggle always usable even in read-only view) */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowRuleMultipliers((v) => !v)}
+                className="text-[11px] text-zinc-400 hover:text-[#e8cb8a] inline-flex items-center gap-1 cursor-pointer"
+              >
+                {showRuleMultipliers ? (
+                  <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                )}
+                进阶倍率与补偿（输局翻倍 / 断层暴击 / 五杀赏金 / 让分）
+              </button>
+              {onSaveRulesAsRoomDefault && !isReadOnlyView && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onSaveRulesAsRoomDefault(draft.ruleSnapshot, draft.variantTags)
+                  }
+                  className="px-2.5 py-1 rounded-lg btn-ghost border-[#d8b56c]/30 text-[#f2dfb0] text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <BookmarkCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                  存为本桌默认
+                </button>
+              )}
+            </div>
+
+            {showRuleMultipliers && (
+              <fieldset
+                disabled={isReadOnlyView}
+                className="p-3 rounded-xl surface-recessed flex flex-wrap items-center gap-x-5 gap-y-2.5 border-white/[0.08] m-0 min-w-0 disabled:opacity-65"
+              >
+                <label className="inline-flex items-center gap-1.5 text-zinc-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={rules.winLoss.enabled}
+                    onChange={(e) =>
+                      updateRules((r) => ({
+                        ...r,
+                        winLoss: { ...r.winLoss, enabled: e.target.checked },
+                      }))
+                    }
+                  />
+                  <span>输局翻倍</span>
+                  {rules.winLoss.enabled && (
+                    <>
+                      <input
+                        type="number"
+                        min={1}
+                        max={10}
+                        step={0.5}
+                        aria-label="输局倍率"
+                        value={rules.winLoss.lossMultiplier}
+                        onChange={(e) =>
+                          updateRules((r) => ({
+                            ...r,
+                            winLoss: {
+                              ...r.winLoss,
+                              lossMultiplier: Math.max(1, Number(e.target.value) || 1),
+                            },
+                          }))
+                        }
+                        className="w-12 px-1 py-0.5 rounded input-luxe text-[#f2dfb0] tabular-nums"
+                      />
+                      <span>×</span>
+                      {rules.main.mode === 'grab_1' && (
+                        <label className="inline-flex items-center gap-1 text-[#e8cb8a] ml-1 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={rules.winLoss.lossExtraGrab}
+                            onChange={(e) =>
+                              updateRules((r) => ({
+                                ...r,
+                                winLoss: { ...r.winLoss, lossExtraGrab: e.target.checked },
+                              }))
+                            }
+                          />
+                          加抓1人
+                        </label>
+                      )}
+                    </>
+                  )}
+                </label>
+
+                <label className="inline-flex items-center gap-1.5 text-zinc-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={rules.damageGapCrit.enabled}
+                    onChange={(e) =>
+                      updateRules((r) => ({
+                        ...r,
+                        damageGapCrit: { ...r.damageGapCrit, enabled: e.target.checked },
+                      }))
+                    }
+                  />
+                  <span>断层暴击</span>
+                  {rules.damageGapCrit.enabled && (
+                    <span className="inline-flex items-center gap-1 text-[11px] text-zinc-400">
+                      ×
+                      <input
+                        type="number"
+                        min={1.5}
+                        max={10}
+                        step={0.5}
+                        aria-label="断层暴击倍率"
+                        value={rules.damageGapCrit.multiplier}
+                        onChange={(e) =>
+                          updateRules((r) => ({
+                            ...r,
+                            damageGapCrit: {
+                              ...r.damageGapCrit,
+                              multiplier: Math.max(1, Number(e.target.value) || 2),
+                            },
+                          }))
+                        }
+                        className="w-12 px-1 py-0.5 rounded input-luxe text-[#f2dfb0] tabular-nums"
+                      />
+                      (&lt;
+                      <input
+                        type="number"
+                        min={0}
+                        step={1000}
+                        aria-label="保底伤害红线"
+                        value={rules.damageGapCrit.minDamageThreshold}
+                        onChange={(e) =>
+                          updateRules((r) => ({
+                            ...r,
+                            damageGapCrit: {
+                              ...r.damageGapCrit,
+                              minDamageThreshold: Math.max(0, Number(e.target.value) || 0),
+                            },
+                          }))
+                        }
+                        className="w-16 px-1 py-0.5 rounded input-luxe text-zinc-200 tabular-nums"
+                      />
+                      )
+                    </span>
+                  )}
+                </label>
+
+                <div className="inline-flex items-center gap-1.5 text-zinc-300">
+                  <span>五杀赏金/人:</span>
+                  <input
+                    type="number"
+                    min={0}
+                    step="any"
+                    aria-label="五杀赏金"
+                    value={fromCents(rules.pentakill.bountyPerTeammateCents)}
+                    onChange={(e) =>
+                      updateRules((r) => ({
+                        ...r,
+                        pentakill: {
+                          ...r.pentakill,
+                          bountyPerTeammateCents: Math.max(0, toCents(Number(e.target.value))),
+                        },
+                      }))
+                    }
+                    className="w-14 px-1.5 py-0.5 rounded input-luxe text-[#f2dfb0] tabular-nums"
+                  />
+                  <label className="inline-flex items-center gap-1 text-[11px] text-zinc-400 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={rules.pentakill.exemptFromBottom}
+                      onChange={(e) =>
+                        updateRules((r) => ({
+                          ...r,
+                          pentakill: { ...r.pentakill, exemptFromBottom: e.target.checked },
+                        }))
+                      }
+                    />
+                    免垫底
+                  </label>
+                  <label className="inline-flex items-center gap-1 text-[11px] text-zinc-400 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={rules.pentakill.doubleMainStake}
+                      onChange={(e) =>
+                        updateRules((r) => ({
+                          ...r,
+                          pentakill: { ...r.pentakill, doubleMainStake: e.target.checked },
+                        }))
+                      }
+                    />
+                    主盘×2
+                  </label>
+                </div>
+
+                <label className="inline-flex items-center gap-1 text-zinc-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={rules.metric.applyHandicap}
+                    onChange={(e) =>
+                      updateRules((r) => ({
+                        ...r,
+                        metric: { ...r.metric, applyHandicap: e.target.checked },
+                      }))
+                    }
+                  />
+                  启用让分系数
+                </label>
+
+                <label className="inline-flex items-center gap-1 text-zinc-300">
+                  <span>拿头扣分:</span>
+                  <input
+                    type="number"
+                    min={0}
+                    step={500}
+                    aria-label="拿头扣分"
+                    value={rules.metric.killPenaltyPerKill}
+                    onChange={(e) =>
+                      updateRules((r) => ({
+                        ...r,
+                        metric: {
+                          ...r.metric,
+                          killPenaltyPerKill: Math.max(0, Number(e.target.value) || 0),
+                        },
+                      }))
+                    }
+                    className="w-16 px-1.5 py-0.5 rounded input-luxe text-zinc-200 tabular-nums"
+                  />
+                </label>
+              </fieldset>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* CARD 2: UNIFIED PLAYER STATS & LIVE RESULT TABLE */}
+      <section className="rounded-2xl surface-card p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-[#f5efe0]">
+            参战战绩（{draft.playerStats.length}人）
+          </h2>
+
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            <button
+              type="button"
+              disabled={isReadOnlyView}
+              onClick={() => {
+                setAutoEntryTab('ocr');
+                setAutoEntryIngest(null);
+                setAutoEntryOpen(true);
+              }}
+              className="px-2.5 py-1.5 rounded-lg bg-emerald-500/12 hover:bg-emerald-500/20 border border-emerald-400/35 text-emerald-200 font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+            >
+              <Camera className="w-3.5 h-3.5" aria-hidden="true" />
+              截图 OCR 识别
+            </button>
+            <button
+              type="button"
+              disabled={isReadOnlyView}
+              onClick={() => {
+                setAutoEntryTab('lcu');
+                setAutoEntryIngest(pendingIngests[pendingIngests.length - 1] ?? null);
+                setAutoEntryOpen(true);
+              }}
+              className="px-2.5 py-1.5 rounded-lg bg-[#d8b56c]/14 hover:bg-[#d8b56c]/22 border border-[#d8b56c]/35 text-[#f2dfb0] font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+            >
+              <Zap className="w-3.5 h-3.5" aria-hidden="true" />
+              桌面助手 · LCU 自动推数
+              {pendingIngests.length > 0 && (
+                <span className="px-1.5 rounded-full bg-emerald-400 text-[#0b0d12] text-[10px] font-bold">
+                  {pendingIngests.length}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              disabled={isReadOnlyView}
+              onClick={fillSimulatedData}
+              className="px-2.5 py-1.5 rounded-lg btn-ghost text-zinc-300 inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+              title="填入随机伤害体验算账"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-[#e5c886]" aria-hidden="true" />
+              模拟
+            </button>
+            <button
+              type="button"
+              disabled={isReadOnlyView || !hasAnyTypedStats}
+              onClick={clearTypedStats}
+              className="px-2.5 py-1.5 rounded-lg btn-ghost text-zinc-400 hover:text-zinc-200 inline-flex items-center gap-1 cursor-pointer disabled:opacity-35"
+              title="清空本局已填数字"
+            >
+              <Eraser className="w-3.5 h-3.5" aria-hidden="true" />
+              清空
+            </button>
+          </div>
+        </div>
+
+        {/* Compact Roster & Columns Controls (player chips collapsed by default to keep damage input above the fold) */}
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowRosterPicker((v) => !v)}
+              className={`px-2.5 py-1 rounded-lg border transition-colors inline-flex items-center gap-1 cursor-pointer ${
+                showRosterPicker
+                  ? 'bg-[#d8b56c]/16 border-[#d8b56c]/40 text-[#f5e3b3] font-medium'
+                  : 'surface-recessed text-zinc-300 hover:text-[#f2dfb0]'
+              }`}
+            >
+              <Users className="w-3 h-3" aria-hidden="true" />
+              换人 / 调座
+              {showRosterPicker ? (
+                <ChevronUp className="w-3 h-3" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="w-3 h-3" aria-hidden="true" />
+              )}
+            </button>
+            {!isReadOnlyView && onQuickAddPlayer && (
+              <button
+                type="button"
+                onClick={() => {
+                  setQuickAddOpen((v) => !v);
+                  setQuickAddError(null);
+                }}
+                className="px-2.5 py-1 rounded-lg btn-ghost text-zinc-300 hover:text-[#f2dfb0] inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Plus className="w-3 h-3" aria-hidden="true" />
+                加队友
+              </button>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowAdvancedCols((v) => !v)}
+            className="text-[11px] text-zinc-400 hover:text-[#e8cb8a] px-2 py-1 rounded-md hover:bg-white/[0.04] cursor-pointer"
+          >
+            {showAdvancedColumns ? '精简列' : '五杀 / 判垫底'}
+          </button>
+        </div>
+
+        {showRosterPicker && (
+          <div className="flex flex-wrap items-center gap-1.5 p-2.5 rounded-xl surface-recessed text-xs">
+            <span className="text-[11px] text-zinc-500 mr-1">点选本局上场：</span>
+            {room.players.map((p) => {
+              const inRound = draft.playerStats.some((s) => s.playerId === p.id);
+              const cannotUncheck = inRound && draft.playerStats.length <= 2;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  disabled={isReadOnlyView || cannotUncheck}
+                  title={cannotUncheck ? '每局至少需要 2 名参战玩家' : undefined}
+                  onClick={() => toggleParticipant(p.id)}
+                  className={`px-2.5 py-1 rounded-lg border transition-colors cursor-pointer disabled:opacity-60 ${
+                    inRound
+                      ? 'bg-[#d8b56c]/16 border-[#d8b56c]/40 text-[#f5e3b3] font-medium'
+                      : 'surface-card text-zinc-500 hover:text-zinc-200'
+                  }`}
+                >
+                  {p.name}
+                  {p.role === 'spectator' ? '(观战)' : ''}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {quickAddOpen && !isReadOnlyView && onQuickAddPlayer && (
+          <form
+            onSubmit={(e) => void handleQuickAddSubmit(e)}
+            className="flex flex-wrap items-center gap-2 p-2.5 rounded-xl surface-recessed text-xs"
+          >
+            <input
+              type="text"
+              name="inlineNewPlayer"
+              autoComplete="off"
+              spellCheck={false}
+              maxLength={24}
+              value={quickPlayerName}
+              onChange={(e) => setQuickPlayerName(e.target.value)}
+              placeholder="输入新队友昵称…"
+              aria-label="新增上桌队友昵称"
+              className="w-44 px-2.5 py-1.5 rounded-lg input-luxe focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={quickAddBusy || !quickPlayerName.trim()}
+              className="px-3 py-1.5 rounded-lg btn-gold disabled:opacity-40 font-semibold cursor-pointer"
+            >
+              {quickAddBusy ? '添加中…' : '添加'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setQuickAddOpen(false)}
+              className="px-2 py-1.5 rounded-lg btn-ghost text-zinc-400 cursor-pointer"
+            >
+              收起
+            </button>
+            {quickAddError && (
+              <span role="alert" className="text-rose-300 text-[11px]">
+                {quickAddError}
+              </span>
+            )}
+          </form>
+        )}
+
+        {/* Mode live team banners (212 / dual_212 / escort_prince) */}
+        {rules.main.mode === 'mode_212' && preview.team212Summary && (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+            {preview.team212Summary.map((t, idx) => (
+              <div
+                key={t.team}
+                className={`px-3 py-2 rounded-xl border flex items-center justify-between ${
+                  idx === 0
+                    ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-200'
+                    : idx === preview.team212Summary!.length - 1
+                    ? 'bg-rose-500/10 border-rose-500/35 text-rose-200'
+                    : 'surface-recessed text-zinc-300'
+                }`}
+              >
+                <span>
+                  <strong>{t.team}队{t.isSolo ? '(×2)' : ''}</strong>{' '}
+                  <span className="text-zinc-400">{t.playerIds.map(nameOf).join('+')}</span>
+                </span>
+                <span className="font-bold tabular-nums">{t.teamScore.toLocaleString()}</span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {rules.main.mode === 'custom_10p' &&
+          rules.main.custom10pVariant === 'dual_212' &&
+          preview.dual212Summary && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs">
+              {(
+                [
+                  { label: '蓝方 212', list: preview.dual212Summary.blue, color: 'text-sky-300' },
+                  { label: '红方 212', list: preview.dual212Summary.red, color: 'text-rose-300' },
+                ] as const
+              ).map((side) => (
+                <div key={side.label} className="p-2.5 rounded-xl surface-recessed space-y-1">
+                  <div className={`font-semibold ${side.color}`}>{side.label}</div>
+                  {side.list.map((t, idx) => (
+                    <div key={t.team} className="flex items-center justify-between text-[11px]">
+                      <span>
+                        <strong>{t.team}队{t.isSolo ? '(×2)' : ''}</strong>{' '}
+                        <span className="text-zinc-400">{t.playerIds.map(nameOf).join('+')}</span>
+                      </span>
+                      <span
+                        className={`font-bold tabular-nums ${
+                          idx === 0
+                            ? 'text-emerald-300'
+                            : idx === side.list.length - 1
+                            ? 'text-rose-300'
+                            : 'text-zinc-300'
+                        }`}
+                      >
+                        {t.teamScore.toLocaleString()}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+          )}
+
+        {rules.main.mode === 'custom_10p' &&
+          rules.main.custom10pVariant === 'escort_prince' &&
+          (() => {
+            const half = Math.ceil(draft.playerStats.length / 2);
+            const blueP =
+              draft.playerStats.find((s, i) => (s.team10p ? s.team10p === 'blue' : i < half) && s.isPrince) ??
+              draft.playerStats.find((s, i) => (s.team10p ? s.team10p === 'blue' : i < half));
+            const redP =
+              draft.playerStats.find((s, i) => (s.team10p ? s.team10p === 'red' : i >= half) && s.isPrince) ??
+              draft.playerStats.find((s, i) => (s.team10p ? s.team10p === 'red' : i >= half));
+            const bScore = blueP ? breakdownByPlayerId.get(blueP.playerId)?.effectiveScore ?? 0 : 0;
+            const rScore = redP ? breakdownByPlayerId.get(redP.playerId)?.effectiveScore ?? 0 : 0;
+            return (
+              <div className="px-3 py-2 rounded-xl bg-[#d8b56c]/14 border border-[#d8b56c]/35 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-[#f2dfb0]">护送王子对决</span>
+                <div className="flex items-center gap-2.5 tabular-nums">
+                  <span className="text-sky-300 font-semibold">
+                    蓝王子 {blueP ? nameOf(blueP.playerId) : '-'} ({bScore.toLocaleString()})
+                  </span>
+                  <span className="text-zinc-500">VS</span>
+                  <span className="text-rose-300 font-semibold">
+                    红王子 {redP ? nameOf(redP.playerId) : '-'} ({rScore.toLocaleString()})
+                  </span>
+                </div>
+              </div>
+            );
+          })()}
+
+        {/* UNIFIED STATS & LIVE PROFIT/LOSS TABLE */}
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr className="border-b border-white/[0.08] text-zinc-400">
+                <th className="py-2 pr-2 font-medium">玩家</th>
+                {rules.main.mode === 'mode_212' && <th className="py-2 px-2 font-medium">分队</th>}
+                {rules.main.mode === 'custom_10p' && <th className="py-2 px-2 font-medium">阵营</th>}
+                {showDamageCol && (
+                  <th className="py-2 px-2 font-medium text-[#e8cb8a]">对英雄伤害</th>
+                )}
+                {metricMeta.needsTaken && <th className="py-2 px-2 font-medium">承伤</th>}
+                {metricMeta.needsGold && <th className="py-2 px-2 font-medium">经济</th>}
+                {(metricMeta.needsKda || rules.metric.killPenaltyPerKill > 0) && (
+                  <th className="py-2 px-2 font-medium">K / D / A</th>
+                )}
+                {metricMeta.needsHealing && <th className="py-2 px-2 font-medium">治疗</th>}
+                {metricMeta.needsHeartsteel && <th className="py-2 px-2 font-medium">心之钢</th>}
+                {metricMeta.needsCustom && <th className="py-2 px-2 font-medium">自定义分</th>}
+                {rules.main.mode === 'vote_culprit' && (
+                  <th className="py-2 px-2 font-medium">
+                    {rules.main.voteUndercoverMode ? '卧底' : '得票'}
+                  </th>
+                )}
+                {showAdvancedColumns && (
+                  <>
+                    <th className="py-2 px-2 font-medium">五杀</th>
+                    <th className="py-2 px-2 font-medium">违约垫底</th>
+                  </>
+                )}
+                <th className="py-2 pl-2 text-right font-medium text-[#f2dfb0]">
+                  名次 / 本局盈亏
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-white/[0.06]">
+              {draft.playerStats.map((s) => {
+                const p = playersById.get(s.playerId);
+                const bd = breakdownByPlayerId.get(s.playerId);
+
+                return (
+                  <tr
+                    key={s.playerId}
+                    className={`hover:bg-white/[0.03] ${s.forcedBottom ? 'bg-rose-500/10' : ''}`}
+                  >
+                    <td className="py-2 pr-2 whitespace-nowrap">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: p?.avatarColor || '#64748b' }}
+                        />
+                        <div>
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-semibold text-zinc-100">
+                              {p?.name || s.playerId}
+                            </span>
+                            {!showAdvancedColumns && s.pentakills > 0 && (
+                              <span className="px-1.5 py-0.2 rounded bg-[#d8b56c]/16 text-[#f2dfb0] text-[10px]">
+                                五杀×{s.pentakills}
+                              </span>
+                            )}
+                            {!showAdvancedColumns && s.forcedBottom && (
+                              <span className="px-1.5 py-0.2 rounded bg-rose-500/20 text-rose-200 text-[10px]">
+                                垫底
+                              </span>
+                            )}
+                          </div>
+                          {rules.metric.applyHandicap && showAdvancedColumns && (
+                            <div className="flex items-center gap-1 mt-1 text-[10px] text-[#e5c886]">
+                              <span>×</span>
+                              <input
+                                type="number"
+                                disabled={isReadOnlyView}
+                                min={0.5}
+                                max={5}
+                                step={0.1}
+                                value={s.handicapMultiplier ?? p?.handicapMultiplier ?? 1}
+                                onChange={(e) =>
+                                  updatePlayerStat(s.playerId, {
+                                    handicapMultiplier: Math.min(
+                                      5,
+                                      Math.max(0.5, Number(e.target.value) || 1)
+                                    ),
+                                  })
+                                }
+                                aria-label={`${p?.name || s.playerId} 让分系数`}
+                                className="w-11 px-1 py-0.5 rounded input-luxe text-[#f2dfb0] tabular-nums"
+                              />
+                              <span>+</span>
+                              <input
+                                type="number"
+                                disabled={isReadOnlyView}
+                                step={1000}
+                                value={s.handicapBonus ?? p?.handicapBonus ?? 0}
+                                onChange={(e) =>
+                                  updatePlayerStat(s.playerId, {
+                                    handicapBonus: Number(e.target.value) || 0,
+                                  })
+                                }
+                                aria-label={`${p?.name || s.playerId} 固定让伤`}
+                                className="w-14 px-1 py-0.5 rounded input-luxe text-[#f2dfb0] tabular-nums"
+                              />
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </td>
+
+                    {rules.main.mode === 'mode_212' && (
+                      <td className="py-2 px-2">
+                        <div className="inline-flex rounded surface-recessed p-0.5">
+                          {(['A', 'B', 'C'] as Team212Id[]).map((tid) => (
+                            <button
+                              key={tid}
+                              type="button"
+                              disabled={isReadOnlyView}
+                              onClick={() => updatePlayerStat(s.playerId, { team212: tid })}
+                              className={`px-2 py-0.5 rounded text-[11px] font-bold cursor-pointer disabled:opacity-50 ${
+                                s.team212 === tid
+                                  ? 'bg-[#d8b56c]/20 text-[#f2dfb0]'
+                                  : 'text-zinc-500'
+                              }`}
+                            >
+                              {tid}
+                            </button>
+                          ))}
+                        </div>
+                      </td>
+                    )}
+
+                    {rules.main.mode === 'custom_10p' && (
+                      <td className="py-2 px-2 whitespace-nowrap">
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={isReadOnlyView}
+                            onClick={() =>
+                              setDraft((prev) => {
+                                const toggled = prev.playerStats.map((st) =>
+                                  st.playerId === s.playerId
+                                    ? {
+                                        ...st,
+                                        team10p: (st.team10p === 'blue'
+                                          ? 'red'
+                                          : 'blue') as Team10pSide,
+                                      }
+                                    : st
+                                );
+                                return {
+                                  ...prev,
+                                  playerStats:
+                                    prev.ruleSnapshot.main.custom10pVariant === 'escort_prince'
+                                      ? normalizeEscortPrinces(toggled)
+                                      : toggled,
+                                };
+                              })
+                            }
+                            className={`px-2 py-0.5 rounded text-[11px] font-semibold cursor-pointer disabled:opacity-50 ${
+                              s.team10p === 'blue'
+                                ? 'bg-sky-500/20 text-sky-200 border border-sky-400/35'
+                                : 'bg-rose-500/20 text-rose-200 border border-rose-400/35'
+                            }`}
+                          >
+                            {s.team10p === 'blue' ? '蓝方' : '红方'}
+                          </button>
+                          {rules.main.custom10pVariant === 'escort_prince' && (
+                            <button
+                              type="button"
+                              disabled={isReadOnlyView}
+                              onClick={() => selectSidePrince(s.playerId)}
+                              className={`px-1.5 py-0.5 rounded text-[11px] cursor-pointer disabled:opacity-50 ${
+                                s.isPrince
+                                  ? 'bg-[#d8b56c]/20 text-[#f2dfb0] border border-[#d8b56c]/40'
+                                  : 'surface-recessed text-zinc-500'
+                              }`}
+                            >
+                              王子
+                            </button>
+                          )}
+                          {rules.main.custom10pVariant === 'dual_212' && (
+                            <select
+                              disabled={isReadOnlyView}
+                              aria-label={`${p?.name || s.playerId} 分队`}
+                              value={s.team212 || 'A'}
+                              onChange={(e) =>
+                                updatePlayerStat(s.playerId, {
+                                  team212: e.target.value as Team212Id,
+                                })
+                              }
+                              className="input-luxe rounded px-1 py-0.5 text-[11px]"
+                            >
+                              <option value="A">A</option>
+                              <option value="B">B</option>
+                              <option value="C">C</option>
+                            </select>
+                          )}
+                        </div>
+                      </td>
+                    )}
+
+                    {showDamageCol && (
+                      <td className="py-2 px-2">
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          disabled={isReadOnlyView}
+                          min={0}
+                          value={s.damage || ''}
+                          placeholder="0"
+                          aria-label={`${p?.name || s.playerId} 对英雄伤害`}
+                          onChange={(e) =>
+                            updatePlayerStat(s.playerId, {
+                              damage: Math.max(0, Number(e.target.value) || 0),
+                            })
+                          }
+                          className="w-28 sm:w-32 px-2.5 py-1.5 rounded-lg input-luxe text-sm text-[#f2dfb0] font-semibold tabular-nums focus:outline-none disabled:opacity-60"
+                        />
+                      </td>
+                    )}
+
+                    {metricMeta.needsTaken && (
+                      <td className="py-2 px-2">
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          disabled={isReadOnlyView}
+                          min={0}
+                          value={s.damageTaken || ''}
+                          placeholder="0"
+                          aria-label={`${p?.name || s.playerId} 承伤`}
+                          onChange={(e) =>
+                            updatePlayerStat(s.playerId, {
+                              damageTaken: Math.max(0, Number(e.target.value) || 0),
+                            })
+                          }
+                          className="w-24 px-2 py-1.5 rounded-lg input-luxe text-zinc-200 tabular-nums disabled:opacity-60"
+                        />
+                      </td>
+                    )}
+
+                    {metricMeta.needsGold && (
+                      <td className="py-2 px-2">
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          disabled={isReadOnlyView}
+                          min={0}
+                          value={s.gold || ''}
+                          placeholder="0"
+                          aria-label={`${p?.name || s.playerId} 经济`}
+                          onChange={(e) =>
+                            updatePlayerStat(s.playerId, {
+                              gold: Math.max(0, Number(e.target.value) || 0),
+                            })
+                          }
+                          className="w-20 px-2 py-1.5 rounded-lg input-luxe text-zinc-200 tabular-nums disabled:opacity-60"
+                        />
+                      </td>
+                    )}
+
+                    {(metricMeta.needsKda || rules.metric.killPenaltyPerKill > 0) && (
+                      <td className="py-2 px-2 whitespace-nowrap">
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="number"
+                            disabled={isReadOnlyView}
+                            min={0}
+                            value={s.kills}
+                            onChange={(e) =>
+                              updatePlayerStat(s.playerId, {
+                                kills: Math.max(0, Number(e.target.value) || 0),
+                              })
+                            }
+                            aria-label="击杀"
+                            className="w-11 px-1 py-1 rounded input-luxe text-center tabular-nums"
+                          />
+                          <span className="text-zinc-600">/</span>
+                          <input
+                            type="number"
+                            disabled={isReadOnlyView}
+                            min={0}
+                            value={s.deaths}
+                            onChange={(e) =>
+                              updatePlayerStat(s.playerId, {
+                                deaths: Math.max(0, Number(e.target.value) || 0),
+                              })
+                            }
+                            aria-label="死亡"
+                            className="w-11 px-1 py-1 rounded input-luxe text-center tabular-nums"
+                          />
+                          <span className="text-zinc-600">/</span>
+                          <input
+                            type="number"
+                            disabled={isReadOnlyView}
+                            min={0}
+                            value={s.assists}
+                            onChange={(e) =>
+                              updatePlayerStat(s.playerId, {
+                                assists: Math.max(0, Number(e.target.value) || 0),
+                              })
+                            }
+                            aria-label="助攻"
+                            className="w-11 px-1 py-1 rounded input-luxe text-center tabular-nums"
+                          />
+                        </div>
+                      </td>
+                    )}
+
+                    {metricMeta.needsHealing && (
+                      <td className="py-2 px-2">
+                        <input
+                          type="number"
+                          disabled={isReadOnlyView}
+                          min={0}
+                          value={s.healing || ''}
+                          placeholder="0"
+                          aria-label={`${p?.name || s.playerId} 治疗量`}
+                          onChange={(e) =>
+                            updatePlayerStat(s.playerId, {
+                              healing: Math.max(0, Number(e.target.value) || 0),
+                            })
+                          }
+                          className="w-24 px-2 py-1.5 rounded-lg input-luxe text-emerald-300 tabular-nums"
+                        />
+                      </td>
+                    )}
+
+                    {metricMeta.needsHeartsteel && (
+                      <td className="py-2 px-2">
+                        <input
+                          type="number"
+                          disabled={isReadOnlyView}
+                          min={0}
+                          value={s.heartsteelStacks || ''}
+                          placeholder="0"
+                          aria-label={`${p?.name || s.playerId} 心之钢层数`}
+                          onChange={(e) =>
+                            updatePlayerStat(s.playerId, {
+                              heartsteelStacks: Math.max(0, Number(e.target.value) || 0),
+                            })
+                          }
+                          className="w-20 px-2 py-1.5 rounded-lg input-luxe text-rose-300 tabular-nums"
+                        />
+                      </td>
+                    )}
+
+                    {metricMeta.needsCustom && (
+                      <td className="py-2 px-2">
+                        <input
+                          type="number"
+                          disabled={isReadOnlyView}
+                          value={s.customScore || ''}
+                          placeholder="0"
+                          aria-label={`${p?.name || s.playerId} 自定义分`}
+                          onChange={(e) =>
+                            updatePlayerStat(s.playerId, {
+                              customScore: Number(e.target.value) || 0,
+                            })
+                          }
+                          className="w-20 px-2 py-1.5 rounded-lg input-luxe text-zinc-200 tabular-nums"
+                        />
+                      </td>
+                    )}
+
+                    {rules.main.mode === 'vote_culprit' && (
+                      <td className="py-2 px-2">
+                        {rules.main.voteUndercoverMode ? (
+                          <label className="inline-flex items-center gap-1 cursor-pointer text-purple-300">
+                            <input
+                              type="checkbox"
+                              disabled={isReadOnlyView}
+                              checked={Boolean(s.isUndercover)}
+                              onChange={(e) =>
+                                updatePlayerStat(s.playerId, {
+                                  isUndercover: e.target.checked,
+                                })
+                              }
+                            />
+                            卧底
+                          </label>
+                        ) : (
+                          <input
+                            type="number"
+                            disabled={isReadOnlyView}
+                            min={0}
+                            value={s.votesReceived ?? 0}
+                            aria-label={`${p?.name || s.playerId} 得票数`}
+                            onChange={(e) =>
+                              updatePlayerStat(s.playerId, {
+                                votesReceived: Math.max(0, Number(e.target.value) || 0),
+                              })
+                            }
+                            className="w-14 px-2 py-1 rounded input-luxe text-center tabular-nums"
+                          />
+                        )}
+                      </td>
+                    )}
+
+                    {showAdvancedColumns && (
+                      <>
+                        <td className="py-2 px-2">
+                          <input
+                            type="number"
+                            disabled={isReadOnlyView}
+                            min={0}
+                            max={9}
+                            value={s.pentakills}
+                            onChange={(e) =>
+                              updatePlayerStat(s.playerId, {
+                                pentakills: Math.max(0, Number(e.target.value) || 0),
+                              })
+                            }
+                            aria-label="五杀次数"
+                            className="w-12 px-1 py-1 rounded input-luxe text-center text-[#e8cb8a] tabular-nums"
+                          />
+                        </td>
+                        <td className="py-2 px-2 whitespace-nowrap">
+                          <label className="inline-flex items-center gap-1 cursor-pointer text-rose-300">
+                            <input
+                              type="checkbox"
+                              disabled={isReadOnlyView}
+                              checked={s.forcedBottom}
+                              onChange={(e) =>
+                                updatePlayerStat(s.playerId, {
+                                  forcedBottom: e.target.checked,
+                                })
+                              }
+                            />
+                            <span className="text-[11px]">垫底</span>
+                          </label>
+                        </td>
+                      </>
+                    )}
+
+                    <td className="py-2 pl-2 text-right whitespace-nowrap">
+                      <div className="flex items-center justify-end gap-2">
+                        {bd && bd.rank > 0 && (
+                          <span className="text-[11px] text-zinc-500 tabular-nums">
+                            #{bd.rank}
+                          </span>
+                        )}
+                        <AmountBadge
+                          cents={bd?.totalCents ?? 0}
+                          preset={room.unitPreset}
+                          displayMode={displayMode}
+                          className="text-sm"
+                        />
+                      </div>
+                      {rules.metric.metricType !== 'damage' && bd && (
+                        <div className="text-[10px] text-zinc-500 tabular-nums">
+                          分 {bd.effectiveScore.toLocaleString()}
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Compact Optional Side Pots Toggle Strip */}
+        <div className="pt-3 border-t border-white/[0.07] space-y-2.5">
+          {(() => {
+            const sidePotDefs: Array<{
+              key: SidePanelKey;
+              label: string;
+              activeFlag: boolean;
+            }> = [
+              {
+                key: 'hooks',
+                label: `把挂/临挂${
+                  activeHookList.length + draft.adhocHooks.length > 0
+                    ? ` (${activeHookList.length + draft.adhocHooks.length})`
+                    : ''
+                }`,
+                activeFlag: activeHookList.length > 0 || draft.adhocHooks.length > 0,
+              },
+              {
+                key: 'niuniu',
+                label: `牛牛${rules.niuniu.enabled ? ' · 开' : ''}`,
+                activeFlag: rules.niuniu.enabled,
+              },
+              {
+                key: 'jinhua',
+                label: `炸金花${rules.jinhua.enabled ? ' · 开' : ''}`,
+                activeFlag: rules.jinhua.enabled,
+              },
+              {
+                key: 'damageDiff',
+                label: `伤害差额${rules.damageDiff.enabled ? ' · 开' : ''}`,
+                activeFlag: rules.damageDiff.enabled,
+              },
+              {
+                key: 'fines',
+                label: `禁炸/奖罚${
+                  draft.bonusFines.length > 0 ? ` (${draft.bonusFines.length})` : ''
+                }`,
+                activeFlag: draft.bonusFines.length > 0,
+              },
+              {
+                key: 'sideBets',
+                label: `外围${
+                  draft.sideBets.length > 0 ? ` (${draft.sideBets.length})` : ''
+                }`,
+                activeFlag: draft.sideBets.length > 0,
+              },
+            ];
+            const visibleSidePots = showAllSidePots
+              ? sidePotDefs
+              : sidePotDefs.filter((sp) => sp.activeFlag || openSidePanel === sp.key);
+            return (
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setShowAllSidePots((v) => !v)}
+                  className="px-2.5 py-1 rounded-lg btn-ghost text-zinc-300 hover:text-[#f2dfb0] inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" aria-hidden="true" />
+                  {showAllSidePots ? '收起附加玩法' : '附加玩法'}
+                </button>
+                {visibleSidePots.map((sp) => (
+                  <button
+                    key={sp.key}
+                    type="button"
+                    onClick={() =>
+                      setOpenSidePanel((cur) => (cur === sp.key ? null : sp.key))
+                    }
+                    className={`px-2.5 py-1 rounded-lg border transition-colors cursor-pointer ${
+                      openSidePanel === sp.key
+                        ? 'bg-[#d8b56c]/18 border-[#d8b56c]/45 text-[#f5e3b3]'
+                        : sp.activeFlag
+                        ? 'bg-emerald-500/12 border-emerald-400/35 text-emerald-200'
+                        : 'surface-recessed text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    {sp.label}
+                  </button>
+                ))}
+              </div>
+            );
+          })()}
+
+          {/* Side Panel: Hooks */}
+          {openSidePanel === 'hooks' && (
+            <fieldset
+              disabled={isReadOnlyView}
+              className="p-3 rounded-xl surface-recessed space-y-3 text-xs border-white/[0.08] m-0 min-w-0 disabled:opacity-65"
+            >
+              <div className="space-y-1.5">
+                <div className="font-medium text-[#e8cb8a]">本局生效把挂</div>
+                {activeHookList.length === 0 ? (
+                  <div className="text-zinc-500">
+                    暂无长期把挂（可在顶部「设置」中绑定）。
+                  </div>
+                ) : (
+                  activeHookList.map((hook) => {
+                    const entry = effectiveDraft.persistentHookEntries.find(
+                      (e) => e.hookId === hook.id
+                    ) ?? { hookId: hook.id, enabled: hook.active, overrideWinner: 'auto' };
+                    const hRes = preview.persistentHookResults.find(
+                      (r) => r.hookId === hook.id
+                    );
+                    return (
+                      <div
+                        key={hook.id}
+                        className="flex flex-wrap items-center justify-between gap-2 p-2 rounded-lg surface-card"
+                      >
+                        <label className="inline-flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={entry.enabled}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              setDraft((prev) => ({
+                                ...prev,
+                                persistentHookEntries: prev.persistentHookEntries.some(
+                                  (x) => x.hookId === hook.id
+                                )
+                                  ? prev.persistentHookEntries.map((x) =>
+                                      x.hookId === hook.id ? { ...x, enabled: checked } : x
+                                    )
+                                  : [
+                                      ...prev.persistentHookEntries,
+                                      { hookId: hook.id, enabled: checked, overrideWinner: 'auto' },
+                                    ],
+                              }));
+                            }}
+                          />
+                          <span className="font-semibold text-zinc-100">
+                            {nameOf(hook.playerAId)} vs {nameOf(hook.playerBId)}
+                          </span>
+                          <span className="text-[#e8cb8a]">
+                            ({formatRanch(hook.stakeCents, room.unitPreset, { withEmoji: false })})
+                          </span>
+                        </label>
+                        <div className="flex items-center gap-2">
+                          {hRes && (
+                            <span className="text-emerald-300">
+                              {hRes.winnerId === 'draw' ? '平局' : `${nameOf(hRes.winnerId)} 胜`}
+                            </span>
+                          )}
+                          <select
+                            aria-label="把挂胜负判定"
+                            value={entry.overrideWinner}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setDraft((prev) => ({
+                                ...prev,
+                                persistentHookEntries: prev.persistentHookEntries.some(
+                                  (x) => x.hookId === hook.id
+                                )
+                                  ? prev.persistentHookEntries.map((x) =>
+                                      x.hookId === hook.id ? { ...x, overrideWinner: val } : x
+                                    )
+                                  : [
+                                      ...prev.persistentHookEntries,
+                                      { hookId: hook.id, enabled: entry.enabled, overrideWinner: val },
+                                    ],
+                              }));
+                            }}
+                            className="px-2 py-1 rounded input-luxe text-zinc-200"
+                          >
+                            <option value="auto">按数据自动判</option>
+                            <option value={hook.playerAId}>{nameOf(hook.playerAId)} 胜</option>
+                            <option value={hook.playerBId}>{nameOf(hook.playerBId)} 胜</option>
+                            <option value="draw">平局不结</option>
+                          </select>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              <div className="pt-2 border-t border-white/[0.08] space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-medium text-[#e8cb8a]">临时单局挂 / 1v4</span>
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      disabled={!hasEnoughPlayers}
+                      title={!hasEnoughPlayers ? '至少需要 2 名参战玩家' : undefined}
+                      onClick={() => addAdHocHook(false)}
+                      className="px-2.5 py-1 rounded-lg btn-ghost text-zinc-200 disabled:opacity-40 inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" aria-hidden="true" /> 临挂 1v1
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!hasEnoughPlayers}
+                      title={!hasEnoughPlayers ? '至少需要 2 名参战玩家' : undefined}
+                      onClick={() => addAdHocHook(true)}
+                      className="px-2.5 py-1 rounded-lg bg-[#d8b56c]/16 border border-[#d8b56c]/35 text-[#f2dfb0] disabled:opacity-40 inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" aria-hidden="true" /> 1v4 围剿
+                    </button>
+                  </div>
+                </div>
+
+                {draft.adhocHooks.map((ah) => (
+                  <div
+                    key={ah.id}
+                    className="flex flex-wrap items-center gap-1.5 p-2 rounded-lg surface-card"
+                  >
+                    <input
+                      type="text"
+                      value={ah.label}
+                      aria-label="临挂名称"
+                      onChange={(e) =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          adhocHooks: prev.adhocHooks.map((x) =>
+                            x.id === ah.id ? { ...x, label: e.target.value } : x
+                          ),
+                        }))
+                      }
+                      className="w-24 px-2 py-1 rounded input-luxe"
+                    />
+                    <select
+                      aria-label="临挂挑战者"
+                      value={ah.challengerId}
+                      onChange={(e) => {
+                        const cid = e.target.value;
+                        setDraft((prev) => ({
+                          ...prev,
+                          adhocHooks: prev.adhocHooks.map((x) =>
+                            x.id === ah.id
+                              ? {
+                                  ...x,
+                                  challengerId: cid,
+                                  opponentIds: x.opponentIds.filter((oid) => oid !== cid),
+                                }
+                              : x
+                          ),
+                        }));
+                      }}
+                      className="px-2 py-1 rounded input-luxe"
+                    >
+                      {draft.playerStats.map((s) => (
+                        <option key={s.playerId} value={s.playerId}>
+                          {nameOf(s.playerId)}
+                        </option>
+                      ))}
+                    </select>
+                    <span className="text-zinc-500">挂</span>
+                    <div className="flex flex-wrap gap-1">
+                      {draft.playerStats
+                        .filter((s) => s.playerId !== ah.challengerId)
+                        .map((s) => {
+                          const checked = ah.opponentIds.includes(s.playerId);
+                          return (
+                            <button
+                              key={s.playerId}
+                              type="button"
+                              onClick={() =>
+                                setDraft((prev) => ({
+                                  ...prev,
+                                  adhocHooks: prev.adhocHooks.map((x) =>
+                                    x.id === ah.id
+                                      ? {
+                                          ...x,
+                                          opponentIds: checked
+                                            ? x.opponentIds.filter((id) => id !== s.playerId)
+                                            : [...x.opponentIds, s.playerId],
+                                        }
+                                      : x
+                                  ),
+                                }))
+                              }
+                              className={`px-2 py-0.5 rounded border cursor-pointer ${
+                                checked
+                                  ? 'bg-[#d8b56c]/16 border-[#d8b56c]/40 text-[#e8cb8a]'
+                                  : 'surface-recessed text-zinc-500'
+                              }`}
+                            >
+                              {nameOf(s.playerId)}
+                            </button>
+                          );
+                        })}
+                    </div>
+                    <input
+                      type="number"
+                      min={0}
+                      step="any"
+                      aria-label="临挂每家注额"
+                      value={fromCents(ah.stakePerOpponentCents)}
+                      onChange={(e) =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          adhocHooks: prev.adhocHooks.map((x) =>
+                            x.id === ah.id
+                              ? {
+                                  ...x,
+                                  stakePerOpponentCents: Math.max(0, toCents(Number(e.target.value))),
+                                }
+                              : x
+                          ),
+                        }))
+                      }
+                      className="w-16 px-2 py-1 rounded input-luxe text-[#f2dfb0] tabular-nums"
+                    />
+                    <select
+                      aria-label="临挂判胜方式"
+                      value={ah.resolution}
+                      onChange={(e) =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          adhocHooks: prev.adhocHooks.map((x) =>
+                            x.id === ah.id
+                              ? { ...x, resolution: e.target.value as AdHocHook['resolution'] }
+                              : x
+                          ),
+                        }))
+                      }
+                      className="px-2 py-1 rounded input-luxe"
+                    >
+                      <option value="metric">按指标</option>
+                      <option value="manual_challenger_win">挑战者胜</option>
+                      <option value="manual_challenger_lose">挑战者败</option>
+                      <option value="draw">平局</option>
+                    </select>
+                    <button
+                      type="button"
+                      aria-label="删除临挂"
+                      onClick={() =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          adhocHooks: prev.adhocHooks.filter((x) => x.id !== ah.id),
+                        }))
+                      }
+                      className="p-1 text-rose-400 hover:text-rose-300 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </fieldset>
+          )}
+
+          {/* Side Panel: NiuNiu */}
+          {openSidePanel === 'niuniu' && (
+            <fieldset
+              disabled={isReadOnlyView}
+              className="p-3 rounded-xl surface-recessed space-y-2.5 text-xs border-white/[0.08] m-0 min-w-0 disabled:opacity-65"
+            >
+              <div className="flex flex-wrap items-center gap-2.5">
+                <label className="inline-flex items-center gap-1.5 font-semibold text-[#e8cb8a] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={rules.niuniu.enabled}
+                    onChange={(e) =>
+                      updateRules((r) => ({
+                        ...r,
+                        niuniu: { ...r.niuniu, enabled: e.target.checked },
+                      }))
+                    }
+                  />
+                  启用伤害算牛牛
+                </label>
+                <label className="inline-flex items-center gap-1">
+                  <span className="text-zinc-400">底注:</span>
+                  <input
+                    type="number"
+                    min={0}
+                    step="any"
+                    value={fromCents(rules.niuniu.baseStakeCents)}
+                    onChange={(e) =>
+                      updateRules((r) => ({
+                        ...r,
+                        niuniu: {
+                          ...r.niuniu,
+                          baseStakeCents: Math.max(0, toCents(Number(e.target.value))),
+                        },
+                      }))
+                    }
+                    className="w-16 px-2 py-1 rounded input-luxe text-[#f2dfb0] tabular-nums"
+                  />
+                </label>
+                <select
+                  aria-label="牛牛取位方式"
+                  value={rules.niuniu.digitMode}
+                  onChange={(e) =>
+                    updateRules((r) => ({
+                      ...r,
+                      niuniu: {
+                        ...r.niuniu,
+                        digitMode: e.target.value as RuleSnapshot['niuniu']['digitMode'],
+                      },
+                    }))
+                  }
+                  className="px-2 py-1 rounded input-luxe"
+                >
+                  <option value="best_5">选最优5位</option>
+                  <option value="last_5">取末5位</option>
+                  <option value="first_5">取前5位</option>
+                </select>
+                <select
+                  aria-label="牛牛0口径"
+                  value={rules.niuniu.zeroMode}
+                  onChange={(e) =>
+                    updateRules((r) => ({
+                      ...r,
+                      niuniu: {
+                        ...r.niuniu,
+                        zeroMode: e.target.value as RuleSnapshot['niuniu']['zeroMode'],
+                      },
+                    }))
+                  }
+                  className="px-2 py-1 rounded input-luxe"
+                >
+                  <option value="poker_ten">0=10 (扑克)</option>
+                  <option value="pure_zero">0=0 (可五小牛)</option>
+                </select>
+                <select
+                  aria-label="牛牛比牌方式"
+                  value={rules.niuniu.topology}
+                  onChange={(e) =>
+                    updateRules((r) => ({
+                      ...r,
+                      niuniu: {
+                        ...r.niuniu,
+                        topology: e.target.value as RuleSnapshot['niuniu']['topology'],
+                      },
+                    }))
+                  }
+                  className="px-2 py-1 rounded input-luxe"
+                >
+                  <option value="round_robin">两两通比</option>
+                  <option value="banker">庄闲制</option>
+                  <option value="winner_takes_all">最大通吃</option>
+                </select>
+                {rules.niuniu.topology === 'banker' && (
+                  <select
+                    aria-label="牛牛庄家"
+                    value={rules.niuniu.bankerPlayerId || draft.playerStats[0]?.playerId || ''}
+                    onChange={(e) =>
+                      updateRules((r) => ({
+                        ...r,
+                        niuniu: { ...r.niuniu, bankerPlayerId: e.target.value },
+                      }))
+                    }
+                    className="px-2 py-1 rounded input-luxe text-[#f2dfb0]"
+                  >
+                    {draft.playerStats.map((s) => (
+                      <option key={s.playerId} value={s.playerId}>
+                        庄: {nameOf(s.playerId)}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+              {preview.niuniuResults.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {preview.niuniuResults.map((nr) => (
+                    <span
+                      key={nr.playerId}
+                      className="px-2.5 py-1 rounded-lg surface-card text-zinc-200"
+                    >
+                      {nameOf(nr.playerId)} [{nr.chosenDigits}]{' '}
+                      <strong className="text-[#e8cb8a]">
+                        {nr.rankLabel} {nr.multiplier}×
+                      </strong>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </fieldset>
+          )}
+
+          {/* Side Panel: Jinhua */}
+          {openSidePanel === 'jinhua' && (
+            <fieldset
+              disabled={isReadOnlyView}
+              className="p-3 rounded-xl surface-recessed space-y-2.5 text-xs border-white/[0.08] m-0 min-w-0 disabled:opacity-65"
+            >
+              <div className="flex flex-wrap items-center gap-2.5">
+                <label className="inline-flex items-center gap-1.5 font-semibold text-[#e8cb8a] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={rules.jinhua.enabled}
+                    onChange={(e) =>
+                      updateRules((r) => ({
+                        ...r,
+                        jinhua: { ...r.jinhua, enabled: e.target.checked },
+                      }))
+                    }
+                  />
+                  启用尾数炸金花（末3位）
+                </label>
+                <label className="inline-flex items-center gap-1">
+                  <span className="text-zinc-400">底注:</span>
+                  <input
+                    type="number"
+                    min={0}
+                    step="any"
+                    value={fromCents(rules.jinhua.baseStakeCents)}
+                    onChange={(e) =>
+                      updateRules((r) => ({
+                        ...r,
+                        jinhua: {
+                          ...r.jinhua,
+                          baseStakeCents: Math.max(0, toCents(Number(e.target.value))),
+                        },
+                      }))
+                    }
+                    className="w-16 px-2 py-1 rounded input-luxe text-[#f2dfb0] tabular-nums"
+                  />
+                </label>
+                <select
+                  aria-label="炸金花比牌方式"
+                  value={rules.jinhua.topology}
+                  onChange={(e) =>
+                    updateRules((r) => ({
+                      ...r,
+                      jinhua: {
+                        ...r.jinhua,
+                        topology: e.target.value as RuleSnapshot['jinhua']['topology'],
+                      },
+                    }))
+                  }
+                  className="px-2 py-1 rounded input-luxe"
+                >
+                  <option value="round_robin">两两通比</option>
+                  <option value="winner_takes_all">最大通吃</option>
+                  <option value="loser_pays_all">最小发包</option>
+                </select>
+              </div>
+              {preview.jinhuaResults.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {preview.jinhuaResults.map((jr) => (
+                    <span
+                      key={jr.playerId}
+                      className="px-2.5 py-1 rounded-lg surface-card text-zinc-200"
+                    >
+                      {nameOf(jr.playerId)} [{jr.last3Digits}]{' '}
+                      <strong className="text-[#e8cb8a]">
+                        {jr.rankLabel} {jr.multiplier}×
+                      </strong>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </fieldset>
+          )}
+
+          {/* Side Panel: Damage Diff */}
+          {openSidePanel === 'damageDiff' && (
+            <fieldset
+              disabled={isReadOnlyView}
+              className="p-3 rounded-xl surface-recessed flex flex-wrap items-center gap-2.5 text-xs border-white/[0.08] m-0 min-w-0 disabled:opacity-65"
+            >
+              <label className="inline-flex items-center gap-1.5 font-semibold text-[#e8cb8a] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={rules.damageDiff.enabled}
+                  onChange={(e) =>
+                    updateRules((r) => ({
+                      ...r,
+                      damageDiff: { ...r.damageDiff, enabled: e.target.checked },
+                    }))
+                  }
+                />
+                启用伤害差额
+              </label>
+              <label className="inline-flex items-center gap-1">
+                <span className="text-zinc-400">每差</span>
+                <input
+                  type="number"
+                  min={100}
+                  step={500}
+                  value={rules.damageDiff.stepDamage}
+                  onChange={(e) =>
+                    updateRules((r) => ({
+                      ...r,
+                      damageDiff: {
+                        ...r.damageDiff,
+                        stepDamage: Math.max(1, Number(e.target.value) || 1000),
+                      },
+                    }))
+                  }
+                  className="w-20 px-2 py-1 rounded input-luxe tabular-nums"
+                />
+                <span className="text-zinc-400">=</span>
+                <input
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={fromCents(rules.damageDiff.ratePerStepCents)}
+                  onChange={(e) =>
+                    updateRules((r) => ({
+                      ...r,
+                      damageDiff: {
+                        ...r.damageDiff,
+                        ratePerStepCents: Math.max(0, toCents(Number(e.target.value))),
+                      },
+                    }))
+                  }
+                  className="w-16 px-2 py-1 rounded input-luxe text-[#f2dfb0] tabular-nums"
+                />
+              </label>
+              <select
+                aria-label="差额结算模式"
+                value={rules.damageDiff.mode}
+                onChange={(e) =>
+                  updateRules((r) => ({
+                    ...r,
+                    damageDiff: {
+                      ...r.damageDiff,
+                      mode: e.target.value as RuleSnapshot['damageDiff']['mode'],
+                    },
+                  }))
+                }
+                className="px-2 py-1 rounded input-luxe"
+              >
+                <option value="last_vs_first">末位赔首位</option>
+                <option value="pairwise">全员两两结</option>
+              </select>
+            </fieldset>
+          )}
+
+          {/* Side Panel: Fines / Bounties */}
+          {openSidePanel === 'fines' && (
+            <fieldset
+              disabled={isReadOnlyView}
+              className="p-3 rounded-xl surface-recessed space-y-2.5 text-xs border-white/[0.08] m-0 min-w-0 disabled:opacity-65"
+            >
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-rose-300 font-medium inline-flex items-center gap-1">
+                  <ShieldAlert className="w-3.5 h-3.5" aria-hidden="true" />
+                  禁炸三禁：
+                </span>
+                {BANNED_HEXTECH_AUGMENTS.map((aug) => (
+                  <button
+                    key={aug.id}
+                    type="button"
+                    disabled={!hasEnoughPlayers}
+                    title={!hasEnoughPlayers ? '至少需要 2 名参战玩家' : `${aug.apiName} (${aug.tier})`}
+                    onClick={() => addQuickBannedAugmentFine(aug.id)}
+                    className="px-2 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-200 disabled:opacity-40 cursor-pointer"
+                  >
+                    {aug.cnName}
+                  </button>
+                ))}
+              </div>
+
+              {room.customPenaltyPresets && room.customPenaltyPresets.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-white/[0.07]">
+                  <span className="text-[#e8cb8a] font-medium">车队预设：</span>
+                  {room.customPenaltyPresets.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      disabled={!hasEnoughPlayers}
+                      onClick={() => addCustomPenaltyPreset(preset)}
+                      className="px-2 py-1 rounded-lg btn-ghost text-[#f2dfb0] border-[#d8b56c]/30 disabled:opacity-40 cursor-pointer"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-1.5 pt-2 border-t border-white/[0.07]">
+                <button
+                  type="button"
+                  disabled={!hasEnoughPlayers}
+                  onClick={() => addQuickFineOrBonus('steal_penta', '抢五杀罚款', 'direct')}
+                  className="px-2 py-1 rounded-lg btn-ghost text-zinc-200 disabled:opacity-40 cursor-pointer"
+                >
+                  + 抢五杀罚款
+                </button>
+                <button
+                  type="button"
+                  disabled={!hasEnoughPlayers}
+                  onClick={() => addQuickFineOrBonus('hit_nexus', '点水晶罚款', 'one_pays_others')}
+                  className="px-2 py-1 rounded-lg btn-ghost text-zinc-200 disabled:opacity-40 cursor-pointer"
+                >
+                  + 点水晶罚款
+                </button>
+                <button
+                  type="button"
+                  disabled={!hasEnoughPlayers}
+                  onClick={() => addQuickFineOrBonus('first_blood', '赏金事件', 'others_pay_one')}
+                  className="px-2 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-200 disabled:opacity-40 cursor-pointer"
+                >
+                  + 赏金 (队友付1人)
+                </button>
+                <button
+                  type="button"
+                  disabled={!hasEnoughPlayers}
+                  onClick={() => addQuickFineOrBonus('manual', '手动补记', 'direct')}
+                  className="px-2 py-1 rounded-lg bg-[#d8b56c]/15 border border-[#d8b56c]/35 text-[#f2dfb0] disabled:opacity-40 cursor-pointer"
+                >
+                  + 手动记一笔
+                </button>
+              </div>
+
+              {draft.bonusFines.map((bf) => (
+                <div
+                  key={bf.id}
+                  className="flex flex-wrap items-center gap-1.5 p-2 rounded-lg surface-card"
+                >
+                  <input
+                    type="text"
+                    value={bf.label}
+                    aria-label="奖罚名称"
+                    onChange={(e) =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        bonusFines: prev.bonusFines.map((x) =>
+                          x.id === bf.id ? { ...x, label: e.target.value } : x
+                        ),
+                      }))
+                    }
+                    className="w-36 px-2 py-1 rounded input-luxe"
+                  />
+                  <select
+                    aria-label="奖罚方向"
+                    value={bf.pattern}
+                    onChange={(e) => {
+                      const pat = e.target.value as BonusFineItem['pattern'];
+                      setDraft((prev) => ({
+                        ...prev,
+                        bonusFines: prev.bonusFines.map((x) =>
+                          x.id === bf.id
+                            ? {
+                                ...x,
+                                pattern: pat,
+                                targetIds:
+                                  pat === 'direct'
+                                    ? [
+                                        draft.playerStats.find((s) => s.playerId !== x.actorId)
+                                          ?.playerId || '',
+                                      ].filter(Boolean)
+                                    : [],
+                              }
+                            : x
+                        ),
+                      }));
+                    }}
+                    className="px-2 py-1 rounded input-luxe"
+                  >
+                    <option value="one_pays_others">1人赔其余人</option>
+                    <option value="others_pay_one">其余人赏1人</option>
+                    <option value="direct">A → B</option>
+                  </select>
+                  <select
+                    aria-label="发起玩家"
+                    value={bf.actorId}
+                    onChange={(e) => {
+                      const nextActor = e.target.value;
+                      setDraft((prev) => {
+                        const prevActor = bf.actorId;
+                        const nextFines = prev.bonusFines.map((x) => {
+                          if (x.id !== bf.id) return x;
+                          let nextTargets = x.targetIds;
+                          if (x.pattern === 'direct' && x.targetIds[0] === nextActor) {
+                            const fallback = room.players.find((p) => p.id !== nextActor)?.id;
+                            nextTargets = fallback ? [fallback] : [];
+                          }
+                          return { ...x, actorId: nextActor, targetIds: nextTargets };
+                        });
+                        if (!bf.forceBottom) {
+                          return { ...prev, bonusFines: nextFines };
+                        }
+                        const stillForcedOnPrev = nextFines.some(
+                          (x) => x.forceBottom && x.actorId === prevActor
+                        );
+                        return {
+                          ...prev,
+                          bonusFines: nextFines,
+                          playerStats: prev.playerStats.map((s) => {
+                            if (s.playerId === nextActor) return { ...s, forcedBottom: true };
+                            if (s.playerId === prevActor && !stillForcedOnPrev) {
+                              return { ...s, forcedBottom: false };
+                            }
+                            return s;
+                          }),
+                        };
+                      });
+                    }}
+                    className="px-2 py-1 rounded input-luxe"
+                  >
+                    {room.players.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {bf.pattern === 'others_pay_one' ? '收:' : '付:'} {p.name}
+                      </option>
+                    ))}
+                  </select>
+                  {bf.pattern === 'direct' && (
+                    <select
+                      aria-label="收款玩家"
+                      value={bf.targetIds[0] || ''}
+                      onChange={(e) =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          bonusFines: prev.bonusFines.map((x) =>
+                            x.id === bf.id ? { ...x, targetIds: [e.target.value] } : x
+                          ),
+                        }))
+                      }
+                      className="px-2 py-1 rounded input-luxe"
+                    >
+                      {room.players
+                        .filter((p) => p.id !== bf.actorId)
+                        .map((p) => (
+                          <option key={p.id} value={p.id}>
+                            → {p.name}
+                          </option>
+                        ))}
+                    </select>
+                  )}
+                  <input
+                    type="number"
+                    min={0}
+                    step="any"
+                    aria-label="每人金额"
+                    value={fromCents(bf.amountPerPersonCents)}
+                    onChange={(e) =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        bonusFines: prev.bonusFines.map((x) =>
+                          x.id === bf.id
+                            ? {
+                                ...x,
+                                amountPerPersonCents: Math.max(0, toCents(Number(e.target.value))),
+                              }
+                            : x
+                        ),
+                      }))
+                    }
+                    className="w-16 px-2 py-1 rounded input-luxe text-[#f2dfb0] tabular-nums"
+                  />
+                  <span className="text-zinc-500">/人</span>
+                  <button
+                    type="button"
+                    aria-label="删除奖罚"
+                    onClick={() =>
+                      setDraft((prev) => {
+                        const nextFines = prev.bonusFines.filter((x) => x.id !== bf.id);
+                        if (!bf.forceBottom) return { ...prev, bonusFines: nextFines };
+                        const stillForced = nextFines.some(
+                          (x) => x.forceBottom && x.actorId === bf.actorId
+                        );
+                        return {
+                          ...prev,
+                          bonusFines: nextFines,
+                          playerStats: stillForced
+                            ? prev.playerStats
+                            : prev.playerStats.map((s) =>
+                                s.playerId === bf.actorId ? { ...s, forcedBottom: false } : s
+                              ),
+                        };
+                      })
+                    }
+                    className="p-1 text-rose-400 hover:text-rose-300 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              ))}
+            </fieldset>
+          )}
+
+          {/* Side Panel: Side Bets */}
+          {openSidePanel === 'sideBets' && (
+            <fieldset
+              disabled={isReadOnlyView}
+              className="p-3 rounded-xl surface-recessed space-y-2 text-xs border-white/[0.08] m-0 min-w-0 disabled:opacity-65"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-zinc-400">观战与场上玩家任意对赌</span>
+                <button
+                  type="button"
+                  disabled={!hasEnoughRoomPlayers}
+                  title={!hasEnoughRoomPlayers ? '至少需要 2 名成员' : undefined}
+                  onClick={addSideBet}
+                  className="px-2.5 py-1 rounded-lg bg-[#d8b56c]/15 border border-[#d8b56c]/35 text-[#f2dfb0] disabled:opacity-40 inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" aria-hidden="true" /> 添加外围
+                </button>
+              </div>
+              {draft.sideBets.map((bet) => (
+                <div
+                  key={bet.id}
+                  className="flex flex-wrap items-center gap-1.5 p-2 rounded-lg surface-card"
+                >
+                  <input
+                    type="text"
+                    value={bet.label}
+                    aria-label="外围备注"
+                    onChange={(e) =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        sideBets: prev.sideBets.map((x) =>
+                          x.id === bet.id ? { ...x, label: e.target.value } : x
+                        ),
+                      }))
+                    }
+                    className="w-28 px-2 py-1 rounded input-luxe"
+                  />
+                  <select
+                    aria-label="外围输家"
+                    value={bet.fromPlayerId}
+                    onChange={(e) => {
+                      const nextFrom = e.target.value;
+                      setDraft((prev) => ({
+                        ...prev,
+                        sideBets: prev.sideBets.map((x) =>
+                          x.id === bet.id
+                            ? nextFrom === x.toPlayerId
+                              ? { ...x, fromPlayerId: nextFrom, toPlayerId: x.fromPlayerId }
+                              : { ...x, fromPlayerId: nextFrom }
+                            : x
+                        ),
+                      }));
+                    }}
+                    className="px-2 py-1 rounded input-luxe text-rose-300"
+                  >
+                    {room.players.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        付: {p.name}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="text-zinc-500">→</span>
+                  <select
+                    aria-label="外围赢家"
+                    value={bet.toPlayerId}
+                    onChange={(e) => {
+                      const nextTo = e.target.value;
+                      setDraft((prev) => ({
+                        ...prev,
+                        sideBets: prev.sideBets.map((x) =>
+                          x.id === bet.id
+                            ? nextTo === x.fromPlayerId
+                              ? { ...x, fromPlayerId: x.toPlayerId, toPlayerId: nextTo }
+                              : { ...x, toPlayerId: nextTo }
+                            : x
+                        ),
+                      }));
+                    }}
+                    className="px-2 py-1 rounded input-luxe text-emerald-300"
+                  >
+                    {room.players.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        收: {p.name}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="number"
+                    min={0}
+                    step="any"
+                    aria-label="外围金额"
+                    value={fromCents(bet.amountCents)}
+                    onChange={(e) =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        sideBets: prev.sideBets.map((x) =>
+                          x.id === bet.id
+                            ? { ...x, amountCents: Math.max(0, toCents(Number(e.target.value))) }
+                            : x
+                        ),
+                      }))
+                    }
+                    className="w-16 px-2 py-1 rounded input-luxe text-[#f2dfb0] tabular-nums"
+                  />
+                  <button
+                    type="button"
+                    aria-label="删除外围"
+                    onClick={() =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        sideBets: prev.sideBets.filter((x) => x.id !== bet.id),
+                      }))
+                    }
+                    className="p-1 text-rose-400 hover:text-rose-300 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              ))}
+            </fieldset>
+          )}
+        </div>
+      </section>
+
+      {/* CARD 3: CLEAN SAVE BAR + ON-DEMAND ITEMIZED BREAKDOWN */}
+      <section className="rounded-2xl surface-hero p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3 text-xs">
+            <span className="text-zinc-400">
+              零和守恒校验误差：
+              <strong
+                className={
+                  preview.zeroSumCheckCents === 0
+                    ? 'text-emerald-400 ml-0.5 tabular-nums'
+                    : 'text-rose-400 ml-0.5 tabular-nums'
+                }
+              >
+                {preview.zeroSumCheckCents}
+              </strong>
+            </span>
+            {hasSidePotActivity && (
+              <button
+                type="button"
+                onClick={() => setShowDetailedBreakdown((v) => !v)}
+                className="text-[#e8cb8a] hover:underline cursor-pointer"
+              >
+                {showDetailedBreakdown ? '收起分项明细' : '查看分项明细'}
+              </button>
+            )}
+          </div>
+
+          <button
+            type="button"
+            disabled={isReadOnlyView || (!editingRound && !hasEnoughPlayers)}
+            onClick={handleSave}
+            title={
+              needsPinUnlock
+                ? '请先在顶部验证编辑口令 PIN 后保存'
+                : isReadOnlyView
+                ? '只读模式已锁定保存'
+                : !editingRound && !hasEnoughPlayers
+                ? '至少需要 2 名参战玩家入座后方可保存'
+                : undefined
+            }
+            className="w-full sm:w-auto px-6 py-2.5 rounded-xl btn-gold disabled:opacity-40 font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <Save className="w-4 h-4" aria-hidden="true" />
+            {needsPinUnlock
+              ? '请先验证口令 PIN 后保存'
+              : isReadOnlyView
+              ? '只读模式（已锁定保存）'
+              : !editingRound && !hasEnoughPlayers
+              ? '等待至少 2 人入座后保存'
+              : editingRound
+              ? '保存修改并重算总账'
+              : `确认保存第 ${effectiveDraft.roundNumber} 局`}
+          </button>
+        </div>
+
+        {/* Lucky Red Packet splits (shown only when lucky mode active) */}
+        {preview.luckySplits.length > 0 && (
+          <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/25 text-xs space-y-1">
+            <div className="font-semibold text-rose-200">拼手气拆包结果</div>
+            {preview.luckySplits.map((ls, idx) => {
+              const best = Math.max(...ls.shares.map((s) => s.amountCents));
+              return (
+                <div key={idx} className="flex flex-wrap items-center gap-1.5">
+                  {ls.shares.map((sh) => (
+                    <span
+                      key={sh.receiverId}
+                      className={`px-2 py-0.5 rounded border ${
+                        sh.amountCents === best
+                          ? 'bg-[#d8b56c]/16 border-[#d8b56c]/40 text-[#f2dfb0] font-semibold'
+                          : 'surface-recessed text-zinc-200'
+                      }`}
+                    >
+                      {nameOf(sh.receiverId)}{' '}
+                      {formatAmount(sh.amountCents, room.unitPreset, displayMode, {
+                        showSign: false,
+                        withEmoji: false,
+                      })}
+                      {sh.amountCents === best ? ' (手气王)' : ''}
+                    </span>
+                  ))}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Optional full 6-column breakdown (only when user expands it) */}
+        {showDetailedBreakdown && (
+          <div className="overflow-x-auto pt-2 border-t border-white/[0.08]">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-white/[0.08] text-zinc-400">
+                  <th className="py-1.5 pr-2">玩家</th>
+                  <th className="py-1.5 px-2 text-right">主盘</th>
+                  <th className="py-1.5 px-2 text-right">把挂/临挂</th>
+                  <th className="py-1.5 px-2 text-right">牛牛/金花/差额</th>
+                  <th className="py-1.5 px-2 text-right">赏罚/外围</th>
+                  <th className="py-1.5 pl-2 text-right font-semibold text-[#f2dfb0]">合计</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/[0.06]">
+                {preview.playerBreakdowns.map((b) => (
+                  <tr key={b.playerId}>
+                    <td className="py-1.5 pr-2 font-medium text-zinc-100">
+                      {nameOf(b.playerId)}
+                    </td>
+                    <td className="py-1.5 px-2 text-right">
+                      <AmountBadge cents={b.mainCents} preset={room.unitPreset} displayMode={displayMode} />
+                    </td>
+                    <td className="py-1.5 px-2 text-right">
+                      <AmountBadge
+                        cents={b.persistentHookCents + b.adhocHookCents}
+                        preset={room.unitPreset}
+                        displayMode={displayMode}
+                      />
+                    </td>
+                    <td className="py-1.5 px-2 text-right">
+                      <AmountBadge
+                        cents={b.niuniuCents + b.jinhuaCents + b.damageDiffCents}
+                        preset={room.unitPreset}
+                        displayMode={displayMode}
+                      />
+                    </td>
+                    <td className="py-1.5 px-2 text-right">
+                      <AmountBadge
+                        cents={b.pentakillCents + b.bonusFineCents + b.sideBetCents}
+                        preset={room.unitPreset}
+                        displayMode={displayMode}
+                      />
+                    </td>
+                    <td className="py-1.5 pl-2 text-right">
+                      <AmountBadge cents={b.totalCents} preset={room.unitPreset} displayMode={displayMode} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <AutoEntryModal
+        open={autoEntryOpen}
+        initialTab={autoEntryTab}
+        initialIngest={autoEntryIngest}
+        onClose={() => setAutoEntryOpen(false)}
+        roomPlayers={room.players}
+        liveRoomCode={liveRoomCode}
+        syncServerBaseUrl={syncServerBaseUrl}
+        publicOrigin={publicOrigin}
+        livePin={livePin}
+        pendingIngests={pendingIngests}
+        downloadArtifacts={downloadArtifacts}
+        autoOpenOnIngest={autoOpenOnIngest}
+        onToggleAutoOpenOnIngest={handleToggleAutoOpenOnIngest}
+        onDismissIngest={onDismissIngest}
+        onConfirmImport={handleConfirmAutoImport}
+      />
+    </div>
+  );
+};

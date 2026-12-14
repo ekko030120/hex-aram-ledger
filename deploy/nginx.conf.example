@@ -1,0 +1,44 @@
+# Nginx 反向代理参考配置（适用于已有 ICP 备案域名直连云服务器的场景）
+# 若使用 Cloudflare Tunnel，无需安装 Nginx！
+
+server {
+    listen 80;
+    server_name aram.example.com;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    server_name aram.example.com;
+
+    ssl_certificate     /etc/letsencrypt/live/aram.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/aram.example.com/privkey.pem;
+
+    client_max_body_size 3M;
+
+    # 实时 SSE 推送通道（关键：关闭缓冲并放宽读超时，防止 60s 断连）
+    location ~ ^/api/rooms/[^/]+/events$ {
+        proxy_pass http://127.0.0.1:8787;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_buffering off;
+        proxy_cache off;
+        chunked_transfer_encoding on;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+
+    # API 与静态前端 SPA 统一反代至 127.0.0.1:8787
+    location / {
+        proxy_pass http://127.0.0.1:8787;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+}

@@ -1,0 +1,822 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"hex-aram-assistant/internal/damage"
+	"hex-aram-assistant/internal/engine"
+	"hex-aram-assistant/internal/hud"
+	"hex-aram-assistant/internal/lcu"
+	"hex-aram-assistant/internal/protocol"
+	"hex-aram-assistant/internal/registry"
+	"hex-aram-assistant/internal/tray"
+	"hex-aram-assistant/internal/ui"
+)
+
+type runtimeMeta struct {
+	Port int `json:"port"`
+	PID  int `json:"pid"`
+}
+
+func runtimeMetaPath() string {
+	return filepath.Join(engine.DefaultDataDir(), "runtime.json")
+}
+
+func removeRuntimeMetaIfOwned() {
+	raw, err := os.ReadFile(runtimeMetaPath())
+	if err != nil {
+		return
+	}
+	var meta runtimeMeta
+	if json.Unmarshal(raw, &meta) == nil && meta.PID == os.Getpid() {
+		_ = os.Remove(runtimeMetaPath())
+	}
+}
+
+func isAllowedLocalHost(hostHeader string, actualPort int) bool {
+	h := strings.ToLower(strings.TrimSpace(hostHeader))
+	return h == fmt.Sprintf("127.0.0.1:%d", actualPort) || h == fmt.Sprintf("localhost:%d", actualPort)
+}
+
+func isAllowedLocalOrigin(originHeader string, actualPort int) bool {
+	o := strings.ToLower(strings.TrimSpace(originHeader))
+	if o == "" {
+		return true
+	}
+	return o == fmt.Sprintf("http://127.0.0.1:%d", actualPort) || o == fmt.Sprintf("http://localhost:%d", actualPort)
+}
+
+func withLocalSecurityGuard(next http.Handler, actualPort int) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != "" && !isAllowedLocalHost(r.Host, actualPort) {
+			writeJSON(w, http.StatusForbidden, map[string]any{"error": "forbidden host"})
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			if origin := r.Header.Get("Origin"); origin != "" && !isAllowedLocalOrigin(origin, actualPort) {
+				writeJSON(w, http.StatusForbidden, map[string]any{"error": "cross-origin request blocked"})
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func tryHandoffToRunningInstance(rawURI, server, room, pin string, showHUD bool, querySuffix string) bool {
+	raw, err := os.ReadFile(runtimeMetaPath())
+	if err != nil {
+		return false
+	}
+	var meta runtimeMeta
+	if json.Unmarshal(raw, &meta) != nil || meta.Port <= 0 {
+		return false
+	}
+
+	loopbackTransport := &http.Transport{
+		Proxy: nil, // Never proxy loopback handoff
+	}
+	pingClient := &http.Client{
+		Timeout:   1200 * time.Millisecond,
+		Transport: loopbackTransport,
+	}
+
+	pingURL := fmt.Sprintf("http://127.0.0.1:%d/api/ping", meta.Port)
+	resp, err := pingClient.Get(pingURL)
+	if err != nil {
+		return false
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return false
+	}
+
+	if rawURI != "" || room != "" {
+		handoffClient := &http.Client{
+			Timeout:   6 * time.Second,
+			Transport: loopbackTransport,
+		}
+		payload := map[string]any{
+			"uri":       rawURI,
+			"serverUrl": server,
+			"roomInput": room,
+			"pin":       pin,
+			"showHud":   showHUD,
+		}
+		b, _ := json.Marshal(payload)
+		hResp, err := handoffClient.Post(
+			fmt.Sprintf("http://127.0.0.1:%d/api/connect-uri", meta.Port),
+			"application/json",
+			bytes.NewReader(b),
+		)
+		if err == nil {
+			_ = hResp.Body.Close()
+		}
+	}
+	openAppWindow(fmt.Sprintf("http://127.0.0.1:%d/%s", meta.Port, querySuffix))
+	return true
+}
+
+func appProfileDir() string {
+	return filepath.Join(engine.DefaultDataDir(), "app-profile")
+}
+
+func openAppWindow(targetURL string) {
+	if runtime.GOOS != "windows" {
+		return
+	}
+	profileDir := appProfileDir()
+	_ = os.MkdirAll(profileDir, 0o755)
+
+	edgeCandidates := []string{
+		filepath.Join(os.Getenv("ProgramFiles(x86)"), "Microsoft", "Edge", "Application", "msedge.exe"),
+		filepath.Join(os.Getenv("ProgramFiles"), "Microsoft", "Edge", "Application", "msedge.exe"),
+		filepath.Join(os.Getenv("ProgramFiles"), "Google", "Chrome", "Application", "chrome.exe"),
+		filepath.Join(os.Getenv("ProgramFiles(x86)"), "Google", "Chrome", "Application", "chrome.exe"),
+		filepath.Join(os.Getenv("LocalAppData"), "Google", "Chrome", "Application", "chrome.exe"),
+	}
+	for _, bin := range edgeCandidates {
+		if bin == "" {
+			continue
+		}
+		if _, err := os.Stat(bin); err == nil {
+			args := []string{
+				"--app=" + targetURL,
+				"--user-data-dir=" + profileDir,
+				"--window-size=1120,740",
+				"--no-first-run",
+				"--no-default-browser-check",
+			}
+			cmd := exec.Command(bin, args...)
+			if err := cmd.Start(); err == nil {
+				return
+			}
+		}
+	}
+	_ = exec.Command("rundll32", "url.dll,FileProtocolHandler", targetURL).Start()
+}
+
+func buildUIQuery(light bool, tab int, backdropMode int) string {
+	q := url.Values{}
+	if light {
+		q.Set("theme", "light")
+	}
+	if tab >= 0 && tab <= 2 {
+		q.Set("tab", strconv.Itoa(tab))
+	}
+	if backdropMode >= 0 && backdropMode <= 2 {
+		q.Set("backdrop", strconv.Itoa(backdropMode))
+	}
+	encoded := q.Encode()
+	if encoded == "" {
+		return ""
+	}
+	return "?" + encoded
+}
+
+func buildHandler(ctx context.Context, eng *engine.Engine, actualPort int, cancel context.CancelFunc) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			http.NotFound(w, r)
+			return
+		}
+		data, _ := ui.Files.ReadFile("index.html")
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write(data)
+	})
+	mux.HandleFunc("/favicon.png", func(w http.ResponseWriter, r *http.Request) {
+		data, _ := ui.Files.ReadFile("favicon.png")
+		w.Header().Set("Content-Type", "image/png")
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+		_, _ = w.Write(data)
+	})
+	mux.HandleFunc("/hud", func(w http.ResponseWriter, r *http.Request) {
+		data, _ := ui.Files.ReadFile("hud.html")
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write(data)
+	})
+	mux.HandleFunc("/api/ping", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "pid": os.Getpid(), "version": engine.AppVersion})
+	})
+	mux.HandleFunc("/api/status", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, eng.Snapshot())
+	})
+
+	// --- Authoritative Damage-Match Rules Engine APIs ---
+	mux.HandleFunc("/api/damage/state", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
+	})
+	mux.HandleFunc("/api/damage/mode", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		var body struct {
+			Mode string `json:"mode"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无效的请求体"})
+			return
+		}
+		if err := eng.Damage().SetMode(damage.Mode(body.Mode)); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
+	})
+	mux.HandleFunc("/api/damage/shuffle", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		if err := eng.Damage().ShuffleGroups(); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
+	})
+	mux.HandleFunc("/api/damage/unlock", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		eng.Damage().UnlockGroups()
+		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
+	})
+	mux.HandleFunc("/api/damage/swap", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		var body struct {
+			PlayerA string `json:"playerA"`
+			PlayerB string `json:"playerB"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无效的请求体"})
+			return
+		}
+		if err := eng.Damage().SwapPlayers(body.PlayerA, body.PlayerB); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
+	})
+	mux.HandleFunc("/api/damage/roster", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		var body struct {
+			Names     []string `json:"names"`
+			HostIndex int      `json:"hostIndex"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 32<<10)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无效的请求体"})
+			return
+		}
+		if err := eng.Damage().SetManualRoster(body.Names, body.HostIndex); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
+	})
+	mux.HandleFunc("/api/damage/vote/start", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		var body struct {
+			TargetPlayerID string        `json:"targetPlayerId"`
+			ProposedFactor damage.Factor `json:"proposedFactor"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无效的请求体"})
+			return
+		}
+		if _, err := eng.Damage().StartFactorVote(body.TargetPlayerID, body.ProposedFactor); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
+	})
+	mux.HandleFunc("/api/damage/vote/cast", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		var body struct {
+			VoterID string `json:"voterId"`
+			Approve bool   `json:"approve"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无效的请求体"})
+			return
+		}
+		if _, err := eng.Damage().CastVote(body.VoterID, body.Approve); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
+	})
+	mux.HandleFunc("/api/damage/vote/cancel", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		eng.Damage().CancelVote()
+		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
+	})
+	mux.HandleFunc("/api/damage/settle", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		var body damage.ManualSettleInput
+		if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无效的请求体"})
+			return
+		}
+		if _, err := eng.Damage().SettleManual(body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
+	})
+	mux.HandleFunc("/api/damage/select-round", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		var body struct {
+			RoundID string `json:"roundId"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无效的请求体"})
+			return
+		}
+		if err := eng.Damage().SelectRound(body.RoundID); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
+	})
+	mux.HandleFunc("/api/damage/reset-tonight", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		eng.Damage().ResetTonight()
+		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
+	})
+	mux.HandleFunc("/api/damage/demo", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		var body struct {
+			Preset   string `json:"preset"`
+			OpenVote bool   `json:"openVote"`
+		}
+		_ = json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body)
+		if err := eng.Damage().LoadDemoPreset(body.Preset); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		if body.OpenVote {
+			eng.Damage().OpenDemoVote()
+		}
+		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
+	})
+
+	// --- Read-Only Local LCU Asset Proxy ---
+	mux.HandleFunc("/api/lcu-asset/backdrop", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		aCtx, aCancel := context.WithTimeout(ctx, 4*time.Second)
+		defer aCancel()
+		data, ct, err := eng.FetchLCUBackdrop(aCtx)
+		if err != nil || len(data) == 0 {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.Header().Set("Content-Type", ct)
+		w.Header().Set("Cache-Control", "public, max-age=300")
+		_, _ = w.Write(data)
+	})
+	mux.HandleFunc("/api/lcu-asset/profile-icon/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		idStr := strings.TrimPrefix(r.URL.Path, "/api/lcu-asset/profile-icon/")
+		id, err := strconv.Atoi(strings.TrimSpace(idStr))
+		if err != nil || id <= 0 {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		aCtx, aCancel := context.WithTimeout(ctx, 4*time.Second)
+		defer aCancel()
+		data, ct, err := eng.FetchLCUProfileIcon(aCtx, id)
+		if err != nil || len(data) == 0 {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", ct)
+		w.Header().Set("Cache-Control", "public, max-age=1800")
+		_, _ = w.Write(data)
+	})
+	mux.HandleFunc("/api/lcu-asset/champion-icon/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		idStr := strings.TrimPrefix(r.URL.Path, "/api/lcu-asset/champion-icon/")
+		id, err := strconv.Atoi(strings.TrimSpace(idStr))
+		if err != nil || id <= 0 {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		aCtx, aCancel := context.WithTimeout(ctx, 4*time.Second)
+		defer aCancel()
+		data, ct, err := eng.FetchLCUChampionIcon(aCtx, id)
+		if err != nil || len(data) == 0 {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", ct)
+		w.Header().Set("Cache-Control", "public, max-age=1800")
+		_, _ = w.Write(data)
+	})
+
+	// --- Existing Cloud Sync, HUD, Protocol, and UAC Management APIs ---
+	mux.HandleFunc("/api/bind", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		var body struct {
+			ServerURL       string `json:"serverUrl"`
+			RoomInput       string `json:"roomInput"`
+			Pin             string `json:"pin"`
+			IncludeAllTeams *bool  `json:"includeAllTeams"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无效的请求体"})
+			return
+		}
+		bCtx, bCancel := context.WithTimeout(ctx, 8*time.Second)
+		defer bCancel()
+		if err := eng.BindRoom(bCtx, body.ServerURL, body.RoomInput, body.Pin, body.IncludeAllTeams); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		snap := eng.Snapshot()
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "roomCode": snap.RoomCode, "roomName": snap.RoomName})
+	})
+	mux.HandleFunc("/api/connect-uri", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		var body struct {
+			URI       string `json:"uri"`
+			ServerURL string `json:"serverUrl"`
+			RoomInput string `json:"roomInput"`
+			Pin       string `json:"pin"`
+			ShowHUD   bool   `json:"showHud"`
+		}
+		_ = json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&body)
+		bCtx, bCancel := context.WithTimeout(ctx, 8*time.Second)
+		defer bCancel()
+		var err error
+		if strings.TrimSpace(body.URI) != "" {
+			err = eng.ApplyURI(bCtx, body.URI)
+		} else if strings.TrimSpace(body.RoomInput) != "" {
+			err = eng.BindRoom(bCtx, body.ServerURL, body.RoomInput, body.Pin, nil)
+		}
+		if body.ShowHUD {
+			eng.ShowHUD()
+		}
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	})
+	mux.HandleFunc("/api/demo", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		dCtx, dCancel := context.WithTimeout(ctx, 20*time.Second)
+		defer dCancel()
+		ing, err := eng.RunDemoSimulation(dCtx, false)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "gameId": ing.GameID})
+	})
+	mux.HandleFunc("/api/hud/toggle", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		vis := eng.ToggleHUD()
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "visible": vis})
+	})
+	mux.HandleFunc("/api/register-protocol", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		if err := registry.RegisterHexAramProtocol(""); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+			return
+		}
+		eng.SetProtocolRegistered(true)
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	})
+	mux.HandleFunc("/api/repush-last", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		rCtx, rCancel := context.WithTimeout(ctx, 10*time.Second)
+		defer rCancel()
+		if err := eng.RepushLastIngest(rCtx); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	})
+	mux.HandleFunc("/api/elevate", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		snap := eng.Snapshot()
+		args := []string{"--relaunch", "--port", fmt.Sprintf("%d", actualPort)}
+		if snap.ServerURL != "" {
+			args = append(args, "--server", snap.ServerURL)
+		}
+		if snap.RoomCode != "" {
+			args = append(args, "--room", snap.RoomCode)
+		}
+		if snap.HUDVisible {
+			args = append(args, "--hud")
+		}
+		if err := lcu.RelaunchElevated(args); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		go func() {
+			time.Sleep(120 * time.Millisecond)
+			cancel()
+		}()
+	})
+	mux.HandleFunc("/api/quit", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		go func() {
+			time.Sleep(200 * time.Millisecond)
+			cancel()
+		}()
+	})
+
+	return withLocalSecurityGuard(mux, actualPort)
+}
+
+func main() {
+	var (
+		flagURI          = flag.String("uri", "", "hexaram://connect?server=...&room=...&pin=... URI")
+		flagServer       = flag.String("server", "", "Cloud sync server URL (default https://hd.thewzy.com)")
+		flagRoom         = flag.String("room", "", "Cloud room code")
+		flagPin          = flag.String("pin", "", "Optional room PIN")
+		flagDemo         = flag.Bool("demo", false, "Launch with built-in 5-player 2+2+1 showcase data")
+		flagDemoSolo     = flag.Bool("demo-solo", false, "Launch with built-in 5-player solo mode showcase data")
+		flagDemo10       = flag.Bool("demo-10", false, "Launch with built-in 10-player custom match showcase data")
+		flagVoteDemo     = flag.Bool("vote-demo", false, "Pre-open an active >2/3 multiplier vote in the bottom drawer")
+		flagLight        = flag.Bool("light", false, "Start UI in warm parchment Light theme")
+		flagTab          = flag.Int("tab", -1, "Initial UI tab (0=对局, 1=结算, 2=总榜)")
+		flagBackdropMode = flag.Int("backdrop-mode", -1, "Initial backdrop mode (0=柔和氛围, 1=清晰原画, 2=纯色极简)")
+		flagDemoPush     = flag.Bool("demo-push", false, "Run end-to-end cloud demo push and exit")
+		flagHeadless     = flag.Bool("headless", false, "Run without launching UI window or HUD")
+		flagHUD          = flag.Bool("hud", false, "Show native always-on-top HUD overlay on startup")
+		flagRelaunch     = flag.Bool("relaunch", false, "Internal flag: skip single-instance handoff when relaunching elevated")
+		flagRegProto     = flag.Bool("register-protocol", false, "Register hexaram:// protocol in HKCU and exit")
+		flagPort         = flag.Int("port", 24680, "Preferred local control panel loopback port")
+		flagVersion      = flag.Bool("version", false, "Print version and exit")
+	)
+	flag.Parse()
+
+	if *flagVersion {
+		fmt.Printf("HexAramAssistant v%s (%s/%s)\n", engine.AppVersion, runtime.GOOS, runtime.GOARCH)
+		return
+	}
+
+	rawURI := strings.TrimSpace(*flagURI)
+	if rawURI == "" && flag.NArg() > 0 {
+		firstArg := strings.TrimSpace(flag.Arg(0))
+		if strings.HasPrefix(strings.ToLower(firstArg), "hexaram://") {
+			rawURI = firstArg
+		}
+	}
+
+	if *flagRegProto {
+		if err := registry.RegisterHexAramProtocol(""); err != nil {
+			fmt.Fprintf(os.Stderr, "[ERR] 注册 hexaram:// 协议失败: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Println("[OK] 已成功注册 hexaram:// 自定义协议（无需管理员权限）")
+		return
+	}
+
+	// Parse initial connection info from URI or CLI flags
+	initServer := strings.TrimSpace(*flagServer)
+	initRoom := strings.TrimSpace(*flagRoom)
+	initPin := strings.TrimSpace(*flagPin)
+	if rawURI != "" {
+		if params, err := protocol.ParseHexAramURI(rawURI); err == nil {
+			if params.Server != "" {
+				initServer = params.Server
+			}
+			if params.RoomCode != "" {
+				initRoom = params.RoomCode
+			}
+			if params.Pin != "" {
+				initPin = params.Pin
+			}
+		}
+	}
+
+	// CLI demo-push mode (headless E2E test & verification)
+	if *flagDemoPush {
+		eng := engine.New(engine.Options{
+			InitialServer: initServer,
+			InitialRoom:   initRoom,
+			InitialPin:    initPin,
+		})
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		if err := eng.BindRoom(ctx, initServer, initRoom, initPin, nil); err != nil {
+			fmt.Fprintf(os.Stderr, "[ERR] 校验房间失败: %v\n", err)
+			os.Exit(1)
+		}
+		ing, err := eng.RunDemoSimulation(ctx, true)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "[ERR] 全链路演示推送失败: %v\n", err)
+			os.Exit(1)
+		}
+		out, _ := json.MarshalIndent(map[string]any{
+			"ok":          true,
+			"roomCode":    eng.Snapshot().RoomCode,
+			"serverUrl":   eng.Snapshot().ServerURL,
+			"gameId":      ing.GameID,
+			"playerCount": len(ing.Players),
+			"topDamage":   ing.Players[0].Damage,
+			"bannedCount": len(ing.BannedAugmentsDetected),
+		}, "", "  ")
+		fmt.Println(string(out))
+		return
+	}
+
+	querySuffix := buildUIQuery(*flagLight, *flagTab, *flagBackdropMode)
+	isDemoLaunch := *flagDemo || *flagDemoSolo || *flagDemo10
+
+	// Single-instance handoff when user clicks hexaram:// link or reopens app normally
+	if !*flagHeadless && !*flagRelaunch && !isDemoLaunch && tryHandoffToRunningInstance(rawURI, initServer, initRoom, initPin, *flagHUD, querySuffix) {
+		return
+	}
+
+	// Silently register hexaram:// URI protocol under HKCU on Windows startup
+	protoOK := false
+	if err := registry.RegisterHexAramProtocol(""); err == nil {
+		protoOK = true
+	}
+
+	hudCtrl := hud.NewController()
+	if !*flagHeadless {
+		hudCtrl.Start(*flagHUD)
+		defer hudCtrl.Close()
+	}
+
+	eng := engine.New(engine.Options{
+		HUDController: hudCtrl,
+		InitialServer: initServer,
+		InitialRoom:   initRoom,
+		InitialPin:    initPin,
+	})
+	if protoOK {
+		eng.SetProtocolRegistered(true)
+	}
+
+	if *flagDemo10 {
+		_ = eng.Damage().LoadDemoPreset("10p")
+	} else if *flagDemoSolo {
+		_ = eng.Damage().LoadDemoPreset("solo")
+	} else if *flagDemo {
+		_ = eng.Damage().LoadDemoPreset("5p")
+	}
+	if *flagVoteDemo {
+		eng.Damage().OpenDemoVote()
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	go eng.Run(ctx)
+
+	// Bind local control HTTP server strictly on 127.0.0.1
+	var ln net.Listener
+	var err error
+	maxBindTries := 1
+	if *flagRelaunch {
+		maxBindTries = 12
+	}
+	for i := 0; i < maxBindTries; i++ {
+		ln, err = net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", *flagPort))
+		if err == nil {
+			break
+		}
+		if i < maxBindTries-1 {
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	if err != nil {
+		ln, err = net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "[ERR] 无法监听本机控制端口: %v\n", err)
+			os.Exit(1)
+		}
+	}
+	actualPort := ln.Addr().(*net.TCPAddr).Port
+
+	if !*flagHeadless {
+		_ = os.MkdirAll(engine.DefaultDataDir(), 0o755)
+		metaBytes, _ := json.Marshal(runtimeMeta{Port: actualPort, PID: os.Getpid()})
+		_ = os.WriteFile(runtimeMetaPath(), metaBytes, 0o600)
+		defer removeRuntimeMetaIfOwned()
+	}
+
+	srv := &http.Server{Handler: buildHandler(ctx, eng, actualPort, cancel)}
+	go func() {
+		_ = srv.Serve(ln)
+	}()
+
+	uiURL := fmt.Sprintf("http://127.0.0.1:%d/%s", actualPort, querySuffix)
+	fmt.Printf("HexAramAssistant v%s running at %s\n", engine.AppVersion, uiURL)
+	if !*flagHeadless {
+		tr := tray.Start(tray.Callbacks{
+			OnOpenUI:    func() { openAppWindow(uiURL) },
+			OnToggleHUD: func() { eng.ToggleHUD() },
+			OnQuit:      func() { cancel() },
+		})
+		defer tr.Close()
+		openAppWindow(uiURL)
+	}
+
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	select {
+	case <-sigCh:
+	case <-ctx.Done():
+	}
+
+	shutCtx, shutCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer shutCancel()
+	_ = srv.Shutdown(shutCtx)
+}
+
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}

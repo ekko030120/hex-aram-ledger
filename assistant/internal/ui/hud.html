@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta name="theme-color" content="#262624" />
+  <link rel="icon" type="image/png" href="/favicon.png" />
+  <title>海克斯大乱斗 · 游戏内悬浮窗 HUD</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 12px;
+      font-family: "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif;
+      background: #262624;
+      color: #F4F2EC;
+      font-size: 12.5px;
+    }
+    .box {
+      border: 1px solid rgba(217, 119, 87, 0.45);
+      border-radius: 14px;
+      padding: 14px 16px;
+      background: #302F2C;
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
+    }
+    .hdr {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 700;
+      font-size: 13.5px;
+      color: #F4F2EC;
+    }
+    .title img { width: 20px; height: 20px; border-radius: 5px; }
+    .badge {
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      background: rgba(91, 185, 140, 0.16);
+      color: #5BB98C;
+      border: 1px solid rgba(91, 185, 140, 0.35);
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td { padding: 6px 6px; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
+    th { color: #8C887D; font-size: 11px; text-align: left; font-weight: 600; }
+    tr:last-child td { border-bottom: 0; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; }
+    .accent { color: #D97757; font-weight: 700; }
+    .pill {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 5px;
+      font-size: 10.5px;
+      font-weight: 700;
+      background: rgba(217, 119, 87, 0.18);
+      color: #D97757;
+      margin-left: 4px;
+    }
+    .foot {
+      margin-top: 10px;
+      padding-top: 8px;
+      border-top: 1px solid rgba(255, 255, 255, 0.06);
+      color: #8C887D;
+      font-size: 11px;
+      display: flex;
+      justify-content: space-between;
+    }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <div class="hdr">
+      <span class="title"><img src="/favicon.png" alt="" /><span id="hTitle">海克斯大乱斗 · 悬浮 HUD</span></span>
+      <span class="badge" id="hBadge">待机中</span>
+    </div>
+    <div id="hBody" style="color:#BDB9AE;">等待进入对局...</div>
+    <div class="foot">
+      <span>严格只读官方本地接口</span>
+      <span>无边框窗口置顶适配</span>
+    </div>
+  </div>
+  <script>
+    function esc(s) {
+      return String(s || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+    function fmtTime(sec) {
+      const s = Math.max(0, Math.round(sec || 0));
+      return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+    }
+    async function tick() {
+      try {
+        const [sRes, dRes] = await Promise.all([
+          fetch('/api/status', { cache: 'no-store' }),
+          fetch('/api/damage/state', { cache: 'no-store' })
+        ]);
+        const d = await sRes.json();
+        const dmg = await dRes.json();
+        const badge = document.getElementById('hBadge');
+        const body = document.getElementById('hBody');
+
+        if (d.liveTelemetry && d.liveTelemetry.active && d.liveTelemetry.players && d.liveTelemetry.players.length) {
+          const t = d.liveTelemetry;
+          if (t.phase === 'ChampSelect') {
+            badge.textContent = '选人 1F-5F';
+            body.innerHTML = '<table><thead><tr><th>楼层 / 召唤师</th><th class="num">状态</th></tr></thead><tbody>' +
+              t.players.slice(0, 5).map((p, i) =>
+                '<tr><td>' + (p.floor || (i + 1)) + 'F ' + esc(p.summonerName) + (p.championName ? ' · ' + esc(p.championName) : '') + '</td><td class="num accent">已锁楼层</td></tr>'
+              ).join('') + '</tbody></table>';
+          } else {
+            badge.textContent = (t.isDemo ? '演示 ' : '') + fmtTime(t.gameTimeSec);
+            const col = t.damageAvailable ? '实时伤害' : '装备经济';
+            body.innerHTML = '<table><thead><tr><th>召唤师</th><th class="num">KDA</th><th class="num">' + col + '</th></tr></thead><tbody>' +
+              t.players.slice(0, 5).map((p, i) =>
+                '<tr><td>' + (p.floor || (i + 1)) + 'F ' + esc(p.summonerName) + '</td><td class="num">' + p.kills + '/' + p.deaths + '/' + p.assists + '</td><td class="num accent">' +
+                ((t.damageAvailable && typeof p.damageDealtToChampions === 'number') ? p.damageDealtToChampions.toLocaleString() : (p.itemGold || 0).toLocaleString() + 'g') + '</td></tr>'
+              ).join('') + '</tbody></table>';
+          }
+        } else if (dmg && dmg.activeRound && !dmg.activeRound.isRemake && dmg.activeRound.groups && dmg.activeRound.groups.length) {
+          const r = dmg.activeRound;
+          badge.textContent = '第 ' + r.roundNumber + ' 局结算';
+          body.innerHTML = '<table><thead><tr><th>分组</th><th class="num">原始伤害</th><th class="num">最终计分</th></tr></thead><tbody>' +
+            r.groups.map(g =>
+              '<tr><td>' + (g.isWinner ? '🏆 ' : '') + esc(g.label) + (g.multiplier > 1 ? '<span class="pill">×2</span>' : '') + '</td>' +
+              '<td class="num">' + Math.round(g.rawDamage || 0).toLocaleString() + '</td>' +
+              '<td class="num ' + (g.isWinner ? 'accent' : '') + '">' + Math.round(g.scoredDamage || 0).toLocaleString() + '</td></tr>'
+            ).join('') + '</tbody></table>';
+        } else {
+          badge.textContent = d.lcuStatus === 'connected' ? 'LOL 已连接' : '待机中';
+          body.textContent = d.lcuStatus === 'elevation_required'
+            ? '检测到 WeGame 管理员运行，请在主界面点击「管理员重启」'
+            : '等待进入海克斯大乱斗对局...';
+        }
+      } catch {}
+    }
+    tick();
+    setInterval(tick, 1500);
+  </script>
+</body>
+</html>

@@ -1,0 +1,1966 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"hex-aram-assistant/internal/cloud"
+	"hex-aram-assistant/internal/damage"
+	"hex-aram-assistant/internal/hud"
+	"hex-aram-assistant/internal/lcu"
+	"hex-aram-assistant/internal/liveclient"
+	"hex-aram-assistant/internal/protocol"
+	"hex-aram-assistant/internal/registry"
+)
+
+const AppVersion = "2.0.0"
+
+// SavedConfig persists non-sensitive assistant settings under %LOCALAPPDATA%\HexAramAssistant.
+type SavedConfig struct {
+	ServerURL       string `json:"serverUrl"`
+	RoomCode        string `json:"roomCode"`
+	Pin             string `json:"pin,omitempty"`
+	IncludeAllTeams bool   `json:"includeAllTeams,omitempty"`
+	AutoOpenHUD     bool   `json:"autoOpenHud,omitempty"`
+}
+
+// LogEntry records an assistant status event for display in the local UI.
+type LogEntry struct {
+	Time    string `json:"time"`
+	Level   string `json:"level"` // info, ok, warn, error
+	Message string `json:"message"`
+}
+
+// Snapshot is returned by GET /api/status to power the local Obsidian & Gold control panel.
+type Snapshot struct {
+	Version            string                      `json:"version"`
+	ServerURL          string                      `json:"serverUrl"`
+	RoomCode           string                      `json:"roomCode"`
+	RoomName           string                      `json:"roomName"`
+	HasPin             bool                        `json:"hasPin"`
+	PinSet             bool                        `json:"pinSet"`
+	CloudStatus        string                      `json:"cloudStatus"` // unbound, connected, error
+	CloudError         string                      `json:"cloudError,omitempty"`
+	IncludeAllTeams    bool                        `json:"includeAllTeams"`
+	LCUStatus          lcu.DiscoveryStatus         `json:"lcuStatus"`
+	LCUPort            int                         `json:"lcuPort,omitempty"`
+	LCUSource          string                      `json:"lcuSource,omitempty"`
+	IsElevated         bool                        `json:"isElevated"`
+	ProcessFound       bool                        `json:"processFound"`
+	ProcessPID         int                         `json:"processPid,omitempty"`
+	Phase              string                      `json:"phase"`
+	WSConnected        bool                        `json:"wsConnected"`
+	LiveClientActive   bool                        `json:"liveClientActive"`
+	ProtocolRegistered bool                        `json:"protocolRegistered"`
+	HUDVisible         bool                        `json:"hudVisible"`
+	Floors             []lcu.FloorEntry            `json:"floors"`
+	LiveTelemetry      *cloud.LiveTelemetryPayload `json:"liveTelemetry,omitempty"`
+	LastIngest         *cloud.MatchIngestPayload   `json:"lastIngest,omitempty"`
+	LastIngestAt       string                      `json:"lastIngestAt,omitempty"`
+	LastIngestPushed   bool                        `json:"lastIngestPushed"`
+	PushedCount        int                         `json:"pushedCount"`
+	Logs               []LogEntry                  `json:"logs"`
+}
+
+type cachedAsset struct {
+	data        []byte
+	contentType string
+	fetchedAt   time.Time
+}
+
+type cachedProfile struct {
+	profile   lcu.SummonerProfile
+	negative  bool
+	expiresAt time.Time
+}
+
+type Engine struct {
+	mu                    sync.RWMutex
+	cfg                   SavedConfig
+	configPath            string
+	damage                *damage.Engine
+	cloudClient           *cloud.Client
+	liveClient            *liveclient.Client
+	champs                *lcu.ChampionLookup
+	hudCtrl               *hud.Controller
+	discoverOpts          lcu.DiscoverOptions
+	roomName              string
+	hasPin                bool
+	cloudStatus           string
+	cloudError            string
+	telemetryPausedReason string
+	lcuStatus             lcu.DiscoveryStatus
+	lcuPort               int
+	lcuSource             string
+	isElevated            bool
+	processFound          bool
+	processPID            int
+	phase                 string
+	wsConnected           bool
+	liveActive            bool
+	cloudTelemetryActive  bool
+	protoRegistered       bool
+	floors                *lcu.FloorSnapshot
+	lastChampSelectSig    string
+	lastChampSelectPush   time.Time
+	lastLobbyPoll         time.Time
+	summonerProfileCache  map[string]cachedProfile
+	assetCache            map[string]cachedAsset
+	lastActiveGameID      string
+	gameIDQueriedForMatch bool
+	postGameInFlight      bool
+	postGameSettled       bool
+	inFlightEog           map[string]bool
+	championsHydrated     bool
+	seenSeeded            bool
+	liveTelemetry         *cloud.LiveTelemetryPayload
+	lastIngest            *cloud.MatchIngestPayload
+	lastIngestAt          string
+	lastIngestPushed      bool
+	pushedCount           int
+	seenGameIDs           map[string]bool
+	capturedGameIDs       map[string]bool
+	logs                  []LogEntry
+	lcuClient             *lcu.Client
+	localPUUID            string
+	localSummonerID       int64
+	localGameName         string
+
+	// Tunable retry/cache intervals (defaults set in New, overridable in tests)
+	negCacheTTL           time.Duration
+	eogRetryDelay         time.Duration
+	eogMaxAttempts        int
+	directGameBackoffs    []time.Duration
+	mhRetryDelay          time.Duration
+	backfillRetryDelay    time.Duration
+}
+
+type Options struct {
+	ConfigDir     string
+	CloudClient   *cloud.Client
+	LiveClient    *liveclient.Client
+	HUDController *hud.Controller
+	DiscoverOpts  lcu.DiscoverOptions
+	InitialServer string
+	InitialRoom   string
+	InitialPin    string
+}
+
+func DefaultDataDir() string {
+	if base := os.Getenv("LOCALAPPDATA"); base != "" {
+		return filepath.Join(base, "HexAramAssistant")
+	}
+	home, err := os.UserHomeDir()
+	if err == nil && home != "" {
+		return filepath.Join(home, ".hex-aram-assistant")
+	}
+	return "."
+}
+
+func New(opts Options) *Engine {
+	cfgDir := opts.ConfigDir
+	if cfgDir == "" {
+		cfgDir = DefaultDataDir()
+	}
+	cfgPath := filepath.Join(cfgDir, "config.json")
+
+	cfg := SavedConfig{
+		ServerURL: protocol.DefaultCloudServer,
+	}
+	if raw, err := os.ReadFile(cfgPath); err == nil {
+		var loaded SavedConfig
+		if json.Unmarshal(raw, &loaded) == nil {
+			if loaded.ServerURL != "" {
+				cfg.ServerURL = protocol.NormalizeServerURL(loaded.ServerURL)
+			}
+			cfg.RoomCode = protocol.NormalizeRoomCode(loaded.RoomCode)
+			cfg.Pin = strings.TrimSpace(loaded.Pin)
+			cfg.IncludeAllTeams = loaded.IncludeAllTeams
+			cfg.AutoOpenHUD = loaded.AutoOpenHUD
+		}
+	}
+
+	if strings.TrimSpace(opts.InitialServer) != "" {
+		cfg.ServerURL = protocol.NormalizeServerURL(opts.InitialServer)
+	}
+	if code := protocol.NormalizeRoomCode(opts.InitialRoom); code != "" {
+		cfg.RoomCode = code
+	}
+	if strings.TrimSpace(opts.InitialPin) != "" {
+		cfg.Pin = strings.TrimSpace(opts.InitialPin)
+	}
+
+	cc := opts.CloudClient
+	if cc == nil {
+		cc = cloud.NewClient()
+	}
+	lc := opts.LiveClient
+	if lc == nil {
+		lc = liveclient.NewClient("")
+	}
+	hc := opts.HUDController
+	if hc == nil {
+		hc = hud.NewController()
+	}
+
+	protoReg, _ := registry.IsHexAramProtocolRegistered()
+
+	e := &Engine{
+		cfg:                  cfg,
+		configPath:           cfgPath,
+		damage:               damage.NewEngine(filepath.Join(cfgDir, "damage_session.json")),
+		cloudClient:          cc,
+		liveClient:           lc,
+		champs:               lcu.NewChampionLookup(),
+		hudCtrl:              hc,
+		discoverOpts:         opts.DiscoverOpts,
+		cloudStatus:          "unbound",
+		lcuStatus:            lcu.StatusClientNotRunning,
+		isElevated:           lcu.IsCurrentProcessElevated(),
+		phase:                "None",
+		protoRegistered:      protoReg,
+		seenGameIDs:          make(map[string]bool),
+		capturedGameIDs:      make(map[string]bool),
+		inFlightEog:          make(map[string]bool),
+		summonerProfileCache: make(map[string]cachedProfile),
+		assetCache:           make(map[string]cachedAsset),
+		logs:                 make([]LogEntry, 0, 48),
+		negCacheTTL:          10 * time.Second,
+		eogRetryDelay:        1 * time.Second,
+		eogMaxAttempts:       8,
+		directGameBackoffs:   []time.Duration{500 * time.Millisecond, 1 * time.Second, 2 * time.Second, 3 * time.Second},
+		mhRetryDelay:         2 * time.Second,
+		backfillRetryDelay:   350 * time.Millisecond,
+	}
+	e.addLog("info", "海克斯大乱斗桌面助手已启动（严格只读官方本地接口，零内存读取、零游戏修改）")
+	return e
+}
+
+// Damage returns the authoritative damage-match rules engine.
+func (e *Engine) Damage() *damage.Engine {
+	return e.damage
+}
+
+func (e *Engine) addLog(level, msg string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	entry := LogEntry{
+		Time:    time.Now().Format("15:04:05"),
+		Level:   level,
+		Message: msg,
+	}
+	e.logs = append(e.logs, entry)
+	if len(e.logs) > 50 {
+		e.logs = e.logs[len(e.logs)-50:]
+	}
+}
+
+func (e *Engine) saveConfigLocked() {
+	if e.configPath == "" {
+		return
+	}
+	_ = os.MkdirAll(filepath.Dir(e.configPath), 0o755)
+	raw, err := json.MarshalIndent(e.cfg, "", "  ")
+	if err != nil {
+		return
+	}
+	_ = os.WriteFile(e.configPath, raw, 0o600)
+}
+
+func (e *Engine) syncHUD() {
+	dsnap := e.damage.Snapshot()
+	winnerSummary := ""
+	bannedAlert := ""
+	if ar := dsnap.ActiveRound; ar != nil {
+		if ar.IsRemake {
+			winnerSummary = "本局判定提前重开 · 自动作废（个人系数保留）"
+		} else if len(ar.WinnerLabels) > 0 {
+			topScore := int64(0)
+			if len(ar.Groups) > 0 {
+				topScore = ar.Groups[0].ScoredDamage
+			}
+			winnerSummary = fmt.Sprintf("🏆 胜出：%s · 计分 %d", strings.Join(ar.WinnerLabels, " / "), topScore)
+		}
+		if len(ar.BannedAugments) > 0 {
+			parts := make([]string, 0, len(ar.BannedAugments))
+			for _, ba := range ar.BannedAugments {
+				parts = append(parts, fmt.Sprintf("%s(%s)", ba.SummonerName, ba.CNName))
+			}
+			bannedAlert = "⚠ 禁选海克斯：" + strings.Join(parts, "、")
+		}
+	}
+
+	e.mu.RLock()
+	if bannedAlert == "" && e.lastIngest != nil && len(e.lastIngest.BannedAugmentsDetected) > 0 {
+		parts := make([]string, 0, len(e.lastIngest.BannedAugmentsDetected))
+		for _, ba := range e.lastIngest.BannedAugmentsDetected {
+			parts = append(parts, fmt.Sprintf("%s(%s)", ba.SummonerName, ba.CNName))
+		}
+		bannedAlert = "⚠ 禁选海克斯：" + strings.Join(parts, "、")
+	}
+	st := hud.HUDState{
+		RoomCode:      e.cfg.RoomCode,
+		LCUStatus:     string(e.lcuStatus),
+		Phase:         e.phase,
+		MatchMode:     string(dsnap.Mode),
+		WinnerSummary: winnerSummary,
+		BannedAlert:   bannedAlert,
+		Live:          e.liveTelemetry,
+		LastIngest:    e.lastIngest,
+	}
+	if e.lcuStatus == lcu.StatusConnected {
+		st.StatusDetail = fmt.Sprintf("已连上本机 LOL 客户端 (端口 %d)", e.lcuPort)
+	}
+	e.mu.RUnlock()
+	e.hudCtrl.Update(st)
+}
+
+// Snapshot returns a thread-safe copy of engine status for the local UI.
+func (e *Engine) Snapshot() Snapshot {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	var floors []lcu.FloorEntry
+	if e.floors != nil {
+		floors = append([]lcu.FloorEntry(nil), e.floors.Entries...)
+	}
+	logsCopy := append([]LogEntry(nil), e.logs...)
+	return Snapshot{
+		Version:            AppVersion,
+		ServerURL:          e.cfg.ServerURL,
+		RoomCode:           e.cfg.RoomCode,
+		RoomName:           e.roomName,
+		HasPin:             e.hasPin,
+		PinSet:             strings.TrimSpace(e.cfg.Pin) != "",
+		CloudStatus:        e.cloudStatus,
+		CloudError:         e.cloudError,
+		IncludeAllTeams:    e.cfg.IncludeAllTeams,
+		LCUStatus:          e.lcuStatus,
+		LCUPort:            e.lcuPort,
+		LCUSource:          e.lcuSource,
+		IsElevated:         e.isElevated,
+		ProcessFound:       e.processFound,
+		ProcessPID:         e.processPID,
+		Phase:              e.phase,
+		WSConnected:        e.wsConnected,
+		LiveClientActive:   e.liveActive,
+		ProtocolRegistered: e.protoRegistered,
+		HUDVisible:         e.hudCtrl.IsVisible(),
+		Floors:             floors,
+		LiveTelemetry:      e.liveTelemetry,
+		LastIngest:         e.lastIngest,
+		LastIngestAt:       e.lastIngestAt,
+		LastIngestPushed:   e.lastIngestPushed,
+		PushedCount:        e.pushedCount,
+		Logs:               logsCopy,
+	}
+}
+
+func (e *Engine) SetProtocolRegistered(ok bool) {
+	e.mu.Lock()
+	e.protoRegistered = ok
+	e.mu.Unlock()
+}
+
+func (e *Engine) ToggleHUD() bool {
+	vis := e.hudCtrl.Toggle()
+	e.syncHUD()
+	return vis
+}
+
+func (e *Engine) ShowHUD() {
+	e.hudCtrl.Show()
+	e.syncHUD()
+}
+
+func (e *Engine) HideHUD() {
+	e.hudCtrl.Hide()
+}
+
+// BindRoom updates target server/room/pin and immediately verifies against the cloud API.
+func (e *Engine) BindRoom(ctx context.Context, serverURL, roomInput, pin string, includeAllTeams *bool) error {
+	extracted := protocol.ExtractJoinInput(roomInput)
+	code := extracted.RoomCode
+	srv := strings.TrimSpace(serverURL)
+	if srv == "" && extracted.Server != "" {
+		srv = extracted.Server
+	}
+	if strings.TrimSpace(pin) == "" && extracted.Pin != "" {
+		pin = extracted.Pin
+	}
+
+	e.mu.Lock()
+	prevCode := e.cfg.RoomCode
+	if srv != "" {
+		e.cfg.ServerURL = protocol.NormalizeServerURL(srv)
+	}
+	if code != "" {
+		e.cfg.RoomCode = code
+	} else if strings.TrimSpace(roomInput) == "" {
+		e.cfg.RoomCode = ""
+	}
+	trimmedPin := strings.TrimSpace(pin)
+	if trimmedPin != "" {
+		e.cfg.Pin = trimmedPin
+	} else if e.cfg.RoomCode == "" || e.cfg.RoomCode != prevCode {
+		// Switching rooms or unbinding clears stale PIN from a previous room;
+		// re-binding the SAME room with an empty input preserves the saved PIN.
+		e.cfg.Pin = ""
+	}
+	if includeAllTeams != nil {
+		e.cfg.IncludeAllTeams = *includeAllTeams
+	}
+	e.telemetryPausedReason = ""
+	curSrv := e.cfg.ServerURL
+	curCode := e.cfg.RoomCode
+	curPin := e.cfg.Pin
+	e.saveConfigLocked()
+	e.mu.Unlock()
+
+	if curCode == "" {
+		e.mu.Lock()
+		e.cloudStatus = "unbound"
+		e.cloudError = ""
+		e.roomName = ""
+		e.hasPin = false
+		e.cloudTelemetryActive = false
+		e.mu.Unlock()
+		e.syncHUD()
+		return nil
+	}
+
+	summary, err := e.cloudClient.VerifyRoom(ctx, curSrv, curCode, curPin)
+	if err != nil {
+		e.mu.Lock()
+		e.cloudStatus = "error"
+		e.cloudError = err.Error()
+		e.telemetryPausedReason = err.Error()
+		e.mu.Unlock()
+		e.addLog("error", fmt.Sprintf("绑定房间 %s 失败: %v", curCode, err))
+		e.syncHUD()
+		return err
+	}
+
+	e.mu.Lock()
+	e.cloudStatus = "connected"
+	e.cloudError = ""
+	e.telemetryPausedReason = ""
+	e.roomName = summary.Room.Name
+	e.hasPin = summary.HasPin
+	if !summary.HasPin && e.cfg.Pin != "" {
+		e.cfg.Pin = ""
+		e.saveConfigLocked()
+	}
+	e.mu.Unlock()
+	e.addLog("ok", fmt.Sprintf("已绑定云端房间 %s「%s」(%s)", curCode, summary.Room.Name, curSrv))
+	e.syncHUD()
+	return nil
+}
+
+// RepushLastIngest pushes the most recently captured post-game stats to the currently bound room.
+func (e *Engine) RepushLastIngest(ctx context.Context) error {
+	e.mu.RLock()
+	ing := e.lastIngest
+	srv := e.cfg.ServerURL
+	code := e.cfg.RoomCode
+	pin := e.cfg.Pin
+	status := e.cloudStatus
+	e.mu.RUnlock()
+
+	if ing == nil || len(ing.Players) == 0 {
+		return fmt.Errorf("暂无可重推的最近战绩")
+	}
+	if ing.MatchOutcome == "remake" {
+		return fmt.Errorf("最近一局为提前重开作废局，无需补推至云端")
+	}
+	if !protocol.IsValidRoomCode(code) || status != "connected" {
+		return fmt.Errorf("请先成功绑定有效的云端房间码后再重推")
+	}
+	pCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	resp, err := e.cloudClient.PushMatchIngest(pCtx, srv, code, pin, *ing)
+	if err != nil {
+		e.addLog("error", fmt.Sprintf("手动重推最近战绩失败: %v", err))
+		return err
+	}
+	e.mu.Lock()
+	if ing.GameID != "" {
+		e.seenGameIDs[ing.GameID] = true
+	}
+	e.lastIngestPushed = true
+	if !resp.Duplicate {
+		e.pushedCount++
+	}
+	e.mu.Unlock()
+	e.addLog("ok", fmt.Sprintf("已成功补推最近战绩到房号 %s（%d人）", code, len(ing.Players)))
+	return nil
+}
+
+// ApplyURI handles a `hexaram://connect?server=...&room=...&pin=...` invocation.
+func (e *Engine) ApplyURI(ctx context.Context, rawURI string) error {
+	params, err := protocol.ParseHexAramURI(rawURI)
+	if err != nil {
+		e.addLog("warn", fmt.Sprintf("无效的 hexaram:// 链接: %v", err))
+		return err
+	}
+	e.addLog("info", fmt.Sprintf("收到一键协议拉起：房号 %s (%s)", params.RoomCode, params.Server))
+	return e.BindRoom(ctx, params.Server, params.RoomCode, params.Pin, nil)
+}
+
+// RunDemoSimulation executes an end-to-end simulation:
+// 1. Pushes simulated mid-game live telemetry (1F-5F floors, KDA, item gold, pentakill event)
+// 2. Pushes exact post-game match stats (damage, taken, healing, gold, banned augment 1025)
+func (e *Engine) RunDemoSimulation(ctx context.Context, fast bool) (*cloud.MatchIngestPayload, error) {
+	e.mu.RLock()
+	srv := e.cfg.ServerURL
+	code := e.cfg.RoomCode
+	pin := e.cfg.Pin
+	e.mu.RUnlock()
+
+	if !protocol.IsValidRoomCode(code) {
+		return nil, fmt.Errorf("请先输入或绑定 4~16 位云端房间码再运行演示推送")
+	}
+
+	e.addLog("info", fmt.Sprintf("开始全链路演示推送 -> %s / 房号 %s", srv, code))
+
+	// Step 1: Live in-game telemetry tick 0 & tick 1
+	for tick := 0; tick < 2; tick++ {
+		live := cloud.BuildDemoLiveTelemetry(tick)
+		if err := e.cloudClient.PushLiveTelemetry(ctx, srv, code, pin, live); err != nil {
+			e.addLog("error", fmt.Sprintf("演示实时遥测推送失败: %v", err))
+			return nil, err
+		}
+		liveCopy := live
+		e.mu.Lock()
+		e.liveTelemetry = &liveCopy
+		e.phase = "InProgress"
+		e.mu.Unlock()
+		e.syncHUD()
+
+		delay := 1200 * time.Millisecond
+		if fast {
+			delay = 120 * time.Millisecond
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(delay):
+		}
+	}
+	e.addLog("ok", "已推送对局中实时遥测（1F-5F 楼层 / KDA / 实时装备经济 / 五杀播报）")
+
+	// Step 2: EndOfGame exact damage ingest
+	ingest := cloud.BuildDemoMatchIngest()
+	resp, err := e.cloudClient.PushMatchIngest(ctx, srv, code, pin, ingest)
+	if err != nil {
+		e.addLog("error", fmt.Sprintf("演示局末精准战绩推送失败: %v", err))
+		return nil, err
+	}
+
+	ingestCopy := ingest
+	e.mu.Lock()
+	e.liveTelemetry = nil
+	e.lastIngest = &ingestCopy
+	e.lastIngestAt = time.Now().Format("15:04:05")
+	e.lastIngestPushed = true
+	e.phase = "EndOfGame"
+	if !resp.Duplicate {
+		e.pushedCount++
+	}
+	e.mu.Unlock()
+	e.syncHUD()
+
+	e.addLog("ok", fmt.Sprintf("演示赛后精准战绩已送达（%d人，最高伤害 %d，检出禁选海克斯 ×%d）",
+		len(ingest.Players), ingest.Players[0].Damage, len(ingest.BannedAugmentsDetected)))
+	return &ingest, nil
+}
+
+// Run starts background LCU discovery, WebSocket listener, and live-game telemetry loops.
+func (e *Engine) Run(ctx context.Context) {
+	// Initial room verify if saved
+	e.mu.RLock()
+	initCode := e.cfg.RoomCode
+	initSrv := e.cfg.ServerURL
+	initPin := e.cfg.Pin
+	e.mu.RUnlock()
+	if initCode != "" {
+		go func() {
+			vCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			_ = e.BindRoom(vCtx, initSrv, initCode, initPin, nil)
+		}()
+	}
+
+	// Start Live Client Data API (127.0.0.1:2999) poller in parallel
+	go e.runLiveClientLoop(ctx)
+
+	// Main LCU discovery + WebSocket + phase monitor loop
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		opts := e.discoverOpts
+		if opts.ProbeFn == nil {
+			opts.ProbeFn = lcu.ProbeCredentials
+		}
+		res := lcu.Discover(opts)
+
+		e.mu.Lock()
+		prevStatus := e.lcuStatus
+		e.lcuStatus = res.Status
+		e.isElevated = res.IsElevated
+		e.processFound = res.ProcessFound
+		e.processPID = res.ProcessPID
+		if res.Creds != nil {
+			e.lcuPort = res.Creds.Port
+			e.lcuSource = res.Creds.Source
+		} else {
+			e.lcuPort = 0
+			e.lcuSource = ""
+		}
+		e.mu.Unlock()
+
+		if res.Status != lcu.StatusConnected || res.Creds == nil {
+			if prevStatus != res.Status {
+				if res.Status == lcu.StatusElevationRequired {
+					e.addLog("warn", "检测到英雄联盟以管理员权限运行（常见于 WeGame 启动），请点击「以管理员身份重启助手」读取参数")
+				} else if prevStatus == lcu.StatusConnected {
+					e.addLog("warn", "英雄联盟客户端已断开，等待重新连接...")
+				}
+				e.syncHUD()
+			}
+			waitDur := 3 * time.Second
+			if res.Status == lcu.StatusElevationRequired {
+				// Avoid repeatedly invoking WMI while waiting for the user to click UAC relaunch
+				waitDur = 10 * time.Second
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(waitDur):
+			}
+			continue
+		}
+
+		e.addLog("ok", fmt.Sprintf("已连接到本机 LOL 客户端 (127.0.0.1:%d, 来源: %s)", res.Creds.Port, res.Creds.Source))
+		e.runConnectedLCUSession(ctx, *res.Creds)
+
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(2 * time.Second):
+		}
+	}
+}
+
+func (e *Engine) runConnectedLCUSession(ctx context.Context, creds lcu.Credentials) {
+	client := lcu.NewClient(creds, 4*time.Second)
+	e.mu.Lock()
+	e.lcuClient = client
+	e.summonerProfileCache = make(map[string]cachedProfile)
+	e.championsHydrated = false
+	e.seenSeeded = false
+	e.mu.Unlock()
+	defer func() {
+		client.CloseIdleConnections()
+		e.resetLCUSessionState()
+		if ctx.Err() == nil {
+			clearCtx, cancelClear := context.WithTimeout(ctx, 3*time.Second)
+			e.clearCloudLiveTelemetry(clearCtx, true)
+			cancelClear()
+		} else {
+			e.syncHUD()
+		}
+	}()
+
+	// Hydrate current summoner, champion names, lobby snapshot, and seed existing match IDs
+	initCtx, cancelInit := context.WithTimeout(ctx, 5*time.Second)
+	e.ensureSummonerHydrated(initCtx, client, true)
+	e.pollLobby(initCtx, client)
+	cancelInit()
+
+	// Start LCU WebSocket listener in background for zero-delay ChampSelect/EndOfGame events
+	wsEvents := make(chan lcu.WSEvent, 32)
+	wsCtx, cancelWS := context.WithCancel(ctx)
+	defer cancelWS()
+
+	go func() {
+		for wsCtx.Err() == nil {
+			ws, err := lcu.DialWS(wsCtx, creds)
+			if err != nil {
+				e.mu.Lock()
+				e.wsConnected = false
+				e.mu.Unlock()
+				select {
+				case <-wsCtx.Done():
+					return
+				case <-time.After(3 * time.Second):
+				}
+				continue
+			}
+			e.mu.Lock()
+			e.wsConnected = true
+			e.mu.Unlock()
+			e.addLog("info", "LCU WebSocket 实时事件流已订阅（大厅成员 + 选人楼层 + 赛后结算零延迟同步）")
+
+			_ = ws.Listen(wsCtx, wsEvents)
+			_ = ws.Close()
+			e.mu.Lock()
+			e.wsConnected = false
+			e.mu.Unlock()
+			select {
+			case <-wsCtx.Done():
+				return
+			case <-time.After(2 * time.Second):
+			}
+		}
+	}()
+
+	// Fallback phase polling every 2.5s (handles disconnect detection + WS drop resilience)
+	ticker := time.NewTicker(2500 * time.Millisecond)
+	defer ticker.Stop()
+
+	lastPhase := ""
+	e.handlePhaseQuery(ctx, client, &lastPhase)
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case ev := <-wsEvents:
+			e.handleWSEvent(ctx, client, ev, &lastPhase)
+		case <-ticker.C:
+			if fatal := e.handlePhaseQuery(ctx, client, &lastPhase); fatal {
+				return
+			}
+		}
+	}
+}
+
+func (e *Engine) resetLCUSessionState() {
+	e.mu.Lock()
+	e.lcuClient = nil
+	e.wsConnected = false
+	e.localPUUID = ""
+	e.localSummonerID = 0
+	e.localGameName = ""
+	e.summonerProfileCache = make(map[string]cachedProfile)
+	e.assetCache = make(map[string]cachedAsset)
+	e.floors = nil
+	e.phase = "None"
+	e.lastChampSelectSig = ""
+	e.gameIDQueriedForMatch = false
+	e.postGameSettled = false
+	e.inFlightEog = make(map[string]bool)
+	e.championsHydrated = false
+	e.seenSeeded = false
+	e.mu.Unlock()
+}
+
+func (e *Engine) ensureSummonerHydrated(ctx context.Context, client *lcu.Client, seedHistory bool) {
+	if client == nil {
+		return
+	}
+	e.mu.RLock()
+	hasPUUID := e.localPUUID != ""
+	champsDone := e.championsHydrated
+	seededDone := e.seenSeeded
+	e.mu.RUnlock()
+
+	acquiredNow := false
+	if !hasPUUID {
+		var cur struct {
+			PUUID       string      `json:"puuid"`
+			SummonerID  json.Number `json:"summonerId"`
+			GameName    string      `json:"gameName"`
+			DisplayName string      `json:"displayName"`
+		}
+		if err := client.GetJSON(ctx, "/lol-summoner/v1/current-summoner", &cur); err == nil {
+			puuid := lcu.CleanPUUID(cur.PUUID)
+			sid := lcu.SafeInt64(cur.SummonerID)
+			name := strings.TrimSpace(cur.GameName)
+			if name == "" {
+				name = strings.TrimSpace(cur.DisplayName)
+			}
+			if puuid != "" || sid > 0 {
+				e.mu.Lock()
+				if e.localPUUID == "" && puuid != "" {
+					acquiredNow = true
+				}
+				if puuid != "" {
+					e.localPUUID = puuid
+				}
+				if sid > 0 {
+					e.localSummonerID = sid
+				}
+				if name != "" {
+					e.localGameName = name
+				}
+				e.mu.Unlock()
+				if name != "" && acquiredNow {
+					e.addLog("info", fmt.Sprintf("当前登录召唤师: %s", name))
+				}
+			}
+		}
+	}
+
+	if !champsDone || acquiredNow {
+		if count := e.champs.HydrateFromLCU(ctx, client); count > 0 {
+			e.mu.Lock()
+			firstChamps := !e.championsHydrated
+			e.championsHydrated = true
+			e.mu.Unlock()
+			if firstChamps {
+				e.addLog("info", fmt.Sprintf("已加载客户端本地英雄名映射 (%d 名英雄)", count))
+			}
+		}
+	}
+
+	if seedHistory && (!seededDone || acquiredNow) {
+		if e.seedSeenMatches(ctx, client) {
+			e.mu.Lock()
+			e.seenSeeded = true
+			e.mu.Unlock()
+		}
+	}
+}
+
+func (e *Engine) handleCurrentSummonerEvent(ctx context.Context, client *lcu.Client, raw json.RawMessage) {
+	var cur struct {
+		PUUID       string      `json:"puuid"`
+		SummonerID  json.Number `json:"summonerId"`
+		GameName    string      `json:"gameName"`
+		DisplayName string      `json:"displayName"`
+	}
+	if err := lcu.DecodeJSONUseNumber(raw, &cur); err != nil {
+		return
+	}
+	puuid := lcu.CleanPUUID(cur.PUUID)
+	sid := lcu.SafeInt64(cur.SummonerID)
+	if puuid == "" && sid == 0 {
+		return
+	}
+	name := strings.TrimSpace(cur.GameName)
+	if name == "" {
+		name = strings.TrimSpace(cur.DisplayName)
+	}
+
+	e.mu.Lock()
+	accountSwitched := e.localPUUID != "" && puuid != "" && e.localPUUID != puuid
+	firstAcquire := e.localPUUID == "" || accountSwitched
+	if accountSwitched {
+		e.summonerProfileCache = make(map[string]cachedProfile)
+		e.assetCache = make(map[string]cachedAsset)
+	}
+	if puuid != "" {
+		e.localPUUID = puuid
+	}
+	if sid > 0 {
+		e.localSummonerID = sid
+	}
+	if name != "" {
+		e.localGameName = name
+	}
+	curPhase := e.phase
+	e.mu.Unlock()
+
+	if firstAcquire {
+		if name != "" {
+			e.addLog("info", fmt.Sprintf("检测到登录召唤师: %s", name))
+		}
+		if client != nil {
+			seedHist := !isPostGamePhase(curPhase)
+			hCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+			defer cancel()
+			if count := e.champs.HydrateFromLCU(hCtx, client); count > 0 {
+				e.mu.Lock()
+				e.championsHydrated = true
+				e.mu.Unlock()
+				e.addLog("info", fmt.Sprintf("已加载客户端本地英雄名映射 (%d 名英雄)", count))
+			}
+			if seedHist && e.seedSeenMatches(hCtx, client) {
+				e.mu.Lock()
+				e.seenSeeded = true
+				e.mu.Unlock()
+			}
+			e.pollLobby(hCtx, client)
+		}
+	}
+}
+
+func isPostGamePhase(phase string) bool {
+	return phase == "WaitingForStats" || phase == "PreEndOfGame" || phase == "EndOfGame"
+}
+
+func extractHistoryGames(hist map[string]any) []any {
+	if hist == nil {
+		return nil
+	}
+	if gamesObj, ok := hist["games"].(map[string]any); ok {
+		if list, ok := gamesObj["games"].([]any); ok {
+			return list
+		}
+	}
+	if list, ok := hist["games"].([]any); ok {
+		return list
+	}
+	return nil
+}
+
+func (e *Engine) seedSeenMatches(ctx context.Context, client *lcu.Client) bool {
+	var hist map[string]any
+	if err := client.GetJSON(ctx, "/lol-match-history/v1/products/lol/current-summoner/matches?begIndex=0&endIndex=5", &hist); err != nil {
+		return false
+	}
+	rawGames := extractHistoryGames(hist)
+	e.mu.Lock()
+	activeGID := e.lastActiveGameID
+	for _, g := range rawGames {
+		gm, ok := g.(map[string]any)
+		if !ok {
+			continue
+		}
+		if id := lcu.AsIDString(gm["gameId"]); id != "" && id != "0" && id != activeGID {
+			e.seenGameIDs[id] = true
+		}
+	}
+	e.mu.Unlock()
+	return true
+}
+
+func (e *Engine) handleWSEvent(ctx context.Context, client *lcu.Client, ev lcu.WSEvent, lastPhase *string) {
+	uri := lcu.NormalizeEventURI(ev.URI)
+	switch {
+	case uri == "/lol-lobby/v2/lobby" || strings.HasPrefix(uri, "/lol-lobby/v2/lobby/"):
+		if strings.EqualFold(ev.EventType, "Delete") {
+			return
+		}
+		if uri == "/lol-lobby/v2/lobby" {
+			var lobby map[string]any
+			if lcu.DecodeJSONUseNumber(ev.Data, &lobby) == nil && lobby != nil {
+				e.captureLobby(ctx, client, lobby)
+				return
+			}
+		}
+		e.pollLobby(ctx, client)
+	case uri == "/lol-gameflow/v1/gameflow-phase":
+		var phase string
+		if lcu.DecodeJSONUseNumber(ev.Data, &phase) == nil && phase != "" {
+			e.onPhaseTransition(ctx, client, phase, lastPhase)
+		}
+	case uri == "/lol-gameflow/v1/session":
+		if strings.EqualFold(ev.EventType, "Delete") {
+			return
+		}
+		var sess map[string]any
+		if lcu.DecodeJSONUseNumber(ev.Data, &sess) == nil && sess != nil {
+			e.captureGameIDFromSession(sess)
+		}
+	case uri == "/lol-champ-select/v1/session":
+		if strings.EqualFold(ev.EventType, "Delete") {
+			return
+		}
+		var session map[string]any
+		if lcu.DecodeJSONUseNumber(ev.Data, &session) == nil && session != nil {
+			e.captureChampSelect(ctx, client, session)
+		}
+	case uri == "/lol-end-of-game/v1/eog-stats-block" || uri == "/lol-end-of-game/v1/gameclient-eog-stats-block":
+		if strings.EqualFold(ev.EventType, "Delete") {
+			return
+		}
+		var eog map[string]any
+		if lcu.DecodeJSONUseNumber(ev.Data, &eog) == nil && eog != nil {
+			expectedGID := e.getFreshExpectedGameID()
+			// Dispatch asynchronously so augment backfill / cloud HTTP I/O never stalls WS event handling
+			go e.processEogPayload(ctx, client, eog, expectedGID)
+		}
+	case uri == "/lol-summoner/v1/current-summoner":
+		if strings.EqualFold(ev.EventType, "Delete") {
+			return
+		}
+		e.handleCurrentSummonerEvent(ctx, client, ev.Data)
+	}
+}
+
+func (e *Engine) pollLobby(ctx context.Context, client *lcu.Client) {
+	if client == nil {
+		return
+	}
+	qCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+	defer cancel()
+	var lobby map[string]any
+	if err := client.GetJSON(qCtx, "/lol-lobby/v2/lobby", &lobby); err != nil || len(lobby) == 0 {
+		return
+	}
+	e.captureLobby(ctx, client, lobby)
+}
+
+func (e *Engine) lookupSummonerProfileCached(ctx context.Context, client *lcu.Client, puuid string, summonerID int64) (lcu.SummonerProfile, bool) {
+	puuid = lcu.CleanPUUID(puuid)
+	cacheKey := puuid
+	if cacheKey == "" && summonerID > 0 {
+		cacheKey = fmt.Sprintf("sid:%d", summonerID)
+	}
+	if cacheKey == "" {
+		return lcu.SummonerProfile{}, false
+	}
+
+	now := time.Now()
+	e.mu.RLock()
+	entry, hit := e.summonerProfileCache[cacheKey]
+	negTTL := e.negCacheTTL
+	e.mu.RUnlock()
+	if hit {
+		if !entry.negative {
+			return entry.profile, true
+		}
+		// Short negative TTL prevents WS burst spam without permanently poisoning cache
+		if now.Before(entry.expiresAt) {
+			return lcu.SummonerProfile{}, false
+		}
+	}
+	if client == nil {
+		return lcu.SummonerProfile{}, false
+	}
+
+	rCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	resolved, ok := lcu.ResolveSummonerProfile(rCtx, client, puuid, summonerID)
+	cancel()
+
+	e.mu.Lock()
+	if len(e.summonerProfileCache) > 128 {
+		e.summonerProfileCache = make(map[string]cachedProfile)
+	}
+	if ok && (resolved.GameName != "" || resolved.ProfileIconID > 0) {
+		e.summonerProfileCache[cacheKey] = cachedProfile{
+			profile:  resolved,
+			negative: false,
+		}
+	} else {
+		if negTTL <= 0 {
+			negTTL = 10 * time.Second
+		}
+		e.summonerProfileCache[cacheKey] = cachedProfile{
+			negative:  true,
+			expiresAt: time.Now().Add(negTTL),
+		}
+	}
+	e.mu.Unlock()
+	return resolved, ok
+}
+
+func (e *Engine) captureLobby(ctx context.Context, client *lcu.Client, lobby map[string]any) {
+	snap := lcu.ExtractLobbySnapshot(lobby)
+	if snap == nil || len(snap.Members) == 0 {
+		return
+	}
+
+	// Enrich any member missing Riot ID name (including stale summonerInternalName-only) or profileIconId
+	for i := range snap.Members {
+		m := &snap.Members[i]
+		if !m.NeedsNameLookup && m.DisplayName != "" && m.ProfileIconID > 0 {
+			continue
+		}
+		prof, ok := e.lookupSummonerProfileCached(ctx, client, m.PUUID, m.SummonerID)
+		if !ok {
+			continue
+		}
+		if (m.DisplayName == "" || m.NeedsNameLookup) && prof.GameName != "" {
+			m.DisplayName = prof.GameName
+			m.GameName = prof.GameName
+			m.NeedsNameLookup = false
+		}
+		if m.TagLine == "" && prof.TagLine != "" {
+			m.TagLine = prof.TagLine
+		}
+		if m.ProfileIconID == 0 && prof.ProfileIconID > 0 {
+			m.ProfileIconID = prof.ProfileIconID
+		}
+	}
+
+	if changed := e.damage.SyncLobbyMembers(snap); changed {
+		e.addLog("ok", fmt.Sprintf("已同步客户端大厅成员（共 %d 人）", len(snap.Members)))
+	}
+}
+
+// FetchLCUBackdrop fetches the current summoner's profile splash art (read-only, cached).
+func (e *Engine) FetchLCUBackdrop(ctx context.Context) ([]byte, string, error) {
+	return e.fetchCachedAsset(ctx, "backdrop", 5*time.Minute, func(c *lcu.Client) ([]byte, string, error) {
+		return c.FetchCurrentBackdrop(ctx)
+	})
+}
+
+// FetchLCUProfileIcon proxies a summoner profile icon image from local LCU (read-only, cached).
+func (e *Engine) FetchLCUProfileIcon(ctx context.Context, iconID int) ([]byte, string, error) {
+	if iconID <= 0 {
+		return nil, "", fmt.Errorf("invalid icon id")
+	}
+	return e.fetchCachedAsset(ctx, fmt.Sprintf("picon:%d", iconID), 30*time.Minute, func(c *lcu.Client) ([]byte, string, error) {
+		return c.FetchProfileIcon(ctx, iconID)
+	})
+}
+
+// FetchLCUChampionIcon proxies a champion icon image from local LCU (read-only, cached).
+func (e *Engine) FetchLCUChampionIcon(ctx context.Context, champID int) ([]byte, string, error) {
+	if champID <= 0 {
+		return nil, "", fmt.Errorf("invalid champion id")
+	}
+	return e.fetchCachedAsset(ctx, fmt.Sprintf("cicon:%d", champID), 30*time.Minute, func(c *lcu.Client) ([]byte, string, error) {
+		return c.FetchChampionIcon(ctx, champID)
+	})
+}
+
+func (e *Engine) fetchCachedAsset(ctx context.Context, key string, ttl time.Duration, loader func(*lcu.Client) ([]byte, string, error)) ([]byte, string, error) {
+	e.mu.RLock()
+	client := e.lcuClient
+	if item, ok := e.assetCache[key]; ok && time.Since(item.fetchedAt) < ttl {
+		e.mu.RUnlock()
+		return item.data, item.contentType, nil
+	}
+	e.mu.RUnlock()
+	if client == nil {
+		return nil, "", fmt.Errorf("LCU not connected")
+	}
+	data, ct, err := loader(client)
+	if err != nil {
+		return nil, "", err
+	}
+	e.mu.Lock()
+	if len(e.assetCache) >= 96 {
+		e.assetCache = make(map[string]cachedAsset)
+	}
+	e.assetCache[key] = cachedAsset{
+		data:        data,
+		contentType: ct,
+		fetchedAt:   time.Now(),
+	}
+	e.mu.Unlock()
+	return data, ct, nil
+}
+
+func (e *Engine) handlePhaseQuery(ctx context.Context, client *lcu.Client, lastPhase *string) bool {
+	qCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	var phase string
+	if err := client.GetJSON(qCtx, "/lol-gameflow/v1/gameflow-phase", &phase); err != nil {
+		return lcu.IsFatalConnectionError(err)
+	}
+	// Lazily hydrate current summoner if assistant launched before LoL/WeGame login completed
+	e.mu.RLock()
+	needHydrate := e.localPUUID == ""
+	e.mu.RUnlock()
+	if needHydrate {
+		e.ensureSummonerHydrated(qCtx, client, !isPostGamePhase(phase))
+	}
+	e.onPhaseTransition(ctx, client, phase, lastPhase)
+	return false
+}
+
+func (e *Engine) onPhaseTransition(ctx context.Context, client *lcu.Client, phase string, lastPhase *string) {
+	if phase == "" {
+		return
+	}
+	prev := *lastPhase
+	*lastPhase = phase
+
+	e.mu.Lock()
+	e.phase = phase
+	e.mu.Unlock()
+
+	if phase != prev {
+		e.addLog("info", fmt.Sprintf("客户端阶段切换: %s", phase))
+		e.syncHUD()
+	}
+
+	switch phase {
+	case "ReadyCheck":
+		e.mu.Lock()
+		e.postGameSettled = false
+		e.mu.Unlock()
+	case "ChampSelect":
+		if prev != "ChampSelect" {
+			e.mu.Lock()
+			e.gameIDQueriedForMatch = false
+			e.postGameSettled = false
+			e.mu.Unlock()
+			var session map[string]any
+			if err := client.GetJSON(ctx, "/lol-champ-select/v1/session", &session); err == nil && session != nil {
+				e.captureChampSelect(ctx, client, session)
+			}
+		}
+	case "GameStart", "InProgress", "Reconnect":
+		e.mu.Lock()
+		e.postGameSettled = false
+		e.mu.Unlock()
+		e.captureActiveGameID(ctx, client)
+	case "WaitingForStats", "PreEndOfGame", "EndOfGame":
+		// Ensure we captured the latest active gameId even if assistant started mid-game
+		e.captureActiveGameID(ctx, client)
+		// Trigger post-game fetch when entering any end-of-game phase if not already in flight
+		// and this match has not yet been settled. A fresh (uncaptured) activeGID always overrides
+		// any previous postGameSettled flag.
+		e.mu.Lock()
+		alreadyBusy := e.postGameInFlight
+		freshActiveGID := e.lastActiveGameID
+		if freshActiveGID != "" && (e.seenGameIDs[freshActiveGID] || e.capturedGameIDs[freshActiveGID]) {
+			freshActiveGID = ""
+		}
+		alreadyDone := freshActiveGID == "" && e.postGameSettled
+		if !alreadyBusy && !alreadyDone {
+			e.postGameInFlight = true
+		}
+		e.mu.Unlock()
+		if !alreadyBusy && !alreadyDone {
+			go func() {
+				defer func() {
+					e.mu.Lock()
+					e.postGameInFlight = false
+					e.mu.Unlock()
+				}()
+				e.fetchAndPushPostGame(ctx, client)
+			}()
+		}
+	case "None", "Lobby", "Matchmaking":
+		// Unconditionally clear stale cloud liveTelemetry (covers WaitingForStats -> Lobby too!)
+		if prev != phase || e.hasActiveLiveTelemetry() {
+			e.clearCloudLiveTelemetry(ctx, prev != phase && prev != "" && prev != "None" && prev != "Lobby" && prev != "Matchmaking")
+		}
+		e.mu.Lock()
+		// NOTE: Do NOT clear e.lastActiveGameID here — keep it until overwritten by a newer positive gameId
+		// so fast Lobby transitions never lose Game 2's expected gameId.
+		e.gameIDQueriedForMatch = false
+		e.postGameSettled = false
+		e.floors = nil
+		e.lastChampSelectSig = ""
+		shouldPollLobby := phase == "Lobby" && (prev != "Lobby" || time.Since(e.lastLobbyPoll) >= 5*time.Second)
+		if shouldPollLobby {
+			e.lastLobbyPoll = time.Now()
+		}
+		e.mu.Unlock()
+		if shouldPollLobby {
+			e.pollLobby(ctx, client)
+		}
+	}
+}
+
+func (e *Engine) getLastActiveGameID() string {
+	e.mu.RLock()
+	gid := e.lastActiveGameID
+	e.mu.RUnlock()
+	return gid
+}
+
+// getFreshExpectedGameID returns lastActiveGameID ONLY if it has NOT already been captured/seen,
+// ensuring a stale Game 1 gameId can never reject a brand-new Game 2 EOG payload.
+func (e *Engine) getFreshExpectedGameID() string {
+	e.mu.RLock()
+	gid := e.lastActiveGameID
+	if gid != "" && (e.seenGameIDs[gid] || e.capturedGameIDs[gid]) {
+		gid = ""
+	}
+	e.mu.RUnlock()
+	return gid
+}
+
+func (e *Engine) captureGameIDFromSession(sess map[string]any) {
+	if sess == nil {
+		return
+	}
+	gd, ok := sess["gameData"].(map[string]any)
+	if !ok || gd == nil {
+		return
+	}
+	gid := lcu.AsIDString(gd["gameId"])
+	if gid == "" || gid == "0" {
+		return
+	}
+	e.mu.Lock()
+	e.lastActiveGameID = gid
+	if !e.seenGameIDs[gid] && !e.capturedGameIDs[gid] {
+		e.gameIDQueriedForMatch = true
+		e.postGameSettled = false
+	}
+	e.mu.Unlock()
+}
+
+func (e *Engine) captureActiveGameID(ctx context.Context, client *lcu.Client) {
+	if client == nil {
+		return
+	}
+	e.mu.RLock()
+	alreadyFresh := e.gameIDQueriedForMatch && e.lastActiveGameID != "" && !e.seenGameIDs[e.lastActiveGameID] && !e.capturedGameIDs[e.lastActiveGameID]
+	e.mu.RUnlock()
+	if alreadyFresh {
+		return
+	}
+	qCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	var sess map[string]any
+	if err := client.GetJSON(qCtx, "/lol-gameflow/v1/session", &sess); err != nil || sess == nil {
+		return
+	}
+	e.captureGameIDFromSession(sess)
+}
+
+func (e *Engine) captureChampSelect(ctx context.Context, client *lcu.Client, session map[string]any) {
+	// Enrich missing summoner names preferring puuid -> summonerId with non-poisoning cache
+	if rawTeam, ok := session["myTeam"].([]any); ok {
+		for _, item := range rawTeam {
+			m, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			hasName := false
+			for _, k := range []string{"gameName", "riotIdGameName", "summonerName"} {
+				if s, ok := m[k].(string); ok && strings.TrimSpace(s) != "" {
+					hasName = true
+					break
+				}
+			}
+			if !hasName {
+				puuid := lcu.CleanPUUID(lcu.AsIDString(m["puuid"]))
+				sid := lcu.SafeInt64(m["summonerId"])
+				if puuid != "" || sid > 0 {
+					if prof, ok := e.lookupSummonerProfileCached(ctx, client, puuid, sid); ok && prof.GameName != "" {
+						m["gameName"] = prof.GameName
+					}
+				}
+			}
+		}
+	}
+
+	snap := lcu.ExtractChampSelectFloors(session, e.champs)
+	if snap == nil {
+		return
+	}
+
+	var sigBuilder strings.Builder
+	for _, entry := range snap.Entries {
+		fmt.Fprintf(&sigBuilder, "%d:%s:%d|", entry.Floor, entry.SummonerName, entry.ChampionID)
+	}
+	sig := sigBuilder.String()
+
+	e.mu.Lock()
+	prevCount := 0
+	if e.floors != nil {
+		prevCount = len(e.floors.Entries)
+	}
+	e.floors = snap
+	srv := e.cfg.ServerURL
+	code := e.cfg.RoomCode
+	pin := e.cfg.Pin
+	sender := e.localGameName
+	cloudReady := e.cloudStatus == "connected" && e.telemetryPausedReason == ""
+	shouldPush := sig != e.lastChampSelectSig || time.Since(e.lastChampSelectPush) >= 4*time.Second
+	if shouldPush {
+		e.lastChampSelectSig = sig
+		e.lastChampSelectPush = time.Now()
+	}
+	e.mu.Unlock()
+
+	if prevCount == 0 {
+		e.addLog("ok", fmt.Sprintf("已捕获选人楼层顺序（共 %d 楼，用于分组与楼层精准匹配）", len(snap.Entries)))
+	}
+
+	if !shouldPush {
+		return
+	}
+
+	players := make([]cloud.LiveTelemetryPlayer, 0, len(snap.Entries))
+	for _, entry := range snap.Entries {
+		name := entry.SummonerName
+		if name == "" {
+			name = fmt.Sprintf("%d楼队友", entry.Floor)
+		}
+		players = append(players, cloud.LiveTelemetryPlayer{
+			SummonerName: name,
+			ChampionName: entry.ChampionName,
+			Floor:        entry.Floor,
+		})
+	}
+	tel := cloud.LiveTelemetryPayload{
+		Active:     true,
+		Phase:      "ChampSelect",
+		Source:     "lcu",
+		GameMode:   "ARAM",
+		MapName:    "选人阶段 · 1F-5F 楼层已锁定",
+		SenderName: sender,
+		UpdatedAt:  time.Now().UTC().Format(time.RFC3339),
+		Players:    players,
+	}
+	e.mu.Lock()
+	e.liveTelemetry = &tel
+	e.mu.Unlock()
+	e.syncHUD()
+
+	// Push lightweight ChampSelect floor preview asynchronously so WS loop never blocks
+	if cloudReady && protocol.IsValidRoomCode(code) {
+		go func(payload cloud.LiveTelemetryPayload) {
+			pCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			defer cancel()
+			if err := e.cloudClient.PushLiveTelemetry(pCtx, srv, code, pin, payload); err != nil {
+				e.handleTelemetryPushError(err)
+			} else {
+				e.mu.Lock()
+				e.cloudTelemetryActive = true
+				e.mu.Unlock()
+			}
+		}(tel)
+	}
+}
+
+func (e *Engine) handleTelemetryPushError(err error) {
+	if err == nil {
+		return
+	}
+	var httpErr *cloud.HTTPError
+	if errors.As(err, &httpErr) {
+		switch httpErr.StatusCode {
+		case http.StatusForbidden, http.StatusNotFound, http.StatusLocked, http.StatusTooManyRequests:
+			e.mu.Lock()
+			firstPause := e.telemetryPausedReason == ""
+			e.telemetryPausedReason = httpErr.Error()
+			if httpErr.StatusCode == http.StatusForbidden || httpErr.StatusCode == http.StatusNotFound {
+				e.cloudStatus = "error"
+				e.cloudError = httpErr.Error()
+			}
+			e.mu.Unlock()
+			if firstPause {
+				e.addLog("warn", fmt.Sprintf("已暂停实时遥测推送（%s），请核对房间码/口令后重新绑定", httpErr.Error()))
+				e.syncHUD()
+			}
+		}
+	}
+}
+
+func (e *Engine) applyLiveClientData(ctx context.Context, data *liveclient.AllGameData) {
+	e.mu.RLock()
+	floors := e.floors
+	includeAll := e.cfg.IncludeAllTeams || e.damage.Mode() == damage.ModeCustom10
+	srv := e.cfg.ServerURL
+	code := e.cfg.RoomCode
+	pin := e.cfg.Pin
+	sender := e.localGameName
+	cloudReady := e.cloudStatus == "connected" && e.telemetryPausedReason == ""
+	e.mu.RUnlock()
+
+	tel := liveclient.BuildTelemetry(data, floors, includeAll, sender)
+	telCopy := tel
+	e.mu.Lock()
+	e.liveActive = true
+	// Never overwrite LCU post-game phases back to InProgress while port 2999 lingers
+	if !isPostGamePhase(e.phase) {
+		e.phase = "InProgress"
+	}
+	e.liveTelemetry = &telCopy
+	e.mu.Unlock()
+	e.syncHUD()
+
+	if cloudReady && protocol.IsValidRoomCode(code) {
+		pCtx, pCancel := context.WithTimeout(ctx, 3*time.Second)
+		if err := e.cloudClient.PushLiveTelemetry(pCtx, srv, code, pin, tel); err != nil {
+			e.handleTelemetryPushError(err)
+		} else {
+			e.mu.Lock()
+			e.cloudTelemetryActive = true
+			e.mu.Unlock()
+		}
+		pCancel()
+	}
+}
+
+func (e *Engine) runLiveClientLoop(ctx context.Context) {
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+
+	wasActive := false
+	idleTicks := 0
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			// Reduce polling frequency when idle outside an active game
+			if !wasActive {
+				e.mu.RLock()
+				lcuConn := e.lcuStatus == lcu.StatusConnected
+				curPhase := e.phase
+				e.mu.RUnlock()
+				inGameLikely := curPhase == "GameStart" || curPhase == "InProgress" || curPhase == "Reconnect"
+				if !inGameLikely {
+					idleTicks++
+					mod := 2 // 4s when LCU disconnected
+					if lcuConn {
+						mod = 3 // 6s when LCU connected in Lobby/None/ChampSelect/EndOfGame
+					}
+					if idleTicks%mod != 0 {
+						continue
+					}
+				} else {
+					idleTicks = 0
+				}
+			}
+
+			qCtx, cancel := context.WithTimeout(ctx, 1800*time.Millisecond)
+			data, err := e.liveClient.FetchAllGameData(qCtx)
+			cancel()
+
+			if err != nil || data == nil || len(data.AllPlayers) == 0 {
+				if wasActive {
+					wasActive = false
+					idleTicks = 0
+					e.mu.Lock()
+					e.liveActive = false
+					lcuConn := e.lcuStatus == lcu.StatusConnected
+					if !lcuConn && e.phase == "InProgress" {
+						e.phase = "None"
+					}
+					e.mu.Unlock()
+					e.addLog("info", "对局实时接口 (127.0.0.1:2999) 已结束，等待结算精准数据...")
+					if !lcuConn {
+						e.clearCloudLiveTelemetry(ctx, true)
+					} else {
+						e.syncHUD()
+					}
+				}
+				continue
+			}
+
+			if !wasActive {
+				wasActive = true
+				idleTicks = 0
+				e.addLog("ok", fmt.Sprintf("已接入对局实时接口 (127.0.0.1:2999 · %s)，开始实时同步 KDA/装备经济/五杀", data.GameData.GameMode))
+			}
+
+			e.applyLiveClientData(ctx, data)
+		}
+	}
+}
+
+func (e *Engine) hasActiveLiveTelemetry() bool {
+	e.mu.RLock()
+	active := e.liveTelemetry != nil || e.cloudTelemetryActive
+	e.mu.RUnlock()
+	return active
+}
+
+func (e *Engine) clearCloudLiveTelemetry(ctx context.Context, forcePush bool) {
+	e.mu.Lock()
+	hadLive := e.liveTelemetry != nil || e.cloudTelemetryActive
+	e.liveTelemetry = nil
+	e.cloudTelemetryActive = false
+	srv := e.cfg.ServerURL
+	code := e.cfg.RoomCode
+	pin := e.cfg.Pin
+	cloudReady := e.cloudStatus == "connected" && e.telemetryPausedReason == ""
+	e.mu.Unlock()
+	e.syncHUD()
+
+	if (hadLive || forcePush) && cloudReady && protocol.IsValidRoomCode(code) {
+		cCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		_ = e.cloudClient.PushLiveTelemetry(cCtx, srv, code, pin, cloud.LiveTelemetryPayload{
+			Active: false,
+			Phase:  "None",
+			Source: "lcu",
+		})
+		cancel()
+	}
+}
+
+func (e *Engine) fetchAndPushPostGame(ctx context.Context, client *lcu.Client) {
+	e.mu.RLock()
+	eogAttempts := e.eogMaxAttempts
+	eogDelay := e.eogRetryDelay
+	directBackoffs := append([]time.Duration(nil), e.directGameBackoffs...)
+	mhDelay := e.mhRetryDelay
+	e.mu.RUnlock()
+	if eogAttempts <= 0 {
+		eogAttempts = 8
+	}
+	if eogDelay <= 0 {
+		eogDelay = 1 * time.Second
+	}
+	if len(directBackoffs) == 0 {
+		directBackoffs = []time.Duration{500 * time.Millisecond, 1 * time.Second, 2 * time.Second}
+	}
+	if mhDelay <= 0 {
+		mhDelay = 2 * time.Second
+	}
+
+	// Step 1: Try both EOG endpoints (eog-stats-block & gameclient-eog-stats-block)
+	for attempt := 0; attempt < eogAttempts; attempt++ {
+		if ctx.Err() != nil {
+			return
+		}
+		expectedGID := e.getFreshExpectedGameID()
+		if expectedGID == "" {
+			e.mu.RLock()
+			settledNow := e.postGameSettled
+			e.mu.RUnlock()
+			if settledNow {
+				return
+			}
+		}
+		qCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		var eog map[string]any
+		err := client.GetJSON(qCtx, "/lol-end-of-game/v1/eog-stats-block", &eog)
+		cancel()
+		if err == nil && len(eog) > 0 {
+			if e.processEogPayload(ctx, client, eog, expectedGID) {
+				return
+			}
+		}
+
+		qCtx2, cancel2 := context.WithTimeout(ctx, 3*time.Second)
+		var gcEog map[string]any
+		err2 := client.GetJSON(qCtx2, "/lol-end-of-game/v1/gameclient-eog-stats-block", &gcEog)
+		cancel2()
+		if err2 == nil && len(gcEog) > 0 {
+			if e.processEogPayload(ctx, client, gcEog, expectedGID) {
+				return
+			}
+		}
+
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(eogDelay):
+		}
+	}
+
+	// Step 2: Direct GET /lol-match-history/v1/games/{lastActiveGameID} with backoff retries
+	expectedGID := e.getFreshExpectedGameID()
+	if expectedGID != "" {
+		for attempt := 0; attempt < len(directBackoffs); attempt++ {
+			if ctx.Err() != nil {
+				return
+			}
+			if e.isGameSeen(expectedGID) || e.isGameCaptured(expectedGID) {
+				return
+			}
+			qCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+			var detail map[string]any
+			dErr := client.GetJSON(qCtx, "/lol-match-history/v1/games/"+expectedGID, &detail)
+			cancel()
+			if dErr == nil && len(detail) > 0 {
+				if !lcu.IsAramOrHextechGame(detail) {
+					e.mu.Lock()
+					e.capturedGameIDs[expectedGID] = true
+					e.postGameSettled = true
+					e.mu.Unlock()
+					return
+				}
+				e.deliverNormalizedMatchDetail(ctx, client, detail)
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(directBackoffs[attempt]):
+			}
+		}
+	}
+
+	// Step 3: Final fallback to match-history/v1/products/lol/current-summoner/matches (up to 3 attempts)
+	for mhAttempt := 0; mhAttempt < 3; mhAttempt++ {
+		if ctx.Err() != nil {
+			return
+		}
+		expectedGID := e.getFreshExpectedGameID()
+		if expectedGID == "" {
+			e.mu.RLock()
+			settledNow := e.postGameSettled
+			e.mu.RUnlock()
+			if settledNow {
+				return
+			}
+		}
+		qCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		var hist map[string]any
+		err := client.GetJSON(qCtx, "/lol-match-history/v1/products/lol/current-summoner/matches?begIndex=0&endIndex=5", &hist)
+		if err == nil {
+			expectedGID = e.getFreshExpectedGameID()
+			rawGames := extractHistoryGames(hist)
+			for _, rawG := range rawGames {
+				gm, ok := rawG.(map[string]any)
+				if !ok || !lcu.IsAramOrHextechGame(gm) {
+					continue
+				}
+				gid := lcu.AsIDString(gm["gameId"])
+				if gid == "" || gid == "0" {
+					continue
+				}
+				if expectedGID != "" && gid != expectedGID {
+					continue
+				}
+				if e.isGameSeen(gid) || e.isGameCaptured(gid) {
+					continue
+				}
+				var detail map[string]any
+				if dErr := client.GetJSON(qCtx, "/lol-match-history/v1/games/"+gid, &detail); dErr != nil || len(detail) == 0 {
+					continue
+				}
+				cancel()
+				e.deliverNormalizedMatchDetail(ctx, client, detail)
+				return
+			}
+		}
+		cancel()
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(mhDelay):
+		}
+	}
+}
+
+func (e *Engine) deliverNormalizedMatchDetail(ctx context.Context, client *lcu.Client, detail map[string]any) {
+	e.mu.RLock()
+	needHydrate := e.localPUUID == ""
+	e.mu.RUnlock()
+	if needHydrate && client != nil {
+		hCtx, hCancel := context.WithTimeout(ctx, 2*time.Second)
+		e.ensureSummonerHydrated(hCtx, client, false)
+		hCancel()
+	}
+
+	e.mu.RLock()
+	puuid := e.localPUUID
+	sid := e.localSummonerID
+	floors := e.floors
+	includeAll := e.cfg.IncludeAllTeams || e.damage.Mode() == damage.ModeCustom10
+	e.mu.RUnlock()
+
+	payload := lcu.NormalizeMatchDetail(detail, puuid, sid, floors, e.champs, includeAll)
+	e.deliverMatchIngest(ctx, payload)
+}
+
+func (e *Engine) backfillAugments(ctx context.Context, client *lcu.Client, payload *cloud.MatchIngestPayload) {
+	if client == nil || payload == nil || payload.GameID == "" {
+		return
+	}
+	// Fast path: gameclient-eog-stats-block already holds augmentPlatformIds in memory at EOG
+	{
+		gcCtx, gcCancel := context.WithTimeout(ctx, 1200*time.Millisecond)
+		var gcEog map[string]any
+		err := client.GetJSON(gcCtx, "/lol-end-of-game/v1/gameclient-eog-stats-block", &gcEog)
+		gcCancel()
+		if err == nil && len(gcEog) > 0 {
+			if lcu.BackfillAugmentsFromEog(payload, gcEog, e.champs) {
+				e.addLog("info", fmt.Sprintf("已从客户端实时结算块回填海克斯强化（检出禁选海克斯 ×%d）", len(payload.BannedAugmentsDetected)))
+				return
+			}
+		}
+	}
+
+	e.mu.RLock()
+	delay := e.backfillRetryDelay
+	e.mu.RUnlock()
+	if delay <= 0 {
+		delay = 500 * time.Millisecond
+	}
+	for attempt := 0; attempt < 3; attempt++ {
+		if ctx.Err() != nil {
+			return
+		}
+		qCtx, cancel := context.WithTimeout(ctx, 1800*time.Millisecond)
+		var detail map[string]any
+		err := client.GetJSON(qCtx, "/lol-match-history/v1/games/"+payload.GameID, &detail)
+		cancel()
+		if err == nil && len(detail) > 0 {
+			if lcu.BackfillAugmentsFromMatchDetail(payload, detail, e.champs) {
+				e.addLog("info", fmt.Sprintf("已从对局详情回填海克斯强化（检出禁选海克斯 ×%d）", len(payload.BannedAugmentsDetected)))
+				return
+			}
+		}
+		if attempt < 2 {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(delay * time.Duration(attempt+1)):
+			}
+		}
+	}
+}
+
+func (e *Engine) processEogPayload(ctx context.Context, client *lcu.Client, eog map[string]any, expectedGID string) bool {
+	eog = lcu.UnwrapEogPayload(eog)
+	if len(eog) == 0 {
+		return false
+	}
+
+	gid := lcu.AsIDString(eog["gameId"])
+	if gid == "" || gid == "0" {
+		return false
+	}
+
+	// Only enforce expectedGID mismatch rejection when expectedGID itself is an uncaptured new game;
+	// if expectedGID was ALREADY captured from Game 1 (e.g. session poll lagged in Game 2), never reject a brand-new unseen Game 2!
+	effectiveExpected := expectedGID
+	if effectiveExpected != "" && (e.isGameSeen(effectiveExpected) || e.isGameCaptured(effectiveExpected)) {
+		effectiveExpected = ""
+	}
+	if effectiveExpected != "" && gid != effectiveExpected {
+		return false
+	}
+
+	if !lcu.IsAramOrHextechGame(eog) {
+		// If expectedGID matches a non-ARAM game (e.g. Summoner's Rift), stop wasted retries immediately
+		if effectiveExpected != "" && gid == effectiveExpected {
+			e.mu.Lock()
+			e.capturedGameIDs[gid] = true
+			e.postGameSettled = true
+			e.mu.Unlock()
+			return true
+		}
+		return false
+	}
+
+	if e.isGameSeen(gid) || e.isGameCaptured(gid) {
+		// If this already-handled game matches the current match, stop retrying;
+		// otherwise it is stale previous-game EOG cache — return false to keep waiting!
+		e.mu.RLock()
+		settled := e.postGameSettled
+		e.mu.RUnlock()
+		return settled || (effectiveExpected != "" && gid == effectiveExpected)
+	}
+
+	// Deduplicate concurrent WS EOG + fetchAndPushPostGame processing for the same gameId
+	e.mu.Lock()
+	if e.inFlightEog[gid] {
+		e.mu.Unlock()
+		return false
+	}
+	e.inFlightEog[gid] = true
+	e.mu.Unlock()
+	defer func() {
+		e.mu.Lock()
+		delete(e.inFlightEog, gid)
+		e.mu.Unlock()
+	}()
+
+	e.mu.RLock()
+	needHydrate := e.localPUUID == ""
+	e.mu.RUnlock()
+	if needHydrate && client != nil {
+		hCtx, hCancel := context.WithTimeout(ctx, 2*time.Second)
+		e.ensureSummonerHydrated(hCtx, client, false)
+		hCancel()
+	}
+
+	e.mu.RLock()
+	puuid := e.localPUUID
+	sid := e.localSummonerID
+	floors := e.floors
+	includeAll := e.cfg.IncludeAllTeams || e.damage.Mode() == damage.ModeCustom10
+	e.mu.RUnlock()
+
+	payload := lcu.NormalizeEogStatsBlockWithLocal(eog, puuid, sid, floors, e.champs, includeAll)
+	if len(payload.Players) == 0 && payload.MatchOutcome != "remake" {
+		return false
+	}
+
+	// If Hextech ARAM EOG arrived without augments populated yet, do a bounded backfill
+	if client != nil && payload.MatchOutcome != "remake" && payload.GameID != "" &&
+		lcu.IsHextechQueueOrMode(eog) && !lcu.HasAnyAugments(payload.Players) {
+		e.backfillAugments(ctx, client, &payload)
+	}
+
+	e.deliverMatchIngest(ctx, payload)
+	return true
+}
+
+func (e *Engine) isGameSeen(gameID string) bool {
+	if gameID == "" {
+		return false
+	}
+	e.mu.RLock()
+	seen := e.seenGameIDs[gameID]
+	e.mu.RUnlock()
+	return seen
+}
+
+func (e *Engine) isGameCaptured(gameID string) bool {
+	if gameID == "" {
+		return false
+	}
+	e.mu.RLock()
+	captured := e.capturedGameIDs[gameID]
+	e.mu.RUnlock()
+	return captured
+}
+
+func (e *Engine) deliverMatchIngest(ctx context.Context, payload cloud.MatchIngestPayload) {
+	if len(payload.Players) == 0 {
+		return
+	}
+	if payload.GameID != "" {
+		e.mu.Lock()
+		if e.seenGameIDs[payload.GameID] || e.capturedGameIDs[payload.GameID] {
+			e.mu.Unlock()
+			return
+		}
+		e.capturedGameIDs[payload.GameID] = true
+		e.mu.Unlock()
+	}
+
+	payloadCopy := payload
+	e.mu.Lock()
+	e.liveTelemetry = nil
+	e.lastIngest = &payloadCopy
+	e.lastIngestAt = time.Now().Format("15:04:05")
+	e.lastIngestPushed = false
+	e.postGameSettled = true
+	srv := e.cfg.ServerURL
+	code := e.cfg.RoomCode
+	pin := e.cfg.Pin
+	e.mu.Unlock()
+	e.syncHUD()
+
+	// Always settle into the local authoritative damage-match engine (including Remake void handling)
+	if rr, dErr := e.damage.ApplyMatchIngest(payloadCopy); dErr == nil && rr != nil {
+		if rr.IsRemake {
+			e.addLog("warn", "检测到客户端提前重开，已自动作废本局（不计场次与胜场，个人系数原样保留）")
+		} else {
+			e.addLog("ok", fmt.Sprintf("赛后伤害已自动结算：第 %d 局胜出 %s", rr.RoundNumber, strings.Join(rr.WinnerLabels, " / ")))
+		}
+	}
+	// Refresh HUD AFTER damage settlement so 2+2+1 winner & banned augment alerts appear immediately
+	e.syncHUD()
+
+	if payload.MatchOutcome == "remake" {
+		return
+	}
+
+	if !protocol.IsValidRoomCode(code) {
+		e.addLog("info", fmt.Sprintf("本局精准伤害（%d人）已自动录入本地结算台", len(payload.Players)))
+		return
+	}
+
+	pCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	resp, err := e.cloudClient.PushMatchIngest(pCtx, srv, code, pin, payload)
+	if err != nil {
+		e.addLog("error", fmt.Sprintf("云端战绩同步失败（可点「重推最近战绩」重试）: %v", err))
+		return
+	}
+
+	e.mu.Lock()
+	if payload.GameID != "" {
+		e.seenGameIDs[payload.GameID] = true
+	}
+	e.lastIngestPushed = true
+	if !resp.Duplicate {
+		e.pushedCount++
+	}
+	e.mu.Unlock()
+	e.addLog("ok", fmt.Sprintf("赛后精准战绩已同步至云端房间 %s（%s · %d人 · 禁选海克斯检出 %d 条）",
+		code, payload.QueueName, len(payload.Players), len(payload.BannedAugmentsDetected)))
+}

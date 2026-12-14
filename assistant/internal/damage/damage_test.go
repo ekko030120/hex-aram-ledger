@@ -1,0 +1,552 @@
+package damage
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"hex-aram-assistant/internal/cloud"
+	"hex-aram-assistant/internal/lcu"
+)
+
+func TestNeededVotesStrictGreaterThanTwoThirds(t *testing.T) {
+	cases := map[int]int{
+		1:  1,
+		2:  2,
+		3:  3, // 2/3 is NOT strictly > 2/3, so must require 3
+		4:  3, // 3/4 = 75% > 66.7%
+		5:  4, // 4/5 = 80% > 66.7%
+		6:  5, // 5/6 = 83.3% > 66.7%
+		9:  7, // 7/9 = 77.8% > 66.7%
+		10: 7, // 7/10 = 70% > 66.7%
+	}
+	for voters, want := range cases {
+		if got := NeededVotes(voters); got != want {
+			t.Fatalf("NeededVotes(%d) = %d, want %d", voters, got, want)
+		}
+		if got := NeededVotes(voters); got*3 <= voters*2 {
+			t.Fatalf("NeededVotes(%d)=%d is not strictly > 2/3", voters, got)
+		}
+		if voters > 1 && (want-1)*3 > voters*2 {
+			t.Fatalf("NeededVotes(%d)=%d is not minimal strict > 2/3", voters, want)
+		}
+	}
+}
+
+func TestExactIntegerHundredthsScoring(t *testing.T) {
+	// 58420 * 1.25 * 2 = 146050 exact
+	if got := ComputeScoredDamage(58420, 125, 2); got != 146050 {
+		t.Fatalf("expected 146050, got %d", got)
+	}
+	// Rounding half-up: 101 * 1.15 * 1 = 116.15 -> 116; 105 * 1.10 = 115.5 -> 116
+	if got := ComputeScoredDamage(101, 115, 1); got != 116 {
+		t.Fatalf("expected 116, got %d", got)
+	}
+	if got := ComputeScoredDamage(105, 110, 1); got != 116 {
+		t.Fatalf("expected 116, got %d", got)
+	}
+}
+
+func TestFactorVotingNonHostExclusionEarlyRejectAndHostTarget(t *testing.T) {
+	eng := NewEngine(filepath.Join(t.TempDir(), "session.json"))
+	if err := eng.SetManualRoster([]string{"房主甲", "队友乙", "队友丙", "队友丁", "队友戊"}, 0); err != nil {
+		t.Fatal(err)
+	}
+	snap := eng.Snapshot()
+	hostID := snap.Players[0].ID
+	p2ID := snap.Players[1].ID
+	p3ID := snap.Players[2].ID
+	p4ID := snap.Players[3].ID
+	p5ID := snap.Players[4].ID
+
+	// Reject out-of-range factors
+	if _, err := eng.StartFactorVote(p2ID, 99); err == nil {
+		t.Fatal("expected factor < 100 to be rejected")
+	}
+	if _, err := eng.StartFactorVote(p2ID, 501); err == nil {
+		t.Fatal("expected factor > 500 to be rejected")
+	}
+
+	// 1. Non-host target (p2) is excluded -> 4 eligible voters, needed = 3, host auto-yes = 1
+	v, err := eng.StartFactorVote(p2ID, 130)
+	if err != nil {
+		t.Fatalf("StartFactorVote failed: %v", err)
+	}
+	if v.TotalVoters != 4 || v.Needed != 3 || v.YesCount != 1 || v.ExcludedPlayerID != p2ID || v.Status != VotePending {
+		t.Fatalf("unexpected initial non-host vote state: %+v", v)
+	}
+	// Excluded non-host target cannot vote
+	if _, err := eng.CastVote(p2ID, true); err == nil {
+		t.Fatal("excluded non-host target must not be allowed to cast a vote")
+	}
+	// Two NO votes -> max possible YES becomes 1 + 1 = 2 < 3 -> early auto-rejection!
+	v, err = eng.CastVote(p3ID, false)
+	if err != nil || v.Status != VotePending {
+		t.Fatalf("expected pending after 1 NO vote, got %+v err=%v", v, err)
+	}
+	v, err = eng.CastVote(p4ID, false)
+	if err != nil || v.Status != VoteRejected {
+		t.Fatalf("expected early auto-rejection after 2 NO votes (max yes 2 < 3), got %+v err=%v", v, err)
+	}
+	// Factor must remain unchanged at 100
+	if got := eng.Snapshot().Players[1].Factor; got != 100 {
+		t.Fatalf("expected rejected vote to leave factor at 100, got %d", got)
+	}
+
+	// 2. Retry vote on p2 -> host auto-yes + p3 yes + p4 yes = 3/4 -> instant approval!
+	_, err = eng.StartFactorVote(p2ID, 125)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = eng.CastVote(p3ID, true)
+	v, err = eng.CastVote(p4ID, true)
+	if err != nil || v.Status != VoteApproved {
+		t.Fatalf("expected approved after 3/4 YES, got %+v err=%v", v, err)
+	}
+	if got := eng.Snapshot().Players[1].Factor; got != 125 {
+		t.Fatalf("expected approved factor 125, got %d", got)
+	}
+
+	// 3. Target is HOST -> host is NOT excluded (5 voters, needed = 4, host auto-yes = 1, needs 3 teammates)
+	vh, err := eng.StartFactorVote(hostID, 150)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if vh.TotalVoters != 5 || vh.Needed != 4 || vh.YesCount != 1 || vh.ExcludedPlayerID != "" {
+		t.Fatalf("unexpected host target vote: %+v", vh)
+	}
+	_, _ = eng.CastVote(p2ID, true)
+	_, _ = eng.CastVote(p3ID, true)
+	vh, _ = eng.CastVote(p5ID, true)
+	if vh.Status != VoteApproved || eng.Snapshot().Players[0].Factor != 150 {
+		t.Fatalf("expected host factor approved at 4/5, got vote=%+v factor=%d", vh, eng.Snapshot().Players[0].Factor)
+	}
+}
+
+func TestSettlementDualLayerBarsRemakeVoidAndFactorPreservation(t *testing.T) {
+	dir := t.TempDir()
+	eng := NewEngine(filepath.Join(dir, "session.json"))
+	eng.SetSeed(42)
+
+	// Sync from LCU lobby
+	eng.SyncLobbyMembers(&lcu.LobbySnapshot{
+		QueueID: 2400,
+		Members: []lcu.LobbyMember{
+			{PUUID: "u1", DisplayName: "一楼", IsLeader: true, ProfileIconID: 1001},
+			{PUUID: "u2", DisplayName: "二楼", ProfileIconID: 1002},
+			{PUUID: "u3", DisplayName: "三楼", ProfileIconID: 1003},
+			{PUUID: "u4", DisplayName: "四楼", ProfileIconID: 1004},
+			{PUUID: "u5", DisplayName: "五楼", ProfileIconID: 1005},
+		},
+	})
+
+	// Approve factor 1.20x for u5
+	_, _ = eng.StartFactorVote("u5", 120)
+	_, _ = eng.CastVote("u2", true)
+	_, _ = eng.CastVote("u3", true)
+	if eng.Snapshot().Players[4].Factor != 120 {
+		t.Fatalf("expected u5 factor 120, got %d", eng.Snapshot().Players[4].Factor)
+	}
+
+	// Find which player is in C group (solo x2)
+	if err := eng.ShuffleGroups(); err != nil {
+		t.Fatal(err)
+	}
+	snap := eng.Snapshot()
+	if !snap.GroupsLocked || len(snap.Groups) != 3 || snap.Groups[2].Multiplier != 2 {
+		t.Fatalf("expected locked 2+2+1 groups with C x2, got %+v", snap.Groups)
+	}
+	soloID := snap.Groups[2].PlayerIDs[0]
+
+	// Settle Round 1 via LCU MatchIngestPayload where solo player deals 50,000 raw (x2 -> 100,000+) and wins!
+	ingPlayers := make([]cloud.MatchIngestPlayer, 0, 5)
+	for _, p := range snap.Players {
+		dmg := 35000
+		if p.ID == soloID {
+			dmg = 50000
+		}
+		ingPlayers = append(ingPlayers, cloud.MatchIngestPlayer{
+			SummonerName:  p.Name,
+			PUUID:         p.PUUID,
+			ChampionID:    126,
+			ChampionName:  "杰斯",
+			Damage:        dmg,
+			Kills:         10,
+			Deaths:        5,
+			Assists:       12,
+		})
+	}
+	rr, err := eng.ApplyMatchIngest(cloud.MatchIngestPayload{
+		Source:          "lcu",
+		GameID:          "G1001",
+		QueueName:       "海克斯大乱斗",
+		GameDurationSec: 1000,
+		MatchOutcome:    "win",
+		Players:         ingPlayers,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rr.IsRemake || len(rr.Groups) != 3 || rr.Groups[0].ID != "C" || !rr.Groups[0].IsWinner {
+		t.Fatalf("expected C group solo x2 to win, got %+v", rr.Groups)
+	}
+	if rr.Groups[0].ScoredSharePct <= rr.Groups[0].RawSharePct {
+		t.Fatalf("expected C group scored share (%.1f%%) > raw share (%.1f%%)", rr.Groups[0].ScoredSharePct, rr.Groups[0].RawSharePct)
+	}
+	if rr.Groups[0].ScoredBarPct <= rr.Groups[0].RawBarPct {
+		t.Fatalf("expected same-scale dual-layer bar scored width > raw width")
+	}
+
+	// Apply Remake Round 2 -> MUST NOT count towards valid rounds or wins AND MUST preserve u5 factor=120!
+	rrRemake, err := eng.ApplyMatchIngest(cloud.MatchIngestPayload{
+		Source:          "lcu",
+		GameID:          "G1002",
+		QueueName:       "海克斯大乱斗",
+		GameDurationSec: 185,
+		MatchOutcome:    "remake",
+		Players:         ingPlayers,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rrRemake.IsRemake {
+		t.Fatal("expected Round 2 to be marked IsRemake=true")
+	}
+
+	after := eng.Snapshot()
+	if after.Leaderboard.ValidRounds != 1 || after.Leaderboard.RemakeRounds != 1 {
+		t.Fatalf("expected ValidRounds=1 RemakeRounds=1, got %+v", after.Leaderboard)
+	}
+	if after.Players[4].Factor != 120 {
+		t.Fatalf("expected remake to preserve approved factor 120, got %d", after.Players[4].Factor)
+	}
+
+	// Re-syncing LCU lobby preserves approved factor 120
+	eng.SyncLobbyMembers(&lcu.LobbySnapshot{
+		QueueID: 2400,
+		Members: []lcu.LobbyMember{
+			{PUUID: "u1", DisplayName: "一楼", IsLeader: true},
+			{PUUID: "u5", DisplayName: "五楼"},
+		},
+	})
+	if eng.Snapshot().Players[1].Factor != 120 {
+		t.Fatalf("expected LCU lobby re-sync to preserve approved factor 120, got %d", eng.Snapshot().Players[1].Factor)
+	}
+
+	// Reload from disk preserves history & factors
+	eng2 := NewEngine(filepath.Join(dir, "session.json"))
+	snap2 := eng2.Snapshot()
+	if snap2.Leaderboard.ValidRounds != 1 || len(snap2.History) != 2 {
+		t.Fatalf("expected persisted session reload, got valid=%d hist=%d", snap2.Leaderboard.ValidRounds, len(snap2.History))
+	}
+}
+
+func TestDemoPresetsAreCompliantAndRich(t *testing.T) {
+	forbidden := []string{"赌", "下注", "转账", "牧场", "买马", "底注", "鸡", "羊", "牛", "红包", "抽水", "筹码"}
+	for _, preset := range []string{"5p", "solo", "10p", "remake"} {
+		eng := NewEngine("")
+		if err := eng.LoadDemoPreset(preset); err != nil {
+			t.Fatalf("LoadDemoPreset(%s) failed: %v", preset, err)
+		}
+		eng.OpenDemoVote()
+		snap := eng.Snapshot()
+		if len(snap.Players) < 5 {
+			t.Fatalf("preset %s has too few players: %d", preset, len(snap.Players))
+		}
+		if snap.ActiveRound == nil {
+			t.Fatalf("preset %s missing ActiveRound", preset)
+		}
+		texts := []string{snap.ActiveRound.ReportText, snap.Leaderboard.LeaderboardText}
+		if snap.ActiveVote != nil {
+			texts = append(texts, snap.ActiveVote.Reason)
+		}
+		for _, txt := range texts {
+			for _, bad := range forbidden {
+				if strings.Contains(txt, bad) {
+					t.Fatalf("preset %s contains forbidden compliance term %q in %q", preset, bad, txt)
+				}
+			}
+		}
+	}
+}
+
+func TestCustom10ReturnToAramDemoExitOnRealIngestAndDuplicateRiotIDs(t *testing.T) {
+	eng := NewEngine(filepath.Join(t.TempDir(), "session.json"))
+
+	// 1. Entering 10p custom switches to ModeCustom10; returning to 5p standard lobby resets to Mode221
+	eng.SyncLobbyMembers(&lcu.LobbySnapshot{
+		IsCustom: true,
+		Members: []lcu.LobbyMember{
+			{PUUID: "b1", DisplayName: "小明", TagLine: "1111", TeamID: 100, IsLeader: true},
+			{PUUID: "b2", DisplayName: "小明", TagLine: "2222", TeamID: 100},
+			{PUUID: "b3", DisplayName: "蓝三", TeamID: 100},
+			{PUUID: "r1", DisplayName: "红一", TeamID: 200},
+			{PUUID: "r2", DisplayName: "红二", TeamID: 200},
+			{PUUID: "r3", DisplayName: "红三", TeamID: 200},
+		},
+	})
+	snap10 := eng.Snapshot()
+	if snap10.Mode != ModeCustom10 {
+		t.Fatalf("expected ModeCustom10 for 6p custom lobby, got %s", snap10.Mode)
+	}
+	// Duplicate display names must be disambiguated with #tagLine
+	if snap10.Players[0].Name != "小明#1111" || snap10.Players[1].Name != "小明#2222" {
+		t.Fatalf("expected duplicate Riot IDs disambiguated, got %q and %q", snap10.Players[0].Name, snap10.Players[1].Name)
+	}
+
+	// Settle a round and confirm BOTH duplicate-name PUUIDs appear distinctly on leaderboard
+	_, err := eng.ApplyMatchIngest(cloud.MatchIngestPayload{
+		Source:       "lcu",
+		GameID:       "DUP_1",
+		MatchOutcome: "custom",
+		Players: []cloud.MatchIngestPlayer{
+			{PUUID: "b1", SummonerName: "小明#1111", Damage: 40000},
+			{PUUID: "b2", SummonerName: "小明#2222", Damage: 25000},
+			{PUUID: "b3", SummonerName: "蓝三", Damage: 20000},
+			{PUUID: "r1", SummonerName: "红一", Damage: 30000},
+			{PUUID: "r2", SummonerName: "红二", Damage: 20000},
+			{PUUID: "r3", SummonerName: "红三", Damage: 15000},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(eng.Snapshot().Leaderboard.Entries) != 6 {
+		t.Fatalf("expected 6 distinct leaderboard entries for distinct PUUIDs, got %d", len(eng.Snapshot().Leaderboard.Entries))
+	}
+
+	// Returning to standard 5p ARAM lobby must switch back from ModeCustom10 to Mode221
+	eng.SyncLobbyMembers(&lcu.LobbySnapshot{
+		IsCustom: false,
+		QueueID:  2400,
+		Members: []lcu.LobbyMember{
+			{PUUID: "u1", DisplayName: "一楼", IsLeader: true},
+			{PUUID: "u2", DisplayName: "二楼"},
+			{PUUID: "u3", DisplayName: "三楼"},
+			{PUUID: "u4", DisplayName: "四楼"},
+			{PUUID: "u5", DisplayName: "五楼"},
+		},
+	})
+	if got := eng.Snapshot().Mode; got != Mode221 {
+		t.Fatalf("expected mode to return to Mode221 on standard 5p ARAM lobby, got %s", got)
+	}
+
+	// 2. Real LCU match ingest while in Demo mode must exit Demo mode cleanly and adopt real players
+	if err := eng.LoadDemoPreset("5p"); err != nil {
+		t.Fatal(err)
+	}
+	if !eng.Snapshot().IsDemo {
+		t.Fatal("expected IsDemo=true after LoadDemoPreset")
+	}
+	_, err = eng.ApplyMatchIngest(cloud.MatchIngestPayload{
+		Source:       "lcu",
+		GameID:       "REAL_AFTER_DEMO",
+		MatchOutcome: "win",
+		Players: []cloud.MatchIngestPlayer{
+			{PUUID: "real1", SummonerName: "真实玩家A", Damage: 51000},
+			{PUUID: "real2", SummonerName: "真实玩家B", Damage: 42000},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	afterReal := eng.Snapshot()
+	if afterReal.IsDemo {
+		t.Fatal("expected real LCU ingest to leave demo mode")
+	}
+	// Real persisted round DUP_1 MUST be preserved (not wiped!) alongside REAL_AFTER_DEMO, with ZERO DEMO_* rounds
+	if len(afterReal.History) != 2 || afterReal.History[0].GameID != "DUP_1" || afterReal.History[1].GameID != "REAL_AFTER_DEMO" || afterReal.Players[0].Name != "真实玩家A" {
+		t.Fatalf("expected demo history cleared while preserving real DUP_1 + REAL_AFTER_DEMO, got hist=%d (%+v) p0=%+v", len(afterReal.History), afterReal.History, afterReal.Players[0])
+	}
+}
+
+func TestCustom10TeamSwapRebuildsBlueRedGroups(t *testing.T) {
+	eng := NewEngine(filepath.Join(t.TempDir(), "session.json"))
+	makeMembers := func(p1Team, p6Team int) *lcu.LobbySnapshot {
+		return &lcu.LobbySnapshot{
+			IsCustom: true,
+			Members: []lcu.LobbyMember{
+				{PUUID: "p1", DisplayName: "蓝一", TeamID: p1Team, IsLeader: true},
+				{PUUID: "p2", DisplayName: "蓝二", TeamID: 100},
+				{PUUID: "p3", DisplayName: "蓝三", TeamID: 100},
+				{PUUID: "p4", DisplayName: "蓝四", TeamID: 100},
+				{PUUID: "p5", DisplayName: "蓝五", TeamID: 100},
+				{PUUID: "p6", DisplayName: "红一", TeamID: p6Team},
+				{PUUID: "p7", DisplayName: "红二", TeamID: 200},
+				{PUUID: "p8", DisplayName: "红三", TeamID: 200},
+				{PUUID: "p9", DisplayName: "红四", TeamID: 200},
+				{PUUID: "p10", DisplayName: "红五", TeamID: 200},
+			},
+		}
+	}
+
+	if !eng.SyncLobbyMembers(makeMembers(100, 200)) {
+		t.Fatal("initial 10p sync should report changed=true")
+	}
+	if err := eng.ShuffleGroups(); err != nil {
+		t.Fatal(err)
+	}
+	// Now swap p1 (blue->red) and p6 (red->blue) while keeping the EXACT same 10 PUUIDs!
+	if !eng.SyncLobbyMembers(makeMembers(200, 100)) {
+		t.Fatal("10p custom team swap with identical PUUID set MUST report changed=true and rebuild groups")
+	}
+	snap := eng.Snapshot()
+	if len(snap.Groups) != 2 {
+		t.Fatalf("expected 2 groups (BLUE/RED), got %+v", snap.Groups)
+	}
+	blueHasP6 := false
+	redHasP1 := false
+	for _, id := range snap.Groups[0].PlayerIDs {
+		if id == "p6" {
+			blueHasP6 = true
+		}
+		if id == "p1" {
+			t.Fatal("p1 swapped to red team 200, must not remain in BLUE group")
+		}
+	}
+	for _, id := range snap.Groups[1].PlayerIDs {
+		if id == "p1" {
+			redHasP1 = true
+		}
+		if id == "p6" {
+			t.Fatal("p6 swapped to blue team 100, must not remain in RED group")
+		}
+	}
+	if !blueHasP6 || !redHasP1 {
+		t.Fatalf("expected p6 in BLUE and p1 in RED after custom team swap, got %+v", snap.Groups)
+	}
+}
+
+func TestDemoModeExitPreservesPersistedHistoryAndFactorsAndPUUIDBannedAugments(t *testing.T) {
+	dir := t.TempDir()
+	storePath := filepath.Join(dir, "damage_session.json")
+	eng := NewEngine(storePath)
+
+	// 1. Real lobby with two duplicate-name players ("小明#1111" & "小明#2222") + approve factor 1.40x for b1
+	eng.SyncLobbyMembers(&lcu.LobbySnapshot{
+		QueueID: 2400,
+		Members: []lcu.LobbyMember{
+			{PUUID: "b1", DisplayName: "小明", TagLine: "1111", IsLeader: true},
+			{PUUID: "b2", DisplayName: "小明", TagLine: "2222"},
+			{PUUID: "b3", DisplayName: "三楼"},
+			{PUUID: "b4", DisplayName: "四楼"},
+			{PUUID: "b5", DisplayName: "五楼"},
+		},
+	})
+	_, _ = eng.StartFactorVote("b1", 140)
+	_, _ = eng.CastVote("b2", true)
+	_, _ = eng.CastVote("b3", true)
+	_, _ = eng.CastVote("b4", true)
+	if got := eng.Snapshot().Players[0].Factor; got != 140 {
+		t.Fatalf("expected b1 approved factor 140, got %d", got)
+	}
+
+	// Settle Round 1: ONLY b1 (小明#1111) picked banned augment 1025; b2 (小明#2222) did NOT!
+	rr, err := eng.ApplyMatchIngest(cloud.MatchIngestPayload{
+		Source:       "lcu",
+		GameID:       "REAL_GAME_1",
+		QueueName:    "海克斯大乱斗",
+		MatchOutcome: "win",
+		Players: []cloud.MatchIngestPlayer{
+			{PUUID: "b1", SummonerName: "小明#1111", Damage: 45000, Augments: []int{1025}},
+			{PUUID: "b2", SummonerName: "小明#2222", Damage: 40000, Augments: []int{1001}},
+			{PUUID: "b3", SummonerName: "三楼", Damage: 35000},
+			{PUUID: "b4", SummonerName: "四楼", Damage: 32000},
+			{PUUID: "b5", SummonerName: "五楼", Damage: 30000},
+		},
+		BannedAugmentsDetected: []cloud.BannedAugmentHit{
+			{SummonerName: "小明#1111", PUUID: "b1", AugmentID: 1025, CNName: "俯冲轰炸"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify P1-E: ONLY b1 received banned augment badge; b2 MUST NOT be falsely blamed!
+	b1Banned, b2Banned := 0, 0
+	for _, g := range rr.Groups {
+		for _, p := range g.Players {
+			if p.PlayerID == "b1" {
+				b1Banned = len(p.BannedAugments)
+			}
+			if p.PlayerID == "b2" {
+				b2Banned = len(p.BannedAugments)
+			}
+		}
+	}
+	if b1Banned != 1 || b2Banned != 0 {
+		t.Fatalf("expected banned augment attributed ONLY to b1 (got b1=%d b2=%d)", b1Banned, b2Banned)
+	}
+
+	// 2. Preview multiple demo presets (5p -> 10p -> remake)
+	if err := eng.LoadDemoPreset("5p"); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.LoadDemoPreset("10p"); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.LoadDemoPreset("remake"); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. Re-enter real LCU lobby -> MUST exit demo and restore REAL_GAME_1 & b1's 1.40x factor without wiping disk!
+	eng.SyncLobbyMembers(&lcu.LobbySnapshot{
+		QueueID: 2400,
+		Members: []lcu.LobbyMember{
+			{PUUID: "b1", DisplayName: "小明", TagLine: "1111", IsLeader: true},
+			{PUUID: "b2", DisplayName: "小明", TagLine: "2222"},
+			{PUUID: "b3", DisplayName: "三楼"},
+			{PUUID: "b4", DisplayName: "四楼"},
+			{PUUID: "b5", DisplayName: "五楼"},
+		},
+	})
+	snap := eng.Snapshot()
+	if snap.IsDemo {
+		t.Fatal("expected IsDemo=false after returning to real lobby")
+	}
+	if len(snap.History) != 1 || snap.History[0].GameID != "REAL_GAME_1" {
+		t.Fatalf("expected real tonight history REAL_GAME_1 preserved after demo exit, got %+v", snap.History)
+	}
+	if snap.Players[0].Factor != 140 {
+		t.Fatalf("expected b1 approved factor 140 preserved after demo exit, got %d", snap.Players[0].Factor)
+	}
+
+	// Reload from disk to confirm damage_session.json was NOT overwritten with empty history!
+	reloaded := NewEngine(storePath).Snapshot()
+	if len(reloaded.History) != 1 || reloaded.History[0].GameID != "REAL_GAME_1" || reloaded.Players[0].Factor != 140 {
+		t.Fatalf("expected persisted damage_session.json intact after demo cycle, got hist=%+v factor=%d", reloaded.History, reloaded.Players[0].Factor)
+	}
+
+	// 4. Manual roster preserves duplicate gameName with distinct #tagLine and matches exact full Riot ID on ingest
+	engManual := NewEngine(filepath.Join(t.TempDir(), "manual.json"))
+	if err := engManual.SetManualRoster([]string{"小明#1111", "小明#2222", "三楼"}, 0); err != nil {
+		t.Fatalf("SetManualRoster with distinct tagLines failed: %v", err)
+	}
+	if len(engManual.Snapshot().Players) != 3 {
+		t.Fatalf("expected 3 manual players (preserving distinct tags), got %+v", engManual.Snapshot().Players)
+	}
+	// Pass ingest in reverse order so stripped-name matching would swap them; exact full-name matching must align correctly!
+	rrMan, err := engManual.ApplyMatchIngest(cloud.MatchIngestPayload{
+		Source:       "lcu",
+		GameID:       "MANUAL_EXACT_1",
+		MatchOutcome: "win",
+		Players: []cloud.MatchIngestPlayer{
+			{SummonerName: "小明#2222", Damage: 66000},
+			{SummonerName: "小明#1111", Damage: 22000},
+			{SummonerName: "三楼", Damage: 33000},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range rrMan.Groups {
+		for _, sp := range g.Players {
+			if sp.Name == "小明#1111" && sp.RawDamage != 22000 {
+				t.Fatalf("expected 小明#1111 damage 22000, got %d", sp.RawDamage)
+			}
+			if sp.Name == "小明#2222" && sp.RawDamage != 66000 {
+				t.Fatalf("expected 小明#2222 damage 66000, got %d", sp.RawDamage)
+			}
+		}
+	}
+}

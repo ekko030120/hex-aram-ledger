@@ -1,0 +1,138 @@
+package liveclient
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"hex-aram-assistant/internal/lcu"
+)
+
+func TestFetchAndBuildLiveTelemetry(t *testing.T) {
+	sample := `{
+		"activePlayer": {"riotIdGameName": "炫神", "level": 14, "currentGold": 1450.5},
+		"gameData": {"gameMode": "KIWI", "gameTime": 642.8, "mapName": "Map12", "mapNumber": 12},
+		"allPlayers": [
+			{
+				"riotIdGameName": "炫神",
+				"riotIdTagLine": "1234",
+				"championName": "杰斯",
+				"team": "ORDER",
+				"level": 14,
+				"isDead": false,
+				"respawnTimer": 0,
+				"items": [{"itemID": 3004, "price": 2900, "count": 1}, {"itemID": 3158, "price": 900, "count": 1}],
+				"scores": {"kills": 11, "deaths": 3, "assists": 15, "creepScore": 44}
+			},
+			{
+				"riotIdGameName": "龙神",
+				"championName": "卡莎",
+				"team": "ORDER",
+				"level": 13,
+				"isDead": true,
+				"respawnTimer": 16.4,
+				"items": [{"itemID": 3124, "price": 3000, "count": 1}],
+				"scores": {"kills": 9, "deaths": 4, "assists": 12, "creepScore": 39}
+			},
+			{
+				"riotIdGameName": "敌方盖伦",
+				"championName": "盖伦",
+				"team": "CHAOS",
+				"level": 13,
+				"isDead": false,
+				"respawnTimer": 0,
+				"items": [{"itemID": 3078, "price": 3333, "count": 1}],
+				"scores": {"kills": 5, "deaths": 8, "assists": 7, "creepScore": 30}
+			}
+		],
+		"events": {
+			"Events": [
+				{"EventID": 1, "EventName": "FirstBlood", "EventTime": 58.0, "KillerName": "炫神"},
+				{"EventID": 2, "EventName": "Multikill", "EventTime": 610.0, "KillerName": "龙神", "KillStreak": 5}
+			]
+		}
+	}`
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(sample))
+	}))
+	defer srv.Close()
+
+	client := NewClient(srv.URL)
+	data, err := client.FetchAllGameData(context.Background())
+	if err != nil {
+		t.Fatalf("FetchAllGameData failed: %v", err)
+	}
+
+	var cs map[string]any
+	_ = json.Unmarshal([]byte(`{"myTeam":[{"cellId":1,"gameName":"龙神","championId":145},{"cellId":2,"gameName":"炫神","championId":126}]}`), &cs)
+	floors := lcu.ExtractChampSelectFloors(cs, lcu.NewChampionLookup())
+
+	tel := BuildTelemetry(data, floors, false, "tester")
+	if !tel.Active || tel.GameTimeSec != 643 || tel.DamageAvailable {
+		t.Fatalf("unexpected telemetry header: %+v", tel)
+	}
+	if len(tel.Players) != 2 {
+		t.Fatalf("expected 2 ORDER teammates, got %d", len(tel.Players))
+	}
+	// Sorted by floor: 1F=龙神, 2F=炫神
+	if tel.Players[0].Floor != 1 || tel.Players[0].SummonerName != "龙神" || tel.Players[0].Pentakills != 1 || !tel.Players[0].IsDead {
+		t.Fatalf("unexpected 1F live player: %+v", tel.Players[0])
+	}
+	if tel.Players[1].Floor != 2 || tel.Players[1].ItemGold != 3800 || tel.Players[1].Kills != 11 {
+		t.Fatalf("unexpected 2F live player: %+v", tel.Players[1])
+	}
+	if len(tel.RecentEvents) != 2 {
+		t.Fatalf("expected 2 notable events, got %+v", tel.RecentEvents)
+	}
+
+	// Verify optional future-ready damageDealtToChampions passthrough works when present
+	dmgVal := 42150.4
+	data.AllPlayers[0].Scores.DamageDealtToChampions = &dmgVal
+	telWithDmg := BuildTelemetry(data, floors, false, "tester")
+	if !telWithDmg.DamageAvailable {
+		t.Fatal("expected DamageAvailable=true when Riot scores includes damageDealtToChampions")
+	}
+	if telWithDmg.Players[1].DamageDealtToChampions == nil || *telWithDmg.Players[1].DamageDealtToChampions != 42150 {
+		t.Fatalf("expected passthrough damage 42150, got %+v", telWithDmg.Players[1].DamageDealtToChampions)
+	}
+}
+
+func TestLiveClientFirstBloodRecipientAndExactRiotIDTeamMatching(t *testing.T) {
+	// Duplicate gameName "小明" on BOTH ORDER (#1111) and CHAOS (#2222); activePlayer is 小明#2222 (CHAOS).
+	// FirstBlood uses Riot's real "Recipient" field (NOT "KillerName").
+	raw := `{
+		"activePlayer": {"riotId": "小明#2222", "riotIdGameName": "小明", "level": 12},
+		"gameData": {"gameMode": "KIWI", "gameTime": 300.0, "mapNumber": 12},
+		"allPlayers": [
+			{"riotId": "小明#1111", "riotIdGameName": "小明", "riotIdTagLine": "1111", "championName": "杰斯", "team": "ORDER", "level": 12, "scores": {"kills": 5, "deaths": 1, "assists": 4}},
+			{"riotId": "小明#2222", "riotIdGameName": "小明", "riotIdTagLine": "2222", "championName": "卡莎", "team": "CHAOS", "level": 12, "scores": {"kills": 8, "deaths": 2, "assists": 6}},
+			{"riotId": "红队队友#9999", "riotIdGameName": "红队队友", "riotIdTagLine": "9999", "championName": "拉克丝", "team": "CHAOS", "level": 11, "scores": {"kills": 3, "deaths": 2, "assists": 10}}
+		],
+		"events": {
+			"Events": [
+				{"EventID": 1, "EventName": "FirstBlood", "EventTime": 45.2, "Recipient": "小明#2222"}
+			]
+		}
+	}`
+	var data AllGameData
+	if err := json.Unmarshal([]byte(raw), &data); err != nil {
+		t.Fatal(err)
+	}
+
+	tel := BuildTelemetry(&data, nil, false, "tester")
+	if len(tel.Players) != 2 {
+		t.Fatalf("expected 2 CHAOS teammates matched via exact riotId 小明#2222, got %+v", tel.Players)
+	}
+	for _, p := range tel.Players {
+		if p.Team10p != "red" {
+			t.Fatalf("expected only CHAOS (red) teammates, got %+v", p)
+		}
+	}
+	if len(tel.RecentEvents) != 1 || tel.RecentEvents[0].EventName != "FirstBlood" || tel.RecentEvents[0].KillerName != "小明#2222" {
+		t.Fatalf("expected FirstBlood event from Recipient '小明#2222', got %+v", tel.RecentEvents)
+	}
+}
