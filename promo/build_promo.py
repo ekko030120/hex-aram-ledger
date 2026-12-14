@@ -602,7 +602,7 @@ def main() -> None:
                 if line_w > 4:
                     draw.rounded_rectangle([W // 2 - line_w, 588, W // 2 + line_w, 594], radius=3, fill=C_ACCENT)
 
-                tags = ["三标签桌面自动抓伤", "鸡羊牛 · 把挂 · Bitmask DP", "5位数算牛牛 · 21111 神龙炸弹"]
+                tags = ["三标签桌面自动抓伤害", "鸡羊牛 · 把挂 · Bitmask DP", "5 位数算牛牛 · 21111 神龙炸弹"]
                 tag_ws = []
                 for lbl in tags:
                     bb = draw.textbbox((0, 0), lbl, font=F_TAG)
@@ -725,8 +725,8 @@ def main() -> None:
                     sa = min(1.0, (p - 0.18) / 0.09) * min(1.0, (0.56 - p) / 0.09)
                     wx0 = box[0] + int((box[2] - box[0]) * 0.055)
                     wx1 = box[0] + int((box[2] - box[0]) * 0.945)
-                    wy0 = box[1] + int((box[3] - box[1]) * 0.200)
-                    wy1 = box[1] + int((box[3] - box[1]) * 0.340)
+                    wy0 = box[1] + int((box[3] - box[1]) * 0.198)
+                    wy1 = box[1] + int((box[3] - box[1]) * 0.331)
                     draw_spotlight_box(frame, (wx0, wy0, wx1, wy1), t, sa, "")
                     draw_pill(
                         frame,
@@ -767,15 +767,15 @@ def main() -> None:
                     wx0 = box[0] + int((box[2] - box[0]) * 0.055)
                     wx1 = box[0] + int((box[2] - box[0]) * 0.945)
                     wy0 = box[1] + int((box[3] - box[1]) * 0.200)
-                    wy1 = box[1] + int((box[3] - box[1]) * 0.345)
+                    wy1 = box[1] + int((box[3] - box[1]) * 0.340)
                     draw_spotlight_box(frame, (wx0, wy0, wx1, wy1), t, sa, "")
                     draw_pill(
-                        frame, W // 2, wy1 + 14,
+                        frame, W // 2, wy1 + 26,
                         "重开局自动剔除 · 一键复制今晚总榜发群复盘",
                         F_BADGE,
                         bg=(217, 119, 87, int(235 * sa)),
                         fg=(255, 255, 255, int(255 * sa)),
-                        pad_x=20, pad_y=7, centered=True,
+                        pad_x=20, pad_y=6, centered=True,
                     )
 
             elif sid == "ranch":
@@ -792,35 +792,35 @@ def main() -> None:
                 bh = box[3] - box[1]
                 if 0.14 < p < 0.52:
                     sa = min(1.0, (p - 0.14) / 0.08) * min(1.0, (0.52 - p) / 0.08)
-                    wx0 = box[0] + int(bw * 0.205)
-                    wx1 = box[0] + int(bw * 0.795)
-                    wy0 = box[1] + int(bh * 0.194)
-                    wy1 = box[1] + int(bh * 0.478)
+                    wx0 = box[0] + int(bw * 0.248)
+                    wx1 = box[0] + int(bw * 0.752)
+                    wy0 = box[1] + int(bh * 0.168)
+                    wy1 = box[1] + int(bh * 0.438)
                     draw_spotlight_box(frame, (wx0, wy0, wx1, wy1), t, sa, "", color=C_GOLD, bright=C_GOLD_BRIGHT)
                     # Place floating badge cleanly in the empty dark band to the right of sub-tabs (zero overlap!)
                     draw_pill(
-                        frame, box[0] + int(bw * 0.575), wy0 - 46,
+                        frame, box[0] + int(bw * 0.565), box[1] + int(bh * 0.124),
                         "Bitmask DP 最少 5 笔 · 鸡/羊/牛双显 · 100% 零和",
-                        F_BADGE,
+                        F_SMALL,
                         bg=(184, 134, 42, int(244 * sa)),
                         fg=(255, 252, 240, int(255 * sa)),
-                        pad_x=18, pad_y=6, centered=True,
+                        pad_x=16, pad_y=6, centered=True,
                     )
                 elif p >= 0.52:
                     sa = min(1.0, (p - 0.52) / 0.09)
-                    wx0 = box[0] + int(bw * 0.205)
-                    wx1 = box[0] + int(bw * 0.795)
-                    wy0 = box[1] + int(bh * 0.486)
-                    wy1 = box[1] + int(bh * 0.904)
+                    wx0 = box[0] + int(bw * 0.248)
+                    wx1 = box[0] + int(bw * 0.752)
+                    wy0 = box[1] + int(bh * 0.442)
+                    wy1 = box[1] + int(bh * 0.836)
                     draw_spotlight_box(frame, (wx0, wy0, wx1, wy1), t, sa, "", color=C_GOLD, bright=C_GOLD_BRIGHT)
-                    # Place badge cleanly in the wide empty right area of the bottom 把挂大比分 card (zero text behind!)
+                    # Place badge cleanly in the wide empty middle of the 把挂大比分 card (zero text behind!)
                     draw_pill(
-                        frame, box[0] + int(bw * 0.585), box[1] + int(bh * 0.838),
+                        frame, box[0] + int(bw * 0.545), box[1] + int(bh * 0.772),
                         "全员盈亏排行 · 中途下桌结清 · 跨局把挂大比分",
-                        F_BADGE,
+                        F_SMALL,
                         bg=(184, 134, 42, int(244 * sa)),
                         fg=(255, 252, 240, int(255 * sa)),
-                        pad_x=18, pad_y=6, centered=True,
+                        pad_x=16, pad_y=6, centered=True,
                     )
 
             elif sid == "niuniu":
@@ -837,35 +837,35 @@ def main() -> None:
                 bh = box[3] - box[1]
                 if 0.14 < p < 0.58:
                     sa = min(1.0, (p - 0.14) / 0.08) * min(1.0, (0.58 - p) / 0.08)
-                    wx0 = box[0] + int(bw * 0.165)
-                    wx1 = box[0] + int(bw * 0.835)
-                    wy0 = box[1] + int(bh * 0.340)
-                    wy1 = box[1] + int(bh * 0.494)
+                    wx0 = box[0] + int(bw * 0.256)
+                    wx1 = box[0] + int(bw * 0.744)
+                    wy0 = box[1] + int(bh * 0.258)
+                    wy1 = box[1] + int(bh * 0.412)
                     draw_spotlight_box(frame, (wx0, wy0, wx1, wy1), t, sa, "", color=C_GOLD, bright=C_GOLD_BRIGHT)
                     # Place badge cleanly in the pure empty band to the right of sub-tabs (zero overlap!)
                     draw_pill(
-                        frame, box[0] + int(bw * 0.595), box[1] + int(bh * 0.174),
-                        "21111 秒认神龙炸弹 (15×) · 6/7 位自动枚举最优 5 位",
-                        F_BADGE,
+                        frame, box[0] + int(bw * 0.575), box[1] + int(bh * 0.124),
+                        "21111 秒认神龙炸弹 (15×) · 6/7 位枚举最优 5 位",
+                        F_SMALL,
                         bg=(184, 134, 42, int(244 * sa)),
                         fg=(255, 252, 240, int(255 * sa)),
-                        pad_x=18, pad_y=6, centered=True,
+                        pad_x=16, pad_y=6, centered=True,
                     )
                 elif p >= 0.58:
                     sa = min(1.0, (p - 0.58) / 0.09)
-                    wx0 = box[0] + int(bw * 0.155)
-                    wx1 = box[0] + int(bw * 0.845)
-                    wy0 = box[1] + int(bh * 0.728)
-                    wy1 = box[1] + int(bh * 0.945)
+                    wx0 = box[0] + int(bw * 0.246)
+                    wx1 = box[0] + int(bw * 0.754)
+                    wy0 = box[1] + int(bh * 0.582)
+                    wy1 = box[1] + int(bh * 0.838)
                     draw_spotlight_box(frame, (wx0, wy0, wx1, wy1), t, sa, "", color=C_OK, bright=(134, 224, 180))
-                    # Place badge cleanly in the empty band above the top card (zero overlap with 玩家E!)
+                    # Place badge cleanly inside the empty lower half of the right card (zero overlap, directly inside spotlight!)
                     draw_pill(
-                        frame, box[0] + int(bw * 0.595), box[1] + int(bh * 0.174),
-                        "内置伤害尾数炸金花 (豹子/顺子/对子) + 零和拼手气拆包",
-                        F_BADGE,
+                        frame, box[0] + int(bw * 0.625), box[1] + int(bh * 0.760),
+                        "尾数炸金花 + 零和拼手气拆包",
+                        F_SMALL,
                         bg=(42, 138, 96, int(244 * sa)),
                         fg=(255, 255, 255, int(255 * sa)),
-                        pad_x=18, pad_y=6, centered=True,
+                        pad_x=16, pad_y=7, centered=True,
                     )
 
             elif sid == "extras":
@@ -925,7 +925,7 @@ def main() -> None:
 
                 cards = [
                     ("7.8 MB", "单文件免安装 · 双击即用"),
-                    ("严格只读", "WeGame免管理员 · 零修改"),
+                    ("严格只读", "WeGame 免管理员 · 零修改"),
                     ("MIT 开源", "官网直连 + 双加速镜像"),
                 ]
                 card_w, card_h, gap = 390, 140, 34

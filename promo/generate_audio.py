@@ -85,7 +85,7 @@ SCENES = [
         "id": "niuniu",
         "lead_in": 0.12,
         "tail_pad": 0.20,
-        "text": "五位数伤害算牛牛自动枚举最优五位，两万一千一百一十一秒认神龙炸弹，还带尾数炸金花！",
+        "text": "五位数伤害算牛牛自动枚举最优五位，二一一一一秒认神龙炸弹，还带尾数炸金花！",
         "subtitle": "5 位数伤害算牛牛 · C(n,5) 最优枚举 · 21111 神龙炸弹 (15×) · 尾数炸金花",
         "sfx": "shimmer",
     },
@@ -93,7 +93,7 @@ SCENES = [
         "id": "extras",
         "lead_in": 0.12,
         "tail_pad": 0.18,
-        "text": "管理抽屉收纳置顶悬浮窗、三禁海克斯检出、WeGame 免管理员抓伤与公网多桌扫码联机。",
+        "text": "管理抽屉收纳置顶悬浮窗、三禁海克斯检出、WeGame 免管理员抓伤害与公网多桌扫码联机。",
         "subtitle": "原生置顶 HUD · 三禁海克斯检出 · WeGame 免管理员自动抓伤害 · 扫码联机",
         "sfx": "whoosh",
     },
@@ -462,7 +462,7 @@ def main() -> None:
         srt_lines.append(
             f"{i}\n{format_srt_ts(item['vo_start'])} --> {format_srt_ts(item['vo_end'])}\n{item['subtitle']}\n"
         )
-    (PROMO_DIR / "hex-aram-promo.srt").write_text("\n".join(srt_lines), encoding="utf-8")
+    (PROMO_DIR / "hex-aram-promo.srt").write_text("\n".join(srt_lines), encoding="utf-8", newline="\n")
 
     print(f"[OK] Generated {master_wav} ({total_sec:.2f}s, -16 LUFS) & timeline.json")
     for item in timeline:

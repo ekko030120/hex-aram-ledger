@@ -323,12 +323,12 @@ def capture_web_ranch_shots(edge: Path, profile_dir: Path) -> None:
         # Shot 11: Web Ranch Settlement (Bitmask DP Minimal Transfers + 鸡/羊/牛 + 全员排行 + 把挂大比分)
         assert click_button_text("结算"), "Failed to click 结算 tab"
         # Use a clean 1.543 aspect ratio (matching 1080x700) sized to frame Optimal Transfers +
-        # all 6 players + 把挂大比分 cleanly with zero clipped rows
+        # all 6 players + 把挂大比分 + bottom backup footer completely with zero clipped bars
         cdp.call(
             "Emulation.setDeviceMetricsOverride",
             {"width": 1320, "height": 856, "deviceScaleFactor": 2, "mobile": False},
         )
-        cdp.eval_js("document.documentElement.style.zoom = '0.77'; window.scrollTo(0, 0);")
+        cdp.eval_js("document.documentElement.style.zoom = '0.70'; window.scrollTo(0, 0);")
         time.sleep(0.45)
         cdp.screenshot(SHOTS_DIR / "11_web_ranch_settlement.png")
 
@@ -341,7 +341,7 @@ def capture_web_ranch_shots(edge: Path, profile_dir: Path) -> None:
         cdp.eval_js(
             """
             (() => {
-              document.documentElement.style.zoom = '0.94';
+              document.documentElement.style.zoom = '0.92';
               const articles = Array.from(document.querySelectorAll('article'));
               for (const art of articles) {
                 const isR1 = (art.innerText || '').includes('第 1 局');
@@ -356,10 +356,10 @@ def capture_web_ranch_shots(edge: Path, profile_dir: Path) -> None:
                 const header = document.querySelector('header');
                 const hh = header ? header.getBoundingClientRect().height : 96;
                 if (r3) {
-                  const top = r3.getBoundingClientRect().top + window.scrollY - hh - 4;
+                  const top = r3.getBoundingClientRect().top + window.scrollY - hh + 8;
                   window.scrollTo(0, Math.max(0, top));
                 }
-              }, 100);
+              }, 120);
             })()
             """
         )
@@ -367,11 +367,12 @@ def capture_web_ranch_shots(edge: Path, profile_dir: Path) -> None:
         cdp.screenshot(SHOTS_DIR / "13_web_ranch_history.png")
 
         # Shot 13 (12_web_niuniu_dragon): 5-digit Damage NiuNiu Sandbox (C(n,5) + 21111 神龙炸弹)
+        # Frame all 5 NiuNiu players + BOTH intact bottom cards (all 5 ZJH players + Red Packet Simulator)
         cdp.call(
             "Emulation.setDeviceMetricsOverride",
-            {"width": 1180, "height": 765, "deviceScaleFactor": 2, "mobile": False},
+            {"width": 1320, "height": 856, "deviceScaleFactor": 2, "mobile": False},
         )
-        cdp.eval_js("document.documentElement.style.zoom = '0.88'; window.scrollTo(0, 0);")
+        cdp.eval_js("document.documentElement.style.zoom = '0.72'; window.scrollTo(0, 0);")
         assert click_button_text("设置"), "Failed to click 设置 tab"
         assert click_button_text("算牌工具"), "Failed to click 算牌工具 sub-tab"
         # Wait for lazy-loaded ToolkitTab to render
@@ -380,7 +381,7 @@ def capture_web_ranch_shots(edge: Path, profile_dir: Path) -> None:
             if loaded:
                 break
             time.sleep(0.15)
-        cdp.eval_js("document.documentElement.style.zoom = '0.84'; window.scrollTo(0, 0);")
+        cdp.eval_js("document.documentElement.style.zoom = '0.71'; window.scrollTo(0, 0);")
         time.sleep(0.5)
         cdp.screenshot(SHOTS_DIR / "12_web_niuniu_dragon.png")
 
@@ -401,6 +402,84 @@ def capture_web_ranch_shots(edge: Path, profile_dir: Path) -> None:
             srv_proc.kill()
 
 
+def capture_scrolled_drawer_shot(edge: Path, profile_dir: Path, url: str, out_path: Path) -> None:
+    """Capture the Management Drawer scrolled cleanly to show Banned Augments, Cloud Sync & WeGame Diagnostics."""
+    cdp_port = find_free_port()
+    edge_proc = subprocess.Popen(
+        [
+            str(edge),
+            "--headless=new",
+            "--disable-gpu",
+            "--hide-scrollbars",
+            "--no-first-run",
+            "--no-default-browser-check",
+            f"--user-data-dir={profile_dir}",
+            f"--remote-debugging-port={cdp_port}",
+            "--window-size=1080,700",
+            url,
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    cdp = None
+    try:
+        deadline = time.time() + 12.0
+        ws_url = None
+        while time.time() < deadline:
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{cdp_port}/json", timeout=1.0) as resp:
+                    targets = json.loads(resp.read().decode("utf-8"))
+                for t in targets:
+                    if t.get("type") == "page" and t.get("webSocketDebuggerUrl"):
+                        ws_url = t["webSocketDebuggerUrl"]
+                        break
+                if ws_url:
+                    break
+            except Exception:
+                time.sleep(0.15)
+        if not ws_url:
+            raise RuntimeError("Could not acquire headless Edge CDP target for drawer shot")
+
+        cdp = MinimalCDP(ws_url)
+        cdp.call("Page.enable")
+        cdp.call("Runtime.enable")
+        cdp.call(
+            "Emulation.setDeviceMetricsOverride",
+            {"width": 1080, "height": 700, "deviceScaleFactor": 2, "mobile": False},
+        )
+        for _ in range(40):
+            ready = cdp.eval_js("Boolean(document.querySelector('#sideDrawer .side-body .side-sec'))")
+            if ready:
+                break
+            time.sleep(0.15)
+        time.sleep(0.45)
+        # Scroll drawer cleanly to section 4 (三禁海克斯自动检出 + 云端多设备同步 + WeGame 连接诊断)
+        cdp.eval_js(
+            """
+            (() => {
+              const body = document.querySelector('#sideDrawer .side-body');
+              const secs = body ? Array.from(body.querySelectorAll('.side-sec')) : [];
+              if (body && secs.length >= 4) {
+                const target = secs[3];
+                const bodyTop = body.getBoundingClientRect().top;
+                const secTop = target.getBoundingClientRect().top;
+                body.scrollTop = Math.max(0, body.scrollTop + (secTop - bodyTop) - 10);
+              }
+            })()
+            """
+        )
+        time.sleep(0.35)
+        cdp.screenshot(out_path)
+    finally:
+        if cdp:
+            cdp.close()
+        edge_proc.terminate()
+        try:
+            edge_proc.wait(timeout=3)
+        except Exception:
+            edge_proc.kill()
+
+
 def main() -> None:
     if not EXE_PATH.is_file():
         raise FileNotFoundError(f"Missing compiled binary: {EXE_PATH}")
@@ -410,59 +489,69 @@ def main() -> None:
     DOCS_SHOTS_DIR.mkdir(parents=True, exist_ok=True)
 
     port = find_free_port()
-    proc = subprocess.Popen(
-        [str(EXE_PATH), "--headless", "--demo", "--port", str(port)],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    try:
-        wait_http_ok(f"http://127.0.0.1:{port}/api/ping")
-        base = f"http://127.0.0.1:{port}"
-
-        with tempfile.TemporaryDirectory(prefix="hex_edge_shot_") as prof:
-            pdir = Path(prof)
-
-            # 1. Tab 0: 2+2+1 Dark Warm Charcoal
-            post_json(port, "/api/damage/demo", {"preset": "5p", "openVote": False})
-            capture_shot(edge, pdir, f"{base}/?theme=dark&tab=0&backdrop=0", SHOTS_DIR / "01_match_dark_221.png")
-
-            # 2. Tab 0: Non-blocking Bottom Factor Vote Drawer (>2/3 live vote)
-            post_json(port, "/api/damage/demo", {"preset": "5p", "openVote": True})
-            capture_shot(edge, pdir, f"{base}/?theme=dark&tab=0&backdrop=0", SHOTS_DIR / "02_vote_drawer_dark.png")
-
-            # 3. Tab 1: Settlement Hero Winner Banner + Same-Scale Dual-Layer Damage Bars
-            post_json(port, "/api/damage/demo", {"preset": "5p", "openVote": False})
-            capture_shot(edge, pdir, f"{base}/?theme=dark&tab=1&backdrop=0", SHOTS_DIR / "03_settlement_dark.png")
-
-            # 4. Tab 2: Tonight Leaderboard (3 KPIs + Ranked Table + History)
-            capture_shot(edge, pdir, f"{base}/?theme=dark&tab=2&backdrop=0", SHOTS_DIR / "04_leaderboard_dark.png")
-
-            # 5. Tab 0: Warm Parchment Light Theme
-            capture_shot(edge, pdir, f"{base}/?theme=light&tab=0&backdrop=0", SHOTS_DIR / "05_match_light.png")
-
-            # 6. Tab 1: Light Theme Settlement
-            capture_shot(edge, pdir, f"{base}/?theme=light&tab=1&backdrop=0", SHOTS_DIR / "06_settlement_light.png")
-
-            # 7. Tab 0: 10-Player Custom 5v5 Mode
-            post_json(port, "/api/damage/demo", {"preset": "10p", "openVote": False})
-            capture_shot(edge, pdir, f"{base}/?theme=dark&tab=0&backdrop=0", SHOTS_DIR / "07_custom10_dark.png")
-
-            # 8. Management Slide-Over Drawer (HUD / Backdrop / Banned Augments / Cloud Sync / WeGame UAC)
-            post_json(port, "/api/damage/demo", {"preset": "5p", "openVote": False})
-            capture_shot(edge, pdir, f"{base}/?theme=dark&tab=0&backdrop=0&drawer=1", SHOTS_DIR / "08_manage_drawer.png")
-
-            # 9. Compact In-Game Floating HUD view (/hud)
-            capture_shot(edge, pdir, f"{base}/hud", SHOTS_DIR / "09_hud_overlay.png", width=560, height=265, scale=2)
-
-            # 10. Remake Void State
-            post_json(port, "/api/damage/demo", {"preset": "remake", "openVote": False})
-            capture_shot(edge, pdir, f"{base}/?theme=dark&tab=1&backdrop=0", SHOTS_DIR / "10_remake_void.png")
-    finally:
+    with tempfile.TemporaryDirectory(prefix="hex_assistant_appdata_") as appdata_dir:
+        exe_env = os.environ.copy()
+        exe_env["LOCALAPPDATA"] = appdata_dir
+        proc = subprocess.Popen(
+            [str(EXE_PATH), "--headless", "--demo", "--port", str(port)],
+            env=exe_env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
         try:
-            post_json(port, "/api/quit", {})
-            proc.wait(timeout=3)
-        except Exception:
-            proc.terminate()
+            wait_http_ok(f"http://127.0.0.1:{port}/api/ping")
+            base = f"http://127.0.0.1:{port}"
+
+            with tempfile.TemporaryDirectory(prefix="hex_edge_shot_") as prof:
+                pdir = Path(prof)
+
+                # 1. Tab 0: 2+2+1 Dark Warm Charcoal
+                post_json(port, "/api/damage/demo", {"preset": "5p", "openVote": False})
+                capture_shot(edge, pdir, f"{base}/?theme=dark&tab=0&backdrop=0", SHOTS_DIR / "01_match_dark_221.png")
+
+                # 2. Tab 0: Non-blocking Bottom Factor Vote Drawer (>2/3 live vote)
+                post_json(port, "/api/damage/demo", {"preset": "5p", "openVote": True})
+                capture_shot(edge, pdir, f"{base}/?theme=dark&tab=0&backdrop=0", SHOTS_DIR / "02_vote_drawer_dark.png")
+
+                # 3. Tab 1: Settlement Hero Winner Banner + Same-Scale Dual-Layer Damage Bars
+                post_json(port, "/api/damage/demo", {"preset": "5p", "openVote": False})
+                capture_shot(edge, pdir, f"{base}/?theme=dark&tab=1&backdrop=0", SHOTS_DIR / "03_settlement_dark.png")
+
+                # 4. Tab 2: Tonight Leaderboard (3 KPIs + Ranked Table + History)
+                capture_shot(edge, pdir, f"{base}/?theme=dark&tab=2&backdrop=0", SHOTS_DIR / "04_leaderboard_dark.png")
+
+                # 5. Tab 0: Warm Parchment Light Theme
+                capture_shot(edge, pdir, f"{base}/?theme=light&tab=0&backdrop=0", SHOTS_DIR / "05_match_light.png")
+
+                # 6. Tab 1: Light Theme Settlement
+                capture_shot(edge, pdir, f"{base}/?theme=light&tab=1&backdrop=0", SHOTS_DIR / "06_settlement_light.png")
+
+                # 7. Tab 0: 10-Player Custom 5v5 Mode
+                post_json(port, "/api/damage/demo", {"preset": "10p", "openVote": False})
+                capture_shot(edge, pdir, f"{base}/?theme=dark&tab=0&backdrop=0", SHOTS_DIR / "07_custom10_dark.png")
+
+                # 8. Management Slide-Over Drawer (scrolled cleanly to Banned Augments + Cloud Sync + WeGame Diagnostics)
+                post_json(port, "/api/damage/demo", {"preset": "5p", "openVote": False})
+                with tempfile.TemporaryDirectory(prefix="hex_drawer_cdp_") as drawer_prof:
+                    capture_scrolled_drawer_shot(
+                        edge,
+                        Path(drawer_prof),
+                        f"{base}/?theme=dark&tab=0&backdrop=0&drawer=1",
+                        SHOTS_DIR / "08_manage_drawer.png",
+                    )
+
+                # 9. Compact In-Game Floating HUD view (/hud)
+                capture_shot(edge, pdir, f"{base}/hud", SHOTS_DIR / "09_hud_overlay.png", width=560, height=265, scale=2)
+
+                # 10. Remake Void State
+                post_json(port, "/api/damage/demo", {"preset": "remake", "openVote": False})
+                capture_shot(edge, pdir, f"{base}/?theme=dark&tab=1&backdrop=0", SHOTS_DIR / "10_remake_void.png")
+        finally:
+            try:
+                post_json(port, "/api/quit", {})
+                proc.wait(timeout=3)
+            except Exception:
+                proc.terminate()
 
     # Capture Web Ranch Ledger screenshots (Bitmask DP + 鸡/羊/牛 + 把挂 + 伤害算牛牛 21111 神龙炸弹)
     with tempfile.TemporaryDirectory(prefix="hex_web_cdp_") as web_prof:
