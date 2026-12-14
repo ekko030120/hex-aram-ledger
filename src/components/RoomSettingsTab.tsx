@@ -482,17 +482,17 @@ export const RoomSettingsTab: React.FC<RoomSettingsTabProps> = ({
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-white/[0.08] text-zinc-400">
-                  <th className="py-2 pr-2 font-medium">楼层</th>
-                  <th className="py-2 px-2 font-medium">昵称</th>
-                  <th className="py-2 px-2 font-medium">角色</th>
-                  <th className="py-2 px-2 font-medium">状态</th>
+                  <th className="py-2 pr-2 font-medium whitespace-nowrap">楼层</th>
+                  <th className="py-2 px-2 font-medium whitespace-nowrap">昵称</th>
+                  <th className="py-2 px-2 font-medium whitespace-nowrap">角色</th>
+                  <th className="py-2 px-2 font-medium whitespace-nowrap">状态</th>
                   {showHandicaps && (
                     <>
-                      <th className="py-2 px-2 font-medium">让分倍率</th>
-                      <th className="py-2 px-2 font-medium">固定让伤</th>
+                      <th className="py-2 px-2 font-medium whitespace-nowrap">让分倍率</th>
+                      <th className="py-2 px-2 font-medium whitespace-nowrap">固定让伤</th>
                     </>
                   )}
-                  <th className="py-2 pl-2 text-right font-medium">删除</th>
+                  <th className="py-2 pl-2 text-right font-medium whitespace-nowrap">删除</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/[0.06]">
@@ -581,7 +581,7 @@ export const RoomSettingsTab: React.FC<RoomSettingsTabProps> = ({
                           onClick={() =>
                             onUpsertPlayer({ ...p, active: !p.active })
                           }
-                          className={`px-2 py-0.5 rounded-full text-[11px] font-medium cursor-pointer ${
+                          className={`px-2 py-0.5 rounded-full text-[11px] font-medium whitespace-nowrap cursor-pointer ${
                             p.active
                               ? 'bg-emerald-500/18 text-emerald-300 border border-emerald-500/30'
                               : 'bg-white/[0.06] text-zinc-400 border border-white/[0.12]'

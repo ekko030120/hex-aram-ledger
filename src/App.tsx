@@ -29,6 +29,7 @@ import {
 } from './sync/syncClient';
 import { SyncRole, TableStatus } from './sync/types';
 import { useLiveRoomSync } from './sync/useLiveRoomSync';
+import { copyTextToClipboard } from './utils/clipboard';
 
 const RoomSettingsTab = lazy(() =>
   import('./components/RoomSettingsTab').then((m) => ({
@@ -325,12 +326,12 @@ export function App() {
       shareUrl: activeShareUrl,
       hasPin: liveSync.session.hasPin,
     });
-    try {
-      await navigator.clipboard.writeText(text);
+    const ok = await copyTextToClipboard(text);
+    if (ok) {
       setInviteCopied(true);
       showToast(`已复制房号 ${liveSync.session.roomCode} 邀请文案`);
       setTimeout(() => setInviteCopied(false), 2000);
-    } catch {
+    } else {
       setLiveSyncOpen(true);
     }
   }, [activeRoom.name, activeShareUrl, liveSync.session, showToast]);

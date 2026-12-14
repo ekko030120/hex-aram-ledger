@@ -101,4 +101,18 @@ func TestParseWindowsProxyServer(t *testing.T) {
 	if parseWindowsProxyServer("", "https") != nil {
 		t.Fatal("empty proxy string should return nil")
 	}
+
+	override := "localhost;127.*;192.168.*;*.thewzy.com;<local>"
+	if !shouldBypassWindowsProxy("hd.thewzy.com", override) {
+		t.Fatal("expected wildcard *.thewzy.com to bypass proxy")
+	}
+	if !shouldBypassWindowsProxy("192.168.1.50:8787", override) {
+		t.Fatal("expected 192.168.* to bypass proxy")
+	}
+	if !shouldBypassWindowsProxy("intranet:8080", override) {
+		t.Fatal("expected <local> single-label hostname to bypass proxy")
+	}
+	if shouldBypassWindowsProxy("github.com", override) {
+		t.Fatal("did not expect github.com to bypass proxy")
+	}
 }

@@ -32,6 +32,16 @@ func TestHUDFormattingDPIAndWindowLifecycle(t *testing.T) {
 		t.Fatalf("scalePx(410, 192) = %d, want 820", got)
 	}
 
+	// Verify HUD work-area placement on standard 1080p, small 1366x768, and high-DPI tiny screens
+	x1, y1, w1, h1 := computeInitialHUDRect(rect{Left: 0, Top: 0, Right: 1920, Bottom: 1040}, 96)
+	if w1 != 410 || h1 != 258 || x1 != 1920-410-24 || y1 != 72 {
+		t.Fatalf("unexpected 1080p HUD rect: (%d,%d %dx%d)", x1, y1, w1, h1)
+	}
+	x2, y2, w2, h2 := computeInitialHUDRect(rect{Left: 0, Top: 40, Right: 1024, Bottom: 600}, 144)
+	if x2 < 8 || y2 < 48 || x2+w2 > 1024 || y2+h2 > 600 {
+		t.Fatalf("HUD rect exceeded small high-DPI work area: (%d,%d %dx%d)", x2, y2, w2, h2)
+	}
+
 	// Real Win32 HUD lifecycle smoke test (hidden start -> state update -> show -> hide -> clean close)
 	ctrl := NewController()
 	ctrl.Start(false)

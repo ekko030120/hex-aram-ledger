@@ -27,7 +27,19 @@
     background-color: var(--bg-canvas);
     color: var(--text-primary);
     min-height: 100vh;
+    overflow-x: clip;
     -webkit-tap-highlight-color: rgba(216, 181, 108, 0.12);
+  }
+
+  /* Prevent iOS Safari / iOS WeChat automatic zoom-in when tapping inputs < 16px */
+  @supports (-webkit-touch-callout: none) {
+    @media (max-width: 639px) {
+      input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+      select,
+      textarea {
+        font-size: 16px;
+      }
+    }
   }
 
   button,

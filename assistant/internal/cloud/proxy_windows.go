@@ -62,6 +62,27 @@ func readWindowsSystemProxy(req *http.Request) (*url.URL, error) {
 		return nil, nil
 	}
 
+	// Read optional ProxyOverride REG_SZ and honor bypass list (e.g. "<local>;192.168.*;*.thewzy.com")
+	if ovPtr, ovErr := syscall.UTF16PtrFromString("ProxyOverride"); ovErr == nil {
+		ovBuf := make([]uint16, 2048)
+		ovBytes := uint32(len(ovBuf) * 2)
+		var ovType uint32
+		rOv, _, _ := procRegQueryValueExW.Call(
+			hKey,
+			uintptr(unsafe.Pointer(ovPtr)),
+			0,
+			uintptr(unsafe.Pointer(&ovType)),
+			uintptr(unsafe.Pointer(&ovBuf[0])),
+			uintptr(unsafe.Pointer(&ovBytes)),
+		)
+		if rOv == 0 && ovBytes >= 2 {
+			overrideRaw := strings.TrimSpace(syscall.UTF16ToString(ovBuf[:ovBytes/2]))
+			if shouldBypassWindowsProxy(req.URL.Host, overrideRaw) {
+				return nil, nil
+			}
+		}
+	}
+
 	// Read ProxyServer REG_SZ
 	srvPtr, _ := syscall.UTF16PtrFromString("ProxyServer")
 	buf := make([]uint16, 1024)

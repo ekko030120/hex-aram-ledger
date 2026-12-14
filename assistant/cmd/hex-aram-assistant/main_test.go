@@ -116,4 +116,30 @@ func TestDamageHTTPWorkflowAndAssetProxyEndpoints(t *testing.T) {
 	if r := doReq(http.MethodGet, "/api/lcu-asset/profile-icon/abc", ""); r.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for non-numeric profile icon id, got %d", r.Code)
 	}
+	if r := doReq(http.MethodGet, "/api/ping", ""); r.Code != http.StatusOK || !strings.Contains(r.Body.String(), `"app":"HexAramAssistant"`) {
+		t.Fatalf("expected ping with app identity, got %d %s", r.Code, r.Body.String())
+	}
+}
+
+func TestComputeAdaptiveWindowSizeAcrossDisplays(t *testing.T) {
+	// 1920x1080 @ 100% -> default 1120x740
+	if w, h := computeAdaptiveWindowSize(1920, 1040, 96); w != 1120 || h != 740 {
+		t.Fatalf("1080p@100%% got %dx%d, want 1120x740", w, h)
+	}
+	// 1366x768 @ 100% (work area ~1366x728) -> height clamped below taskbar
+	if w, h := computeAdaptiveWindowSize(1366, 728, 96); w != 1120 || h != 688 {
+		t.Fatalf("1366x768@100%% got %dx%d, want 1120x688", w, h)
+	}
+	// 1920x1080 @ 150% (work area ~1920x1020 physical = 1280x680 logical) -> fits comfortably
+	if w, h := computeAdaptiveWindowSize(1920, 1020, 144); w != 1120 || h != 640 {
+		t.Fatalf("1080p@150%% got %dx%d, want 1120x640", w, h)
+	}
+	// 1366x768 @ 125% (work area ~1366x718 physical = 1092x574 logical) -> both W and H adapt
+	if w, h := computeAdaptiveWindowSize(1366, 718, 120); w != 1056 || h != 534 {
+		t.Fatalf("1366x768@125%% got %dx%d, want 1056x534", w, h)
+	}
+	// Tiny virtual/RDP screen clamps to sensible floor 640x480
+	if w, h := computeAdaptiveWindowSize(600, 400, 96); w != 640 || h != 480 {
+		t.Fatalf("tiny display got %dx%d, want 640x480", w, h)
+	}
 }

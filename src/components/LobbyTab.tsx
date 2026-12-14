@@ -47,6 +47,7 @@ import {
   TableVisibility,
 } from '../sync/types';
 import { LiveSyncSessionInfo } from '../sync/useLiveRoomSync';
+import { copyTextToClipboard } from '../utils/clipboard';
 
 export interface CreateCloudTableRequest {
   name: string;
@@ -137,7 +138,7 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
   const desktopExeHref = desktopExe?.url || '/downloads/HexAramAssistant.exe';
   const desktopExeSizeMb = desktopExe
     ? `${(desktopExe.size / (1024 * 1024)).toFixed(2)} MB`
-    : '~7.6 MB';
+    : '~7.8 MB';
   const defaultTemplateKey =
     houseRuleProfiles.length > 0
       ? `profile:${defaultHouseRuleProfileId || houseRuleProfiles[0].id}`
@@ -196,11 +197,11 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
   }, [primaryShareOrigin, session]);
 
   const copyText = async (key: string, value: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
+    const ok = await copyTextToClipboard(value);
+    if (ok) {
       setCopiedKey(key);
       setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1800);
-    } catch {
+    } else {
       onOpenLiveSyncModal();
     }
   };

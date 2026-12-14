@@ -40,6 +40,7 @@ import {
   TableVisibility,
 } from '../sync/types';
 import { LiveSyncSessionInfo } from '../sync/useLiveRoomSync';
+import { copyTextToClipboard } from '../utils/clipboard';
 
 interface LiveSyncModalProps {
   open: boolean;
@@ -233,12 +234,12 @@ export const LiveSyncModal: React.FC<LiveSyncModalProps> = ({
   if (!open) return null;
 
   const copyText = async (key: string, value: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
+    const ok = await copyTextToClipboard(value);
+    if (ok) {
       setCopiedKey(key);
       setLocalMsg(null);
       setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1800);
-    } catch {
+    } else {
       setLocalMsg('复制失败，请长按或手动选中上方链接复制。');
     }
   };

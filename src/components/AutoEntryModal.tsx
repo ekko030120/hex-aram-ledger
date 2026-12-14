@@ -39,6 +39,7 @@ import {
 import { MatchOutcome, Player } from '../engine/types';
 import { buildHexAramConnectUri, resolveLcuServerUrl } from '../sync/syncClient';
 import { DownloadArtifactInfo, MatchIngestPayload } from '../sync/types';
+import { copyTextToClipboard } from '../utils/clipboard';
 
 export type AutoEntryTab = 'ocr' | 'lcu';
 
@@ -385,12 +386,12 @@ export const AutoEntryModal: React.FC<AutoEntryModalProps> = ({
   }, [effectiveServerUrl, livePin, liveRoomCode]);
 
   const copyCommand = async (key: string, cmd: string) => {
-    try {
-      await navigator.clipboard.writeText(cmd);
+    const ok = await copyTextToClipboard(cmd);
+    if (ok) {
       setCopiedCmd(key);
       setErrorMsg(null);
       setTimeout(() => setCopiedCmd((c) => (c === key ? null : c)), 1800);
-    } catch {
+    } else {
       setErrorMsg('自动复制失败，请手动选中命令复制。');
     }
   };
@@ -437,29 +438,29 @@ export const AutoEntryModal: React.FC<AutoEntryModalProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <div className="inline-flex rounded-lg bg-[#0a0c11] p-0.5 border border-white/[0.08] text-xs">
+          <div className="flex items-center justify-between gap-2 w-full sm:w-auto">
+            <div className="inline-flex rounded-lg bg-[#0a0c11] p-0.5 border border-white/[0.08] text-[11px] sm:text-xs min-w-0 max-w-full overflow-x-auto no-scrollbar">
               <button
                 type="button"
                 onClick={() => setActiveTab('ocr')}
-                className={`px-3 py-1 rounded-md flex items-center gap-1.5 transition-colors cursor-pointer ${
+                className={`px-2 sm:px-3 py-1 rounded-md flex items-center gap-1 sm:gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
                   activeTab === 'ocr'
                     ? 'bg-[#d8b56c]/18 text-[#f5e3b3] font-semibold'
                     : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
-                <Camera className="w-3.5 h-3.5" aria-hidden="true" /> 结算截图 OCR
+                <Camera className="w-3.5 h-3.5 shrink-0" aria-hidden="true" /> 结算截图 OCR
               </button>
               <button
                 type="button"
                 onClick={() => setActiveTab('lcu')}
-                className={`px-3 py-1 rounded-md flex items-center gap-1.5 transition-colors cursor-pointer ${
+                className={`px-2 sm:px-3 py-1 rounded-md flex items-center gap-1 sm:gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
                   activeTab === 'lcu'
                     ? 'bg-[#d8b56c]/18 text-[#f5e3b3] font-semibold'
                     : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
-                <Zap className="w-3.5 h-3.5" /> Windows LCU 推数
+                <Zap className="w-3.5 h-3.5 shrink-0" aria-hidden="true" /> Windows LCU 推数
                 {pendingIngests.length > 0 && (
                   <span className="px-1.5 rounded-full bg-emerald-500 text-slate-950 text-[10px] font-bold">
                     {pendingIngests.length}
@@ -471,7 +472,7 @@ export const AutoEntryModal: React.FC<AutoEntryModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 rounded-lg hover:bg-white/[0.06] text-zinc-400 hover:text-zinc-100 cursor-pointer"
+              className="p-1.5 rounded-lg hover:bg-white/[0.06] text-zinc-400 hover:text-zinc-100 cursor-pointer shrink-0"
               aria-label="关闭自动录数面板"
             >
               <X className="w-5 h-5" />
@@ -699,9 +700,9 @@ export const AutoEntryModal: React.FC<AutoEntryModalProps> = ({
             <div className="space-y-4">
               {/* Live incoming pushed matches */}
               <div className="p-3.5 rounded-xl surface-recessed border-emerald-400/25 space-y-2.5">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-bold text-emerald-300 flex items-center gap-1.5">
-                    <Zap className="w-4 h-4" />
+                    <Zap className="w-4 h-4 shrink-0" aria-hidden="true" />
                     实时收到的 Windows LCU 客户端推送战绩 ({pendingIngests.length} 局待处理)
                   </span>
                   {!liveRoomCode && (
@@ -789,9 +790,9 @@ export const AutoEntryModal: React.FC<AutoEntryModalProps> = ({
               {/* Standalone Windows Desktop Assistant (HexBox-style 1-click download + hexaram:// bind) */}
               <div className="p-4 rounded-xl surface-hero border-[#d8b56c]/35 space-y-3">
                 <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="space-y-1">
+                  <div className="space-y-1 min-w-0 flex-1">
                     <div className="font-bold text-[#f5e3b3] text-sm flex items-center gap-1.5">
-                      <Download className="w-4 h-4 text-[#e5c886]" aria-hidden="true" />
+                      <Download className="w-4 h-4 text-[#e5c886] shrink-0" aria-hidden="true" />
                       Windows 桌面助手（免安装单文件 · 零依赖开箱即用）
                     </div>
                     <p className="text-[11px] text-zinc-300 leading-relaxed">
@@ -799,7 +800,7 @@ export const AutoEntryModal: React.FC<AutoEntryModalProps> = ({
                     </p>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
                     <a
                       href={exeDownloadUrl}
                       download={primaryExeArtifact?.filename || 'HexAramAssistant.exe'}

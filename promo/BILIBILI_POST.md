@@ -14,14 +14,14 @@
 
 和朋友五黑打英雄联盟【极地大乱斗 / 海克斯大乱斗】牧场局，以前每打完一把都要手动分组、算鸡羊牛、手搓 5 位数伤害算牛牛、记跨局把挂、散场还要互转十几笔……干脆写了一套**开源免费、开箱即用**的双端一体化神器！
 
-### 在线入口与一键下载（Windows 10/11 64 位 · 单文件免安装 · 7.76 MB）
+### 在线入口与一键下载（Windows 10/11 64 位 · 单文件免安装 · 7.77 MB）
 - **在线牧场账本（公网多桌扫码联机）**：https://hd.thewzy.com
 - **Windows 桌面助手官网直连（推荐）**：https://hd.thewzy.com/downloads/HexAramAssistant.exe
 - **SHA-256 校验文件**：https://hd.thewzy.com/downloads/HexAramAssistant.exe.sha256
 - **GitHub 开源仓库**：https://github.com/ekko030120/hex-aram-ledger
 - **GitHub 加速镜像 1（ghfast）**：https://ghfast.top/https://github.com/ekko030120/hex-aram-ledger/releases/download/v2.0.0/HexAramAssistant.exe
 - **GitHub 加速镜像 2（gh-proxy）**：https://gh-proxy.com/https://github.com/ekko030120/hex-aram-ledger/releases/download/v2.0.0/HexAramAssistant.exe
-- **v2.0.0 SHA-256**：`eae07f5645f45c69fc9f08ef76a7d333ce6bf28cd7a33b5c3f691cca9b3e6a98`
+- **v2.0.0 SHA-256**：`5fa43ec1f4c494e0160d49f82e005a17753f35af11e359beeaaed9edbb948c3a`
 
 ### 核心亮点
 

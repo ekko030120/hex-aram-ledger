@@ -57,6 +57,7 @@ var (
 	procDrawTextW                  = modUser32.NewProc("DrawTextW")
 	procLoadCursorW                = modUser32.NewProc("LoadCursorW")
 	procGetSystemMetrics           = modUser32.NewProc("GetSystemMetrics")
+	procSystemParametersInfoW      = modUser32.NewProc("SystemParametersInfoW")
 	procScreenToClient             = modUser32.NewProc("ScreenToClient")
 	procGetDC                      = modUser32.NewProc("GetDC")
 	procReleaseDC                  = modUser32.NewProc("ReleaseDC")
@@ -89,6 +90,8 @@ const (
 	swpNoActivate    = 0x0010
 	idcArrow         = 32512
 	smCxScreen       = 0
+	smCyScreen       = 1
+	spiGetWorkArea   = 0x0030
 	srccopy          = 0x00CC0020
 	transparentBk    = 1
 
@@ -97,6 +100,7 @@ const (
 	wmEraseBkgnd   = 0x0014
 	wmNCHitTest    = 0x0084
 	wmLButtonUp    = 0x0202
+	wmDPIChanged   = 0x02E0
 	wmAppRefresh   = 0x8001
 	wmAppShow      = 0x8002
 	wmAppHide      = 0x8003
@@ -223,6 +227,56 @@ func querySystemDPI() int32 {
 	return int32(dpi)
 }
 
+func queryPrimaryWorkArea() rect {
+	var wa rect
+	r1, _, _ := procSystemParametersInfoW.Call(spiGetWorkArea, 0, uintptr(unsafe.Pointer(&wa)), 0)
+	if r1 != 0 && wa.Right > wa.Left && wa.Bottom > wa.Top {
+		return wa
+	}
+	screenW, _, _ := procGetSystemMetrics.Call(smCxScreen)
+	screenH, _, _ := procGetSystemMetrics.Call(smCyScreen)
+	if screenW == 0 {
+		screenW = 1280
+	}
+	if screenH == 0 {
+		screenH = 720
+	}
+	return rect{Left: 0, Top: 0, Right: int32(screenW), Bottom: int32(screenH)}
+}
+
+func computeInitialHUDRect(wa rect, dpi int32) (posX, posY, winW, winH int32) {
+	winW = scalePx(hudBaseWidth, dpi)
+	winH = scalePx(hudBaseHeight, dpi)
+	availW := wa.Right - wa.Left
+	availH := wa.Bottom - wa.Top
+	marginX := scalePx(24, dpi)
+	marginY := scalePx(72, dpi)
+	if availW > 0 && winW > availW-16 {
+		winW = availW - 16
+		if winW < 280 {
+			winW = 280
+		}
+	}
+	if availH > 0 && winH > availH-16 {
+		winH = availH - 16
+		if winH < 180 {
+			winH = 180
+		}
+	}
+	posX = wa.Right - winW - marginX
+	if posX < wa.Left+8 {
+		posX = wa.Left + 8
+	}
+	posY = wa.Top + marginY
+	if posY+winH > wa.Bottom-8 {
+		posY = wa.Bottom - winH - 8
+		if posY < wa.Top+8 {
+			posY = wa.Top + 8
+		}
+	}
+	return posX, posY, winW, winH
+}
+
 func (c *Controller) Start(initiallyVisible bool) {
 	c.mu.Lock()
 	if c.started {
@@ -307,8 +361,8 @@ func (c *Controller) runLoop(initiallyVisible bool) {
 
 	_, _, _ = procSetProcessDPIAware.Call()
 	dpi := querySystemDPI()
-	winW := scalePx(hudBaseWidth, dpi)
-	winH := scalePx(hudBaseHeight, dpi)
+	wa := queryPrimaryWorkArea()
+	posX, posY, winW, winH := computeInitialHUDRect(wa, dpi)
 
 	hInst, _, _ := procGetModuleHandleW.Call(0)
 	cursor, _, _ := procLoadCursorW.Call(0, idcArrow)
@@ -323,13 +377,6 @@ func (c *Controller) runLoop(initiallyVisible bool) {
 		LpszClassName: className,
 	}
 	_, _, _ = procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
-
-	screenW, _, _ := procGetSystemMetrics.Call(smCxScreen)
-	posX := int32(screenW) - winW - scalePx(24, dpi)
-	if posX < 20 {
-		posX = 20
-	}
-	posY := scalePx(72, dpi)
 
 	exStyle := uintptr(wsExTopmost | wsExToolWindow | wsExLayered | wsExNoActivate)
 	hwnd, _, _ := procCreateWindowExW.Call(
@@ -446,6 +493,18 @@ func hudWndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 			paintHUD(hwnd, hdc, st, dpi)
 		}
 		_, _, _ = procEndPaint.Call(hwnd, uintptr(unsafe.Pointer(&ps)))
+		return 0
+	case wmDPIChanged:
+		newDPI := int32(wParam & 0xffff)
+		if newDPI >= 96 && newDPI <= 384 && ctrl != nil {
+			ctrl.mu.Lock()
+			ctrl.dpi = newDPI
+			ctrl.mu.Unlock()
+			newW := scalePx(hudBaseWidth, newDPI)
+			newH := scalePx(hudBaseHeight, newDPI)
+			_, _, _ = procSetWindowPos.Call(hwnd, hwndTopmost, 0, 0, uintptr(newW), uintptr(newH), swpNoMove|swpNoActivate)
+			_, _, _ = procInvalidateRect.Call(hwnd, 0, 0)
+		}
 		return 0
 	case wmDestroy:
 		_, _, _ = procPostQuitMessage.Call(0)

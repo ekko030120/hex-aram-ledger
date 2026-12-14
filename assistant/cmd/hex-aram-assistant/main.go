@@ -102,8 +102,14 @@ func tryHandoffToRunningInstance(rawURI, server, room, pin string, showHUD bool,
 	if err != nil {
 		return false
 	}
+	var pingBody struct {
+		OK      bool   `json:"ok"`
+		App     string `json:"app"`
+		Version string `json:"version"`
+	}
+	_ = json.NewDecoder(io.LimitReader(resp.Body, 4<<10)).Decode(&pingBody)
 	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
+	if resp.StatusCode != http.StatusOK || !pingBody.OK || (pingBody.App != "" && pingBody.App != "HexAramAssistant") || pingBody.Version == "" {
 		return false
 	}
 
@@ -137,6 +143,36 @@ func appProfileDir() string {
 	return filepath.Join(engine.DefaultDataDir(), "app-profile")
 }
 
+// computeAdaptiveWindowSize picks a crisp logical DIP window size that stays comfortably
+// inside the primary monitor's work area across 1366x768, 1080p@150%, 2K, and 4K displays.
+func computeAdaptiveWindowSize(physWorkW, physWorkH, dpi int) (int, int) {
+	if dpi < 96 || dpi > 384 {
+		dpi = 96
+	}
+	if physWorkW <= 0 || physWorkH <= 0 {
+		return 1120, 740
+	}
+	logicalW := physWorkW * 96 / dpi
+	logicalH := physWorkH * 96 / dpi
+
+	targetW := 1120
+	if maxW := logicalW - 36; maxW < targetW {
+		targetW = maxW
+	}
+	if targetW < 640 {
+		targetW = 640
+	}
+
+	targetH := 740
+	if maxH := logicalH - 40; maxH < targetH {
+		targetH = maxH
+	}
+	if targetH < 480 {
+		targetH = 480
+	}
+	return targetW, targetH
+}
+
 func openAppWindow(targetURL string) {
 	if runtime.GOOS != "windows" {
 		return
@@ -144,32 +180,30 @@ func openAppWindow(targetURL string) {
 	profileDir := appProfileDir()
 	_ = os.MkdirAll(profileDir, 0o755)
 
-	edgeCandidates := []string{
-		filepath.Join(os.Getenv("ProgramFiles(x86)"), "Microsoft", "Edge", "Application", "msedge.exe"),
-		filepath.Join(os.Getenv("ProgramFiles"), "Microsoft", "Edge", "Application", "msedge.exe"),
-		filepath.Join(os.Getenv("ProgramFiles"), "Google", "Chrome", "Application", "chrome.exe"),
-		filepath.Join(os.Getenv("ProgramFiles(x86)"), "Google", "Chrome", "Application", "chrome.exe"),
-		filepath.Join(os.Getenv("LocalAppData"), "Google", "Chrome", "Application", "chrome.exe"),
-	}
-	for _, bin := range edgeCandidates {
-		if bin == "" {
-			continue
-		}
+	workW, workH, dpi := queryPrimaryWorkAreaAndDPI()
+	winW, winH := computeAdaptiveWindowSize(workW, workH, dpi)
+
+	for _, bin := range discoverChromiumCandidates() {
 		if _, err := os.Stat(bin); err == nil {
 			args := []string{
 				"--app=" + targetURL,
 				"--user-data-dir=" + profileDir,
-				"--window-size=1120,740",
+				fmt.Sprintf("--window-size=%d,%d", winW, winH),
+				"--no-proxy-server",
 				"--no-first-run",
 				"--no-default-browser-check",
 			}
 			cmd := exec.Command(bin, args...)
 			if err := cmd.Start(); err == nil {
+				go func() { _ = cmd.Wait() }()
 				return
 			}
 		}
 	}
-	_ = exec.Command("rundll32", "url.dll,FileProtocolHandler", targetURL).Start()
+	cmd := exec.Command("rundll32", "url.dll,FileProtocolHandler", targetURL)
+	if err := cmd.Start(); err == nil {
+		go func() { _ = cmd.Wait() }()
+	}
 }
 
 func buildUIQuery(light bool, tab int, backdropMode int) string {
@@ -215,7 +249,7 @@ func buildHandler(ctx context.Context, eng *engine.Engine, actualPort int, cance
 		_, _ = w.Write(data)
 	})
 	mux.HandleFunc("/api/ping", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "pid": os.Getpid(), "version": engine.AppVersion})
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "app": "HexAramAssistant", "pid": os.Getpid(), "version": engine.AppVersion})
 	})
 	mux.HandleFunc("/api/status", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, eng.Snapshot())

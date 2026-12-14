@@ -3,13 +3,23 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-d97757.svg)](LICENSE)
 [![Release](https://img.shields.io/badge/Release-v2.0.0-5bb98c.svg)](https://github.com/ekko030120/hex-aram-ledger/releases/tag/v2.0.0)
 [![Live Web](https://img.shields.io/badge/在线牧场账本-hd.thewzy.com-d8b56c.svg)](https://hd.thewzy.com)
-[![Windows](https://img.shields.io/badge/Windows_64位-7.76_MB_免安装-3b82f6.svg)](https://hd.thewzy.com/downloads/HexAramAssistant.exe)
+[![Windows](https://img.shields.io/badge/Windows_10/11_64位-7.77_MB_免安装-3b82f6.svg)](https://hd.thewzy.com/downloads/HexAramAssistant.exe)
+[![Bilibili](https://img.shields.io/badge/B站实机演示-BV1QzUFzxEwN-fb7299.svg)](https://www.bilibili.com/video/BV1QzUFzxEwN)
 
-专为英雄联盟**极地大乱斗 / 海克斯大乱斗（ARAM）**熟人开黑打造的开源一体化神器：
-- **网页端「海克斯牧场账本」**（[https://hd.thewzy.com](https://hd.thewzy.com)）：完整支持 **鸡 / 羊 / 牛 / 馒头** 牧场单位、**5 位数伤害算牛牛 & `21111` 神龙炸弹**、**跨局把挂大比分**、**中途下桌提前结清**、**Bitmask DP 全局最少次转账**与**公网多桌扫码实时联机**。
-- **Windows 端「三标签自动抓伤害助手」**（`HexAramAssistant.exe`，仅 `7.76 MB` 纯 Go 单文件免安装）：**`对局 / 结算 / 总榜`** 一目了然，支持大厅自动同步、**`2+2+1` 单人双倍**、严格 **`>2/3` 系数投票**、**同刻度双层伤害占比条**、**暗/浅双主题**、**游戏内原生置顶 HUD** 与 **WeGame 免管理员自动抓伤害**，并可一键同步推送至云端牧场账本。
+专为《英雄联盟》**极地大乱斗 / 海克斯大乱斗（ARAM）**熟人开黑打造的开源免费一体化工具：
 
-> **安全与开源声明**：Windows 助手严格仅调用 Riot 官方本机只读接口（LCU + `127.0.0.1:2999`），**零内存读取、零游戏修改、零注入**，全部源码采用 MIT 协议公开可审计。
+- **网页端「海克斯牧场账本」**（[https://hd.thewzy.com](https://hd.thewzy.com) · 适配手机 / 平板 / 电脑 / 微信浏览器）：完整支持 **鸡 / 羊 / 牛 / 馒头** 牧场单位、**5 位数伤害算牛牛 & `21111` 神龙炸弹**、**跨局把挂大比分**、**中途下桌提前结清**、**Bitmask DP 全局最少次转账**与**公网多桌扫码实时联机**。
+- **Windows 端「三标签自动抓伤害助手」**（`HexAramAssistant.exe` · 仅 `7.77 MB` 纯 Go 零依赖单文件免安装）：**`对局 / 结算 / 总榜`** 一目了然，支持大厅自动同步、**`2+2+1` 单人双倍**、严格 **`>2/3` 系数投票**、**同刻度双层伤害占比条**、**暗/浅双主题**、**游戏内原生置顶 HUD** 与 **WeGame 免管理员自动抓伤害**，自动适配各种屏幕分辨率/DPI/代理环境，也可一键推送至云端牧场账本。
+
+> **安全与开源声明**：Windows 助手严格仅调用 Riot 官方本机只读接口（LCU + `127.0.0.1:2999`），**零内存读取、零游戏修改、零注入**，仅静态依赖系统 `kernel32.dll`（无需安装 Python / Node / .NET / WebView2），全部源码基于 MIT 协议公开可审计。
+
+---
+
+## 实机演示视频（B 站 1080p）
+
+[![海克斯大乱斗牧场账本与桌面助手实机演示](promo/bilibili-cover.png)](https://www.bilibili.com/video/BV1QzUFzxEwN)
+
+👉 点击封面或直接观看：[https://www.bilibili.com/video/BV1QzUFzxEwN](https://www.bilibili.com/video/BV1QzUFzxEwN)
 
 ---
 
@@ -17,20 +27,34 @@
 
 | 入口 / 下载线路 | 地址 | 说明 |
 | :--- | :--- | :--- |
-| **在线牧场账本（公网多桌联机）** | [https://hd.thewzy.com](https://hd.thewzy.com) | 电脑/手机浏览器直接打开，扫码建桌实时 SSE 同步 |
-| **Windows 助手官网直连（推荐）** | [HexAramAssistant.exe](https://hd.thewzy.com/downloads/HexAramAssistant.exe) | 华为云高速直连 · **`7.76 MB`**（~7.8 MB）· 免安装双击即用 · [SHA-256 校验](https://hd.thewzy.com/downloads/HexAramAssistant.exe.sha256) |
+| **在线牧场账本（公网多桌联机）** | [https://hd.thewzy.com](https://hd.thewzy.com) | 电脑 / 手机 / 微信打开即用，扫码建桌实时 SSE 同步 |
+| **Windows 助手官网直连（推荐）** | [HexAramAssistant.exe](https://hd.thewzy.com/downloads/HexAramAssistant.exe) | 华为云高速直连 · **`7.77 MB`**（`8,151,040` bytes）· 免安装双击即用 · [SHA-256 校验](https://hd.thewzy.com/downloads/HexAramAssistant.exe.sha256) |
 | **GitHub 加速镜像 1（ghfast）** | [ghfast.top/…/v2.0.0/HexAramAssistant.exe](https://ghfast.top/https://github.com/ekko030120/hex-aram-ledger/releases/download/v2.0.0/HexAramAssistant.exe) | 国内高速加速下载通道 |
 | **GitHub 加速镜像 2（gh-proxy）** | [gh-proxy.com/…/v2.0.0/HexAramAssistant.exe](https://gh-proxy.com/https://github.com/ekko030120/hex-aram-ledger/releases/download/v2.0.0/HexAramAssistant.exe) | 备用国内加速通道 |
 | **GitHub 官方 Release** | [v2.0.0 Release 页面](https://github.com/ekko030120/hex-aram-ledger/releases/tag/v2.0.0) | 原始归档与版本更新日志 |
 
-- **当前版本 (`v2.0.0`) SHA-256**：`eae07f5645f45c69fc9f08ef76a7d333ce6bf28cd7a33b5c3f691cca9b3e6a98`
+- **当前版本 (`v2.0.0`) SHA-256**：`5fa43ec1f4c494e0160d49f82e005a17753f35af11e359beeaaed9edbb948c3a`
 - **PowerShell 校验命令**：`Get-FileHash .\HexAramAssistant.exe -Algorithm SHA256`
+
+---
+
+## 30 秒极速上手指南
+
+### 场景 A：网页端多人联机记账（手机 / 电脑免安装）
+1. 浏览器打开 **[https://hd.thewzy.com](https://hd.thewzy.com)**，点击 **「一键开桌并生成邀请链接」**。
+2. 点击 **「复制邀请」** 或 **「二维码」** 发到微信群，队友用手机或电脑打开即可实时同步上桌。
+3. 每局在 **「记一局」** 填入伤害（支持截图 OCR 识别或桌面助手自动推送），散场切到 **「结算」** 查看 **Bitmask DP 全局最少次转账**，一键复制微信战报或生成战报图。
+
+### 场景 B：Windows 桌面端自动抓伤害（下载双击即用）
+1. 下载 **[HexAramAssistant.exe](https://hd.thewzy.com/downloads/HexAramAssistant.exe)**（任意中文/英文路径均可，无需解压与安装），直接双击启动。
+2. 英雄联盟（国服 WeGame / 外服 Riot 客户端）进大厅后自动同步名单；选择 **`2+2+1`** / **`个人赛`** / **`十人自定义`** 一键抽签锁定，需要调整个人倍率时点击 **「调系数」** 发起严格 `>2/3` 投票。
+3. 对局结束瞬间自动抓取精准对英雄伤害并展示双层占比条与今晚总榜；如需和手机端牧场账本联动，点右上角 **「管理」** 填入云端 6 位房号即可自动推送（不绑定亦可 100% 离线单机使用）。
 
 ---
 
 ## 界面一览
 
-### 1. 海克斯牧场账本（Web 多桌联机 · 鸡/羊/牛/馒头 · 伤害算牛牛 · 最少转账）
+### 1. 海克斯牧场账本（Web 手机/电脑多桌联机 · 鸡/羊/牛/馒头 · 伤害算牛牛 · 最少转账）
 
 | 牧场总账 · 鸡/羊/牛双显 + Bitmask DP 全局最少次转账 + 把挂大比分 | 5 位数伤害算牛牛 (`C(n,5)` & `21111` 神龙炸弹) + 尾数炸金花 |
 | :---: | :---: |
@@ -56,19 +80,21 @@
 
 ### 一、海克斯牧场账本（Web 端 · `https://hd.thewzy.com`）
 
-1. **牧场单位体系（鸡 / 羊 / 牛 / 馒头）**：
+1. **全终端响应式适配（手机 / 平板 / 电脑）**：
+   - 紧凑自适应顶栏与防 iOS 输入框自动放大优化，兼容 Safari / Chrome / Edge 及微信内置浏览器；内置剪贴板降级复制策略，确保手机端与局域网 HTTP 环境一键复制战报/链接可用。
+2. **牧场单位体系（鸡 / 羊 / 牛 / 馒头）**：
    - 内置主播高额桌（`1鸡=100`、`1羊=10鸡`、`1牛=10羊`）、熟人娱乐桌（`1鸡=10`）等预设并支持自定义换算，右上角一键切换 **牧场 / 积分 / 双显** 模式。
    - 底层全链路采用整数分（`AMOUNT_SCALE`）精确运算，实时校验 **100% 严格零和平衡**，杜绝浮点分厘误差。
-2. **5 位数伤害算牛牛 & `21111` 神龙炸弹**：
+3. **5 位数伤害算牛牛 & `21111` 神龙炸弹**：
    - 支持 **4~7 位数伤害自动算牌**：6/7 位伤害自动枚举全部 `C(n, 5)` 组合挑出最强牌型，完整识别 **豹子+五小（五条 20×）**、**五小加炸（`21111` 神龙炸弹 15×）**、**炸弹牛**、**顺子牛**、**牛牛** 等牌型。
    - 支持「`0=10` 扑克口径」与「`0=0` 纯数字口径」、两两通比 `C(N,2)` / 庄闲制 / 最大通吃自由切换；附带 **伤害尾数炸金花**（末 3 位豹子/顺子/对子）与 **虚拟拼手气拆包模拟器**。
-3. **全套海克斯开黑玩法 & 跨局把挂**：
+4. **全套海克斯开黑玩法 & 跨局把挂**：
    - 主盘支持 **4 抓 1 拼手气**、**保三 / 2 抓 2**、**212 楼层分组（3F 单人双倍）**、**10 人自定义 5v5**、**战犯 / 卧底** 与 **仅副盘**；支持输局 ×2、五杀赏金、禁炸海克斯违约罚款、观战买马与「主盘作废 · 把挂照结」。
    - **跨局把挂大比分**：自动记录宿敌 1v1 伤害/KDA/经济把挂大比分，独立入账不断档。
-4. **中途下桌结清 & Bitmask DP 全局最少次转账**：
+5. **中途下桌结清 & Bitmask DP 全局最少次转账**：
    - 有人中途先走？点击右侧 **「提前结清」** 自动结清离场并标记已下桌，余下车友继续开黑无缝衔接。
    - 局末采用 **精确状态压缩动态规划（Exact Bitmask DP）** 将多方应收应付化简为全局最少转账笔数，支持 **一键复制微信战报** 与 **生成高清结算战报图**。
-5. **公网多桌联机 & 扫码实时同步**：
+6. **公网多桌联机 & 扫码实时同步**：
    - 建桌即生成 6 位房号与二维码，异地好友扫码入座或观战；基于 SSE 实时推送 + 心跳保活，支持 PIN 编辑口令与结算封账只读归档。
 
 ### 二、极简三标签 Windows 桌面助手（`HexAramAssistant.exe`）
@@ -80,9 +106,11 @@
 2. **公平透明的个人系数投票（严格 `>2/3`）**：
    - `1.00×` ~ `5.00×` 整数百分位精确运算；非阻塞底部抽屉支持滑块、快捷预设与单人双倍综合倍率实时预览。
    - 门槛 `needed = floor(voters * 2 / 3) + 1`：房主自动赞成、非房主当事人自动回避、赞成上限不足 `>2/3` 时**提前自动否决**。
-3. **高颜值双主题与三级客户端原画背景**：
-   - **暖炭灰暗色 (`#262624` + `#D97757`)** 与 **暖羊皮纸浅色 (`#FAF9F5`)** 一键切换，窗口标题栏自动同步主题色。
-   - 自动读取本机客户端个人资料背景原画，支持 **`柔和氛围` / `清晰原画` / `纯色极简`** 三档调节。
+3. **跨机器 / 多屏 / 高分屏 / 代理环境全面适配**：
+   - **零运行库依赖**：纯 Go 静态编译（`CGO_ENABLED=0`，仅静态链接 `kernel32.dll`），自动探测本机 Edge / Chrome / Brave（含注册表自定义安装盘路径）并以独立应用窗口打开，未装 Chromium 时平滑回退系统默认浏览器。
+   - **屏幕与 DPI 自适应**：启动时根据主屏工作区与 DPI 自动计算不遮挡任务栏的窗口尺寸；顶栏与抽屉支持窄屏/分屏自适应；原生 Win32 置顶 HUD 支持 `PerMonitorV2` 与 `WM_DPICHANGED` 跨屏平滑缩放。
+   - **代理与加速器隔离**：本机 UI 窗口与 LCU / LiveClient 回环接口强制绕过系统代理，无视 Clash / v2rayN / 游戏加速器或残留失效代理；云端推送遵循 Windows `ProxyOverride` 并在代理异常时自动直连兜底。
+   - **中文路径与单实例保护**：支持任意中文/空格路径与中文 Windows 用户名；重复双击自动唤起已有实例不重复占端口。
 4. **管理抽屉进阶能力（主界面零干扰）**：
    - **原生 Win32 置顶悬浮窗 (HUD)**：无边框游戏角落实时查看选人楼层与赛后伤害。
    - **三禁海克斯自动检出**：赛后自动检出 `1025 俯冲轰炸`、`1310 小丑学院`、`2032 鲨鱼诱饵` 并高亮提示。
@@ -93,7 +121,7 @@
 
 ## 命令行快速体验（无需打开 LOL 客户端）
 
-下载 `HexAramAssistant.exe` 后，即使未启动英雄联盟客户端也能立即体验完整三标签交互、投票与双层伤害对比：
+下载 `HexAramAssistant.exe` 后，即使未启动英雄联盟客户端也能立即体验完整三标签交互、投票与双层伤害对比（也可以直接在主界面右上角「管理」抽屉点击示例按钮）：
 
 ```powershell
 # 5 人 2+2+1 完整示例（含 4 局历史与单人双倍反超结算）
@@ -109,11 +137,41 @@
 
 ---
 
+## 常见问题（FAQ）
+
+<details>
+<summary><strong>1. Windows 弹出「Windows 已保护你的电脑（SmartScreen）」怎么办？</strong></summary>
+
+本工具为个人免费开源项目，未购买商业 EV 代码签名证书，首次运行新版本 `.exe` 时 Windows Defender SmartScreen 可能会提示「未知发布者」。
+- 你可以点击 **「更多信息」→「仍要运行」** 放行；
+- 也可以使用 PowerShell 执行 `Get-FileHash .\HexAramAssistant.exe -Algorithm SHA256` 核对上方官方 SHA-256，或直接按下方说明从源码自行编译。
+</details>
+
+<details>
+<summary><strong>2. 国服 WeGame 启动游戏时提示需要管理员权限？</strong></summary>
+
+助手默认优先通过只读日志与本地 `lockfile` 免管理员直连 WeGame；仅当 WeGame 以高权限运行且 `lockfile` 为空/不可读时，顶栏会弹出黄色提示条，点击 **「管理员重启」** 并在系统 UAC 窗口点「是」即可恢复自动同步。
+</details>
+
+<details>
+<summary><strong>3. 开了梯子 / Clash / v2rayN / 游戏加速器会不会连不上？</strong></summary>
+
+不会。桌面助手的本地控制窗口与 LOL 本机接口（LCU + `127.0.0.1:2999`）均强制直连本机回环并禁用代理；向 `https://hd.thewzy.com` 推送云端战绩时会自动遵守系统 `ProxyOverride` 并在失效代理下自动切换直连重试。
+</details>
+
+<details>
+<summary><strong>4. 为什么游戏内原生置顶 HUD 没显示在游戏画面上方？</strong></summary>
+
+请将《英雄联盟》游戏内「视频 → 窗口模式」设为 **「无边框」**（独占全屏模式会遮挡所有系统级置顶悬浮窗）。拖动 HUD 任意空白处即可自由调整角落位置。
+</details>
+
+---
+
 ## 目录结构
 
 ```text
 hex-aram-ledger/
-├── assistant/          # Windows 纯 Go 桌面助手 (LCU/LiveClient 只读发现 + 原生 Win32 WebView2 + 置顶 HUD)
+├── assistant/          # Windows 纯 Go 零依赖桌面助手 (LCU/LiveClient 只读发现 + 独立应用窗口 + 原生 Win32 置顶 HUD)
 ├── src/                # React + TypeScript + Tailwind 网页端海克斯牧场账本 (牛牛/把挂/Bitmask DP/SSE)
 ├── server/             # 零依赖 Node.js 多桌云端同步后端 (REST + SSE + 原子 JSON 持久化)
 ├── companion/          # 轻量 Python LCU 伴侣脚本与单元测试

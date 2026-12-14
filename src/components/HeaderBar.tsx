@@ -209,7 +209,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
             <a
               href={desktopExeHref}
               download={desktopExe?.filename || 'HexAramAssistant.exe'}
-              className="inline-flex items-center gap-1.5 px-2.5 min-h-[32px] rounded-lg text-xs font-semibold border border-[#d8b56c]/40 bg-[#d8b56c]/14 text-[#f5e3b3] hover:bg-[#d8b56c]/24 transition-colors"
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 min-h-[32px] rounded-lg text-xs font-semibold border border-[#d8b56c]/40 bg-[#d8b56c]/14 text-[#f5e3b3] hover:bg-[#d8b56c]/24 transition-colors"
               title={
                 desktopExe
                   ? `下载 Windows 桌面助手 (${desktopExeSizeMb} · SHA-256: ${desktopExe.sha256.slice(0, 12)})`

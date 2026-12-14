@@ -39,6 +39,7 @@ import {
   SettlementPayment,
 } from '../engine/types';
 import { TableStatus } from '../sync/types';
+import { copyTextToClipboard } from '../utils/clipboard';
 import { AmountBadge } from './AmountBadge';
 
 interface LedgerSettlementTabProps {
@@ -162,12 +163,12 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
   }, [checkoutTargetId, showCardModal]);
 
   const handleCopyReport = async () => {
-    try {
-      await navigator.clipboard.writeText(reportText);
+    const ok = await copyTextToClipboard(reportText);
+    if (ok) {
       setCopiedReport(true);
       setCopyFallbackHint(false);
       setTimeout(() => setCopiedReport(false), 2500);
-    } catch {
+    } else {
       setShowReportPreview(true);
       setCopyFallbackHint(true);
     }
