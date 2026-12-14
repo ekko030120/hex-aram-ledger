@@ -3,13 +3,13 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-d97757.svg)](LICENSE)
 [![Release](https://img.shields.io/badge/Release-v2.0.0-5bb98c.svg)](https://github.com/ekko030120/hex-aram-ledger/releases/tag/v2.0.0)
 [![Live Web](https://img.shields.io/badge/在线牧场账本-hd.thewzy.com-d8b56c.svg)](https://hd.thewzy.com)
-[![Windows](https://img.shields.io/badge/Windows_10/11_64位-7.77_MB_免安装-3b82f6.svg)](https://hd.thewzy.com/downloads/HexAramAssistant.exe)
+[![Windows](https://img.shields.io/badge/Windows_10/11_64位-7.78_MB_免安装-3b82f6.svg)](https://hd.thewzy.com/downloads/HexAramAssistant.exe)
 [![Bilibili](https://img.shields.io/badge/B站实机演示-BV1QzUFzxEwN-fb7299.svg)](https://www.bilibili.com/video/BV1QzUFzxEwN)
 
 专为《英雄联盟》**极地大乱斗 / 海克斯大乱斗（ARAM）**熟人开黑打造的开源免费一体化工具：
 
 - **网页端「海克斯牧场账本」**（[https://hd.thewzy.com](https://hd.thewzy.com) · 适配手机 / 平板 / 电脑 / 微信浏览器）：完整支持 **鸡 / 羊 / 牛 / 馒头** 牧场单位、**5 位数伤害算牛牛 & `21111` 神龙炸弹**、**跨局把挂大比分**、**中途下桌提前结清**、**Bitmask DP 全局最少次转账**与**公网多桌扫码实时联机**。
-- **Windows 端「三标签自动抓伤害助手」**（`HexAramAssistant.exe` · 仅 `7.77 MB` 纯 Go 零依赖单文件免安装）：**`对局 / 结算 / 总榜`** 一目了然，支持大厅自动同步、**`2+2+1` 单人双倍**、严格 **`>2/3` 系数投票**、**同刻度双层伤害占比条**、**暗/浅双主题**、**游戏内原生置顶 HUD** 与 **WeGame 免管理员自动抓伤害**，自动适配各种屏幕分辨率/DPI/代理环境，也可一键推送至云端牧场账本。
+- **Windows 端「三标签自动抓伤害助手」**（`HexAramAssistant.exe` · 仅 `7.78 MB` 纯 Go 零依赖单文件免安装）：**`对局 / 结算 / 总榜`** 一目了然，支持大厅自动同步、**`2+2+1` 单人双倍**、严格 **`>2/3` 系数投票**、**同刻度双层伤害占比条**、**暗/浅双主题**、**游戏内原生置顶 HUD** 与 **WeGame 免管理员自动抓伤害**，自动适配各种屏幕分辨率/DPI/代理环境，也可一键推送至云端牧场账本。
 
 > **安全与开源声明**：Windows 助手严格仅调用 Riot 官方本机只读接口（LCU + `127.0.0.1:2999`），**零内存读取、零游戏修改、零注入**，仅静态依赖系统 `kernel32.dll`（无需安装 Python / Node / .NET / WebView2），全部源码基于 MIT 协议公开可审计。
 
@@ -28,12 +28,12 @@
 | 入口 / 下载线路 | 地址 | 说明 |
 | :--- | :--- | :--- |
 | **在线牧场账本（公网多桌联机）** | [https://hd.thewzy.com](https://hd.thewzy.com) | 电脑 / 手机 / 微信打开即用，扫码建桌实时 SSE 同步 |
-| **Windows 助手官网直连（推荐）** | [HexAramAssistant.exe](https://hd.thewzy.com/downloads/HexAramAssistant.exe) | 华为云高速直连 · **`7.77 MB`**（`8,151,040` bytes）· 免安装双击即用 · [SHA-256 校验](https://hd.thewzy.com/downloads/HexAramAssistant.exe.sha256) |
+| **Windows 助手官网直连（推荐）** | [HexAramAssistant.exe](https://hd.thewzy.com/downloads/HexAramAssistant.exe) | 华为云高速直连 · **`7.78 MB`**（`8,160,768` bytes）· 免安装双击即用 · [SHA-256 校验](https://hd.thewzy.com/downloads/HexAramAssistant.exe.sha256) |
 | **GitHub 加速镜像 1（ghfast）** | [ghfast.top/…/v2.0.0/HexAramAssistant.exe](https://ghfast.top/https://github.com/ekko030120/hex-aram-ledger/releases/download/v2.0.0/HexAramAssistant.exe) | 国内高速加速下载通道 |
 | **GitHub 加速镜像 2（gh-proxy）** | [gh-proxy.com/…/v2.0.0/HexAramAssistant.exe](https://gh-proxy.com/https://github.com/ekko030120/hex-aram-ledger/releases/download/v2.0.0/HexAramAssistant.exe) | 备用国内加速通道 |
 | **GitHub 官方 Release** | [v2.0.0 Release 页面](https://github.com/ekko030120/hex-aram-ledger/releases/tag/v2.0.0) | 原始归档与版本更新日志 |
 
-- **当前版本 (`v2.0.0`) SHA-256**：`5fa43ec1f4c494e0160d49f82e005a17753f35af11e359beeaaed9edbb948c3a`
+- **当前版本 (`v2.0.0`) SHA-256**：`a562ddcfe57c20dc2e35c605a30e781b4452a21e45c397a32e2ef84aa6d1ce6c`
 - **PowerShell 校验命令**：`Get-FileHash .\HexAramAssistant.exe -Algorithm SHA256`
 
 ---
@@ -109,8 +109,8 @@
 3. **跨机器 / 多屏 / 高分屏 / 代理环境全面适配**：
    - **零运行库依赖**：纯 Go 静态编译（`CGO_ENABLED=0`，仅静态链接 `kernel32.dll`），自动探测本机 Edge / Chrome / Brave（含注册表自定义安装盘路径）并以独立应用窗口打开，未装 Chromium 时平滑回退系统默认浏览器。
    - **屏幕与 DPI 自适应**：启动时根据主屏工作区与 DPI 自动计算不遮挡任务栏的窗口尺寸；顶栏与抽屉支持窄屏/分屏自适应；原生 Win32 置顶 HUD 支持 `PerMonitorV2` 与 `WM_DPICHANGED` 跨屏平滑缩放。
-   - **代理与加速器隔离**：本机 UI 窗口与 LCU / LiveClient 回环接口强制绕过系统代理，无视 Clash / v2rayN / 游戏加速器或残留失效代理；云端推送遵循 Windows `ProxyOverride` 并在代理异常时自动直连兜底。
-   - **中文路径与单实例保护**：支持任意中文/空格路径与中文 Windows 用户名；重复双击自动唤起已有实例不重复占端口。
+   - **代理与加速器隔离**：本机 UI 窗口与 LCU / LiveClient 回环接口强制绕过系统代理，无视 Clash / v2rayN / 游戏加速器或残留失效代理；云端推送完整解析超长 Windows `ProxyOverride` 规则并支持 HTTP/SOCKS5 系统代理，遇失效/黑洞代理时快速直连兜底。
+   - **WeGame / Riot 文件锁与中文路径兼容**：通过 Windows 原生 `FILE_SHARE_DELETE` 共享读取 `lockfile` 与活跃日志（避免 `ERROR_SHARING_VIOLATION`），支持任意中文/空格路径与中文 Windows 用户名；重复双击自动唤起已有实例不重复占端口。
 4. **管理抽屉进阶能力（主界面零干扰）**：
    - **原生 Win32 置顶悬浮窗 (HUD)**：无边框游戏角落实时查看选人楼层与赛后伤害。
    - **三禁海克斯自动检出**：赛后自动检出 `1025 俯冲轰炸`、`1310 小丑学院`、`2032 鲨鱼诱饵` 并高亮提示。

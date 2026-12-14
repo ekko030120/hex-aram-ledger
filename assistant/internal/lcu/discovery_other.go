@@ -2,7 +2,18 @@
 
 package lcu
 
-import "errors"
+import (
+	"errors"
+	"os"
+)
+
+func readFileSharedPlatform(path string) ([]byte, error) {
+	return os.ReadFile(path)
+}
+
+func readFileHeadSharedPlatform(path string, maxBytes int) ([]byte, error) {
+	return readFileHeadDefault(path, maxBytes)
+}
 
 func IsCurrentProcessElevated() bool {
 	return false

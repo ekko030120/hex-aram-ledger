@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -134,18 +135,37 @@ type RoomSummary struct {
 // Client pushes live telemetry and exact post-game match stats to the sync server.
 type Client struct {
 	remoteHTTP   *http.Client
+	directHTTP   *http.Client
 	loopbackHTTP *http.Client
 }
 
 // NewClient constructs a cloud sync HTTP client.
-// Remote HTTPS targets honor env proxy + Windows WinINET system proxy (with direct fallback),
-// while loopback targets strictly force Proxy: nil so VPN/Clash never intercepts localhost.
+// Remote HTTPS targets honor env proxy + Windows WinINET system proxy (with fast dial/TLS
+// timeouts and direct fallback), while loopback targets strictly force Proxy: nil.
 func NewClient() *Client {
 	return &Client{
 		remoteHTTP: &http.Client{
-			Timeout: 10 * time.Second,
+			Timeout: 8 * time.Second,
 			Transport: &http.Transport{
 				Proxy: resolveRemoteProxy,
+				DialContext: (&net.Dialer{
+					Timeout:   3 * time.Second,
+					KeepAlive: 30 * time.Second,
+				}).DialContext,
+				TLSHandshakeTimeout:   4 * time.Second,
+				ResponseHeaderTimeout: 6 * time.Second,
+			},
+		},
+		directHTTP: &http.Client{
+			Timeout: 10 * time.Second,
+			Transport: &http.Transport{
+				Proxy: nil,
+				DialContext: (&net.Dialer{
+					Timeout:   4 * time.Second,
+					KeepAlive: 30 * time.Second,
+				}).DialContext,
+				TLSHandshakeTimeout:   6 * time.Second,
+				ResponseHeaderTimeout: 8 * time.Second,
 			},
 		},
 		loopbackHTTP: &http.Client{
@@ -187,9 +207,13 @@ func (c *Client) doRequest(ctx context.Context, serverURL, method, endpoint stri
 	}
 	resp, err := c.remoteHTTP.Do(req)
 	if err != nil && ctx.Err() == nil {
-		// If a stale Windows system proxy caused a transport failure, retry once directly
+		// If a stale/blackholed Windows system proxy caused a transport failure, retry once directly
 		if directReq, rErr := makeReq(); rErr == nil {
-			if directResp, dErr := c.loopbackHTTP.Do(directReq); dErr == nil {
+			directClient := c.directHTTP
+			if directClient == nil {
+				directClient = c.loopbackHTTP
+			}
+			if directResp, dErr := directClient.Do(directReq); dErr == nil {
 				return directResp, nil
 			}
 		}

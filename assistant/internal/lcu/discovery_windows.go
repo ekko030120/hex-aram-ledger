@@ -25,6 +25,7 @@ var (
 	procProcess32FirstW            = modKernel32.NewProc("Process32FirstW")
 	procProcess32NextW             = modKernel32.NewProc("Process32NextW")
 	procQueryFullProcessImageNameW = modKernel32.NewProc("QueryFullProcessImageNameW")
+	procExpandEnvironmentStringsW  = modKernel32.NewProc("ExpandEnvironmentStringsW")
 	procOpenProcessToken           = modAdvapi32.NewProc("OpenProcessToken")
 	procGetTokenInformation        = modAdvapi32.NewProc("GetTokenInformation")
 	procRegOpenKeyExW              = modAdvapi32.NewProc("RegOpenKeyExW")
@@ -199,7 +200,100 @@ func readRegistryStringValue(root uintptr, subKey, valueName string) string {
 	if r1 != 0 || size < 2 || (valType != regSZ && valType != regExpandSZ) {
 		return ""
 	}
-	return strings.TrimSpace(syscall.UTF16ToString(buf[:size/2]))
+	val := strings.TrimSpace(syscall.UTF16ToString(buf[:size/2]))
+	if valType == regExpandSZ && strings.Contains(val, "%") {
+		val = expandWindowsEnvString(val)
+	}
+	return val
+}
+
+func expandWindowsEnvString(raw string) string {
+	if raw == "" || !strings.Contains(raw, "%") {
+		return raw
+	}
+	srcPtr, err := syscall.UTF16PtrFromString(raw)
+	if err != nil {
+		return raw
+	}
+	buf := make([]uint16, 1024)
+	n, _, _ := procExpandEnvironmentStringsW.Call(
+		uintptr(unsafe.Pointer(srcPtr)),
+		uintptr(unsafe.Pointer(&buf[0])),
+		uintptr(len(buf)),
+	)
+	if n == 0 {
+		return raw
+	}
+	if int(n) > len(buf) && n <= 32768 {
+		buf = make([]uint16, n)
+		n, _, _ = procExpandEnvironmentStringsW.Call(
+			uintptr(unsafe.Pointer(srcPtr)),
+			uintptr(unsafe.Pointer(&buf[0])),
+			uintptr(len(buf)),
+		)
+	}
+	if n == 0 || int(n) > len(buf) {
+		return raw
+	}
+	return strings.TrimSpace(syscall.UTF16ToString(buf[:n]))
+}
+
+// readFileHeadSharedPlatform opens path with FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE.
+// Go's stdlib os.Open / os.ReadFile omits FILE_SHARE_DELETE on Windows, causing ERROR_SHARING_VIOLATION
+// when LeagueClient.exe holds lockfile with FILE_FLAG_DELETE_ON_CLOSE or rotates active logs.
+func readFileHeadSharedPlatform(path string, maxBytes int) ([]byte, error) {
+	if maxBytes <= 0 {
+		maxBytes = 1 << 20
+	}
+	pathPtr, err := syscall.UTF16PtrFromString(path)
+	if err != nil {
+		return nil, err
+	}
+	const shareAll = syscall.FILE_SHARE_READ | syscall.FILE_SHARE_WRITE | syscall.FILE_SHARE_DELETE
+	h, err := syscall.CreateFile(
+		pathPtr,
+		syscall.GENERIC_READ,
+		shareAll,
+		nil,
+		syscall.OPEN_EXISTING,
+		syscall.FILE_ATTRIBUTE_NORMAL,
+		0,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer syscall.CloseHandle(h)
+
+	var out bytes.Buffer
+	chunkSize := 4096
+	if maxBytes < chunkSize {
+		chunkSize = maxBytes
+	}
+	chunk := make([]byte, chunkSize)
+	for out.Len() < maxBytes {
+		rem := maxBytes - out.Len()
+		if rem < len(chunk) {
+			chunk = chunk[:rem]
+		}
+		n, rErr := syscall.Read(h, chunk)
+		if n > 0 {
+			out.Write(chunk[:n])
+		}
+		if rErr != nil {
+			if out.Len() > 0 {
+				break
+			}
+			return nil, rErr
+		}
+		if n == 0 {
+			break
+		}
+	}
+	return out.Bytes(), nil
+}
+
+func readFileSharedPlatform(path string) ([]byte, error) {
+	return readFileHeadSharedPlatform(path, 4<<20)
 }
 
 // discoverInstallDirsPlatform locates LoL install directories via Tencent Windows Registry
@@ -229,6 +323,8 @@ func discoverInstallDirsPlatform() []string {
 		{hkeyCurrentUser, `Software\Tencent\LOL`, "InstallDir"},
 		{hkeyLocalMachine, `SOFTWARE\WOW6432Node\Tencent\LOL`, "InstallPath"},
 		{hkeyLocalMachine, `SOFTWARE\Tencent\LOL`, "InstallPath"},
+		{hkeyLocalMachine, `SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\英雄联盟`, "InstallLocation"},
+		{hkeyLocalMachine, `SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\英雄联盟`, "InstallLocation"},
 	}
 	for _, rc := range regChecks {
 		if p := readRegistryStringValue(rc.root, rc.key, rc.val); p != "" {

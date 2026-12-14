@@ -418,14 +418,14 @@ export const AutoEntryModal: React.FC<AutoEntryModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-3 sm:p-5 overflow-y-auto overscroll-contain"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-2.5 sm:p-5 overscroll-contain"
       role="dialog"
       aria-modal="true"
       aria-label="自动录数扩展：截图 OCR 识别与 LCU 客户端推数"
     >
-      <div className="w-full max-w-5xl rounded-2xl surface-card border-[#d8b56c]/30 shadow-2xl overflow-hidden my-auto">
+      <div className="w-full max-w-5xl max-h-[calc(100dvh-1.25rem)] sm:max-h-[90dvh] flex flex-col rounded-2xl surface-card border-[#d8b56c]/30 shadow-2xl overflow-hidden">
         {/* Header */}
-        <div className="px-5 py-4 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-3 bg-[#11131a]/95">
+        <div className="shrink-0 px-4 sm:px-5 py-3.5 sm:py-4 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 bg-[#11131a]/95">
           <div className="flex items-center gap-2.5">
             <Sparkles className="w-5 h-5 text-[#e5c886]" aria-hidden="true" />
             <div>
@@ -480,7 +480,7 @@ export const AutoEntryModal: React.FC<AutoEntryModalProps> = ({
           </div>
         </div>
 
-        <div className="p-5 space-y-4 max-h-[82vh] overflow-y-auto text-xs">
+        <div className="flex-1 min-h-0 p-4 sm:p-5 space-y-4 overflow-y-auto overscroll-contain text-xs">
           {errorMsg && (
             <div className="px-3.5 py-2.5 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-200 flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0" />

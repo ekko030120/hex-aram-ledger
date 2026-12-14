@@ -79,6 +79,10 @@ func withLocalSecurityGuard(next http.Handler, actualPort int) http.Handler {
 	})
 }
 
+func isMatchingAssistantPing(statusCode int, ok bool, app, version string) bool {
+	return statusCode == http.StatusOK && ok && app == "HexAramAssistant" && strings.TrimSpace(version) != ""
+}
+
 func tryHandoffToRunningInstance(rawURI, server, room, pin string, showHUD bool, querySuffix string) bool {
 	raw, err := os.ReadFile(runtimeMetaPath())
 	if err != nil {
@@ -109,7 +113,7 @@ func tryHandoffToRunningInstance(rawURI, server, room, pin string, showHUD bool,
 	}
 	_ = json.NewDecoder(io.LimitReader(resp.Body, 4<<10)).Decode(&pingBody)
 	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || !pingBody.OK || (pingBody.App != "" && pingBody.App != "HexAramAssistant") || pingBody.Version == "" {
+	if !isMatchingAssistantPing(resp.StatusCode, pingBody.OK, pingBody.App, pingBody.Version) {
 		return false
 	}
 
@@ -162,6 +166,12 @@ func computeAdaptiveWindowSize(physWorkW, physWorkH, dpi int) (int, int) {
 	if targetW < 640 {
 		targetW = 640
 	}
+	if logicalW > 0 && targetW > logicalW-16 {
+		targetW = logicalW - 16
+		if targetW < 360 {
+			targetW = 360
+		}
+	}
 
 	targetH := 740
 	if maxH := logicalH - 40; maxH < targetH {
@@ -169,6 +179,12 @@ func computeAdaptiveWindowSize(physWorkW, physWorkH, dpi int) (int, int) {
 	}
 	if targetH < 480 {
 		targetH = 480
+	}
+	if logicalH > 0 && targetH > logicalH-16 {
+		targetH = logicalH - 16
+		if targetH < 320 {
+			targetH = 320
+		}
 	}
 	return targetW, targetH
 }

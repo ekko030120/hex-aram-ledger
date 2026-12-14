@@ -41,6 +41,14 @@ func TestHUDFormattingDPIAndWindowLifecycle(t *testing.T) {
 	if x2 < 8 || y2 < 48 || x2+w2 > 1024 || y2+h2 > 600 {
 		t.Fatalf("HUD rect exceeded small high-DPI work area: (%d,%d %dx%d)", x2, y2, w2, h2)
 	}
+	// Verify WM_DPICHANGED honors Windows PerMonitorV2 suggested origin instead of SWP_NOMOVE
+	dx, dy, dw, dh, hasPos := computeDPIChangedHUDRect(&rect{Left: 2000, Top: 120, Right: 2600, Bottom: 500}, 144)
+	if !hasPos || dx != 2000 || dy != 120 || dw != scalePx(hudBaseWidth, 144) || dh != scalePx(hudBaseHeight, 144) {
+		t.Fatalf("unexpected WM_DPICHANGED rect: (%d,%d %dx%d hasPos=%v)", dx, dy, dw, dh, hasPos)
+	}
+	if _, _, _, _, ok := computeDPIChangedHUDRect(nil, 120); ok {
+		t.Fatal("expected hasPos=false when WM_DPICHANGED suggested rect is nil")
+	}
 
 	// Real Win32 HUD lifecycle smoke test (hidden start -> state update -> show -> hide -> clean close)
 	ctrl := NewController()

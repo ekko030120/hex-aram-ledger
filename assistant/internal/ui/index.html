@@ -316,7 +316,8 @@
       display: none;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
+      flex-wrap: wrap;
+      gap: 10px 12px;
       padding: 10px 16px;
       border-radius: 12px;
       background: var(--warn-soft);
@@ -2517,18 +2518,28 @@
           return;
         }
       } catch {}
+      let ta = null;
       try {
-        const ta = document.createElement('textarea');
+        ta = document.createElement('textarea');
         ta.value = txt;
+        ta.setAttribute('readonly', '');
         ta.style.position = 'fixed';
+        ta.style.top = '0';
+        ta.style.left = '0';
+        ta.style.width = '1px';
+        ta.style.height = '1px';
         ta.style.opacity = '0';
         document.body.appendChild(ta);
+        ta.focus();
         ta.select();
-        document.execCommand('copy');
-        ta.remove();
+        ta.setSelectionRange(0, txt.length);
+        const ok = document.execCommand('copy');
+        if (!ok) throw new Error('execCommand copy returned false');
         showToast(okMsg);
       } catch {
         showToast('复制失败，请检查系统剪贴板权限');
+      } finally {
+        if (ta) ta.remove();
       }
     }
 

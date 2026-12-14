@@ -35,6 +35,7 @@ var (
 	modKernel32 = syscall.NewLazyDLL("kernel32.dll")
 
 	procGetModuleHandleW           = modKernel32.NewProc("GetModuleHandleW")
+	procRtlMoveMemory              = modKernel32.NewProc("RtlMoveMemory")
 	procSetProcessDPIAware         = modUser32.NewProc("SetProcessDPIAware")
 	procRegisterClassExW           = modUser32.NewProc("RegisterClassExW")
 	procCreateWindowExW            = modUser32.NewProc("CreateWindowExW")
@@ -277,6 +278,15 @@ func computeInitialHUDRect(wa rect, dpi int32) (posX, posY, winW, winH int32) {
 	return posX, posY, winW, winH
 }
 
+func computeDPIChangedHUDRect(suggested *rect, newDPI int32) (x, y, w, h int32, hasPos bool) {
+	w = scalePx(hudBaseWidth, newDPI)
+	h = scalePx(hudBaseHeight, newDPI)
+	if suggested != nil {
+		return suggested.Left, suggested.Top, w, h, true
+	}
+	return 0, 0, w, h, false
+}
+
 func (c *Controller) Start(initiallyVisible bool) {
 	c.mu.Lock()
 	if c.started {
@@ -500,9 +510,18 @@ func hudWndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 			ctrl.mu.Lock()
 			ctrl.dpi = newDPI
 			ctrl.mu.Unlock()
-			newW := scalePx(hudBaseWidth, newDPI)
-			newH := scalePx(hudBaseHeight, newDPI)
-			_, _, _ = procSetWindowPos.Call(hwnd, hwndTopmost, 0, 0, uintptr(newW), uintptr(newH), swpNoMove|swpNoActivate)
+			var suggested *rect
+			if lParam != 0 {
+				var rcSuggested rect
+				_, _, _ = procRtlMoveMemory.Call(uintptr(unsafe.Pointer(&rcSuggested)), lParam, unsafe.Sizeof(rcSuggested))
+				suggested = &rcSuggested
+			}
+			newX, newY, newW, newH, hasPos := computeDPIChangedHUDRect(suggested, newDPI)
+			flags := uintptr(swpNoActivate)
+			if !hasPos {
+				flags |= swpNoMove
+			}
+			_, _, _ = procSetWindowPos.Call(hwnd, hwndTopmost, uintptr(newX), uintptr(newY), uintptr(newW), uintptr(newH), flags)
 			_, _, _ = procInvalidateRect.Call(hwnd, 0, 0)
 		}
 		return 0

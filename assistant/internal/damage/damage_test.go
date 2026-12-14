@@ -550,3 +550,32 @@ func TestDemoModeExitPreservesPersistedHistoryAndFactorsAndPUUIDBannedAugments(t
 		}
 	}
 }
+
+func TestFormatLeaderboardTextOmitsEmptyChampionBullet(t *testing.T) {
+	txtNoChamp := formatLeaderboardText(LeaderboardSummary{
+		ValidRounds: 1,
+		HighestSingle: &HighestDamageRecord{
+			PlayerName:   "1楼房主",
+			ChampionName: "",
+			RawDamage:    50000,
+		},
+	})
+	if strings.Contains(txtNoChamp, "（ · ") {
+		t.Fatalf("expected no stray bullet when ChampionName is empty, got %q", txtNoChamp)
+	}
+	if !strings.Contains(txtNoChamp, "1楼房主（50,000）") {
+		t.Fatalf("expected clean formatting without champion name, got %q", txtNoChamp)
+	}
+
+	txtWithChamp := formatLeaderboardText(LeaderboardSummary{
+		ValidRounds: 1,
+		HighestSingle: &HighestDamageRecord{
+			PlayerName:   "炫神",
+			ChampionName: "杰斯",
+			RawDamage:    58420,
+		},
+	})
+	if !strings.Contains(txtWithChamp, "炫神（杰斯 · 58,420）") {
+		t.Fatalf("expected champion name + bullet when present, got %q", txtWithChamp)
+	}
+}

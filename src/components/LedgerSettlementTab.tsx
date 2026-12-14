@@ -793,12 +793,12 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
       {/* MID-GAME CHECKOUT MODAL */}
       {checkoutTargetId && (
         <div
-          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 overscroll-contain"
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overscroll-contain"
           role="dialog"
           aria-modal="true"
           aria-label="中途下桌单人结清"
         >
-          <div className="w-full max-w-md rounded-2xl surface-card border-[#d8b56c]/35 p-5 space-y-4">
+          <div className="w-full max-w-md max-h-[calc(100dvh-1.5rem)] sm:max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl surface-card border-[#d8b56c]/35 p-4 sm:p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-semibold text-[#f5efe0]">
                 提前结清 · {nameOf(checkoutTargetId)}
@@ -897,13 +897,13 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
       {/* CANVAS SETTLEMENT CARD IMAGE MODAL */}
       {showCardModal && (
         <div
-          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 overscroll-contain"
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overscroll-contain"
           role="dialog"
           aria-modal="true"
           aria-label="高清结算卡片图预览"
         >
-          <div className="w-full max-w-4xl max-h-[90vh] flex flex-col rounded-2xl surface-card border-[#d8b56c]/35 overflow-hidden">
-            <div className="flex items-center justify-between px-4 py-3 border-b border-white/[0.08] bg-[#12151d]">
+          <div className="w-full max-w-4xl max-h-[calc(100dvh-1.5rem)] sm:max-h-[90dvh] flex flex-col rounded-2xl surface-card border-[#d8b56c]/35 overflow-hidden">
+            <div className="shrink-0 flex items-center justify-between px-4 py-3 border-b border-white/[0.08] bg-[#12151d]">
               <h3 className="text-sm font-semibold text-[#f5efe0]">结算战报图</h3>
               <div className="flex items-center gap-2">
                 <button
@@ -923,7 +923,7 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
                 </button>
               </div>
             </div>
-            <div className="p-4 overflow-auto flex flex-col items-center gap-2.5 bg-[#0a0c10]">
+            <div className="flex-1 min-h-0 p-4 overflow-auto overscroll-contain flex flex-col items-center gap-2.5 bg-[#0a0c10]">
               {cardImageUrl ? (
                 <>
                   <img

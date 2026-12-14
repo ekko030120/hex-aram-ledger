@@ -107,6 +107,89 @@ def parse_lockfile_content(content: str) -> Optional[LcuCredentials]:
     )
 
 
+def _read_bytes_shared(file_path: Path, max_bytes: Optional[int] = None) -> bytes:
+    """
+    Reads file bytes with FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE on Windows.
+    Python's standard open() omits FILE_SHARE_DELETE on Windows, causing PermissionError
+    when LeagueClient.exe holds lockfile with FILE_FLAG_DELETE_ON_CLOSE or rotates active logs.
+    """
+    if os.name == "nt":
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            CreateFileW = kernel32.CreateFileW
+            CreateFileW.argtypes = [
+                wintypes.LPCWSTR,
+                wintypes.DWORD,
+                wintypes.DWORD,
+                wintypes.LPVOID,
+                wintypes.DWORD,
+                wintypes.DWORD,
+                wintypes.HANDLE,
+            ]
+            CreateFileW.restype = wintypes.HANDLE
+            ReadFile = kernel32.ReadFile
+            ReadFile.argtypes = [
+                wintypes.HANDLE,
+                wintypes.LPVOID,
+                wintypes.DWORD,
+                ctypes.POINTER(wintypes.DWORD),
+                wintypes.LPVOID,
+            ]
+            ReadFile.restype = wintypes.BOOL
+            CloseHandle = kernel32.CloseHandle
+            CloseHandle.argtypes = [wintypes.HANDLE]
+            CloseHandle.restype = wintypes.BOOL
+
+            GENERIC_READ = 0x80000000
+            SHARE_ALL = 0x00000001 | 0x00000002 | 0x00000004
+            OPEN_EXISTING = 3
+            FILE_ATTRIBUTE_NORMAL = 0x00000080
+            INVALID_HANDLE = wintypes.HANDLE(-1).value
+
+            handle = CreateFileW(
+                str(file_path),
+                GENERIC_READ,
+                SHARE_ALL,
+                None,
+                OPEN_EXISTING,
+                FILE_ATTRIBUTE_NORMAL,
+                None,
+            )
+            if handle == INVALID_HANDLE or handle is None:
+                err = ctypes.get_last_error()
+                raise ctypes.WinError(err)
+            try:
+                limit = max_bytes if (max_bytes is not None and max_bytes > 0) else (4 * 1024 * 1024)
+                chunks: List[bytes] = []
+                total = 0
+                buf = ctypes.create_string_buffer(min(4096, limit))
+                bytes_read = wintypes.DWORD(0)
+                while total < limit:
+                    to_read = min(len(buf), limit - total)
+                    ok = ReadFile(handle, buf, to_read, ctypes.byref(bytes_read), None)
+                    if not ok:
+                        if total > 0:
+                            break
+                        raise ctypes.WinError(ctypes.get_last_error())
+                    n = int(bytes_read.value)
+                    if n <= 0:
+                        break
+                    chunks.append(buf.raw[:n])
+                    total += n
+                return b"".join(chunks)
+            finally:
+                CloseHandle(handle)
+        except OSError:
+            raise
+        except Exception:
+            pass
+    with file_path.open("rb") as fh:
+        return fh.read(max_bytes) if max_bytes is not None else fh.read()
+
+
 def read_lockfile(lockfile_path: Path) -> Tuple[Optional[LcuCredentials], str]:
     """
     Attempts to read and parse a single lockfile path.
@@ -115,7 +198,7 @@ def read_lockfile(lockfile_path: Path) -> Tuple[Optional[LcuCredentials], str]:
     if not lockfile_path.exists():
         return None, f"not_found:{lockfile_path}"
     try:
-        raw_bytes = lockfile_path.read_bytes()
+        raw_bytes = _read_bytes_shared(lockfile_path, max_bytes=64 * 1024)
     except OSError as exc:
         return None, f"unreadable:{lockfile_path} ({exc})"
     if len(raw_bytes) == 0:
@@ -346,11 +429,15 @@ def discover_windows_install_dirs() -> List[Path]:
                 (winreg.HKEY_CURRENT_USER, r"Software\Tencent\LOL", "InstallDir"),
                 (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Tencent\LOL", "InstallPath"),
                 (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Tencent\LOL", "InstallPath"),
+                (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\英雄联盟", "InstallLocation"),
+                (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\英雄联盟", "InstallLocation"),
             ):
                 try:
                     with winreg.OpenKey(root, subkey) as key:
                         val, vtype = winreg.QueryValueEx(key, val_name)
                         if vtype in (winreg.REG_SZ, winreg.REG_EXPAND_SZ) and isinstance(val, str):
+                            if vtype == winreg.REG_EXPAND_SZ and "%" in val:
+                                val = os.path.expandvars(val)
                             add_dir(val)
                 except OSError:
                     continue
@@ -406,8 +493,9 @@ def discover_ux_log_credentials(
     seen_creds: set[str] = set()
     for _, _, pid, path in candidates[:10]:
         try:
-            with path.open("rb") as fh:
-                head = fh.read(UX_LOG_HEAD_MAX_BYTES).decode("utf-8", errors="ignore")
+            head = _read_bytes_shared(path, max_bytes=UX_LOG_HEAD_MAX_BYTES).decode(
+                "utf-8", errors="ignore"
+            )
         except OSError:
             continue
         for creds in parse_all_ux_log_credentials(head, fallback_pid=pid):
@@ -1081,11 +1169,17 @@ def push_match_to_sync_server(
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(url, data=data, method="POST", headers=headers)
     host = (urllib.parse.urlsplit(clean_server).hostname or "").lower()
+    direct_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     if host in ("127.0.0.1", "localhost", "::1"):
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        resp_cm = opener.open(req, timeout=timeout)
+        resp_cm = direct_opener.open(req, timeout=timeout)
     else:
-        resp_cm = urllib.request.urlopen(req, timeout=timeout)
+        try:
+            resp_cm = urllib.request.urlopen(req, timeout=timeout)
+        except urllib.error.HTTPError:
+            raise
+        except (urllib.error.URLError, OSError):
+            # Retry once directly without proxy in case a stale Windows system proxy blocked delivery
+            resp_cm = direct_opener.open(req, timeout=timeout)
     with resp_cm as resp:
         raw = resp.read().decode("utf-8", errors="replace")
         return json.loads(raw) if raw.strip() else {"ok": True}

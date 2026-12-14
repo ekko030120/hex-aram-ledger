@@ -27,19 +27,9 @@
     background-color: var(--bg-canvas);
     color: var(--text-primary);
     min-height: 100vh;
+    min-height: 100dvh;
     overflow-x: clip;
     -webkit-tap-highlight-color: rgba(216, 181, 108, 0.12);
-  }
-
-  /* Prevent iOS Safari / iOS WeChat automatic zoom-in when tapping inputs < 16px */
-  @supports (-webkit-touch-callout: none) {
-    @media (max-width: 639px) {
-      input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
-      select,
-      textarea {
-        font-size: 16px;
-      }
-    }
   }
 
   button,
@@ -70,6 +60,20 @@
   h2,
   h3 {
     text-wrap: balance;
+  }
+}
+
+/*
+ * Prevent iOS Safari / iOS WeChat automatic zoom-in when tapping inputs < 16px.
+ * Kept OUTSIDE @layer base so it outranks Tailwind v4 @layer utilities (text-xs / text-sm / text-[11px]).
+ */
+@supports (-webkit-touch-callout: none) {
+  @media (max-width: 639px) {
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+    select,
+    textarea {
+      font-size: 16px;
+    }
   }
 }
 

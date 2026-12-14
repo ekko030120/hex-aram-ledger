@@ -138,8 +138,24 @@ func TestComputeAdaptiveWindowSizeAcrossDisplays(t *testing.T) {
 	if w, h := computeAdaptiveWindowSize(1366, 718, 120); w != 1056 || h != 534 {
 		t.Fatalf("1366x768@125%% got %dx%d, want 1056x534", w, h)
 	}
-	// Tiny virtual/RDP screen clamps to sensible floor 640x480
-	if w, h := computeAdaptiveWindowSize(600, 400, 96); w != 640 || h != 480 {
-		t.Fatalf("tiny display got %dx%d, want 640x480", w, h)
+	// 1280x720 @ 150% (work area ~1280x660 physical = 853x440 logical) -> stays inside work area height
+	if w, h := computeAdaptiveWindowSize(1280, 660, 144); w != 817 || h != 424 {
+		t.Fatalf("1280x720@150%% got %dx%d, want 817x424", w, h)
+	}
+	// Tiny virtual/RDP screen stays within work area while respecting safe minimum floor
+	if w, h := computeAdaptiveWindowSize(600, 400, 96); w != 584 || h != 384 {
+		t.Fatalf("tiny display got %dx%d, want 584x384", w, h)
+	}
+}
+
+func TestIsMatchingAssistantPingRequiresStrictIdentity(t *testing.T) {
+	if !isMatchingAssistantPing(http.StatusOK, true, "HexAramAssistant", "2.0.0") {
+		t.Fatal("expected valid HexAramAssistant ping to match")
+	}
+	if isMatchingAssistantPing(http.StatusOK, true, "", "1.0.0") {
+		t.Fatal("unrelated local service without app field must NOT match handoff")
+	}
+	if isMatchingAssistantPing(http.StatusOK, true, "OtherApp", "2.0.0") {
+		t.Fatal("other app identity must NOT match handoff")
 	}
 }

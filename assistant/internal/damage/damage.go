@@ -1903,8 +1903,14 @@ func formatLeaderboardText(lb LeaderboardSummary) string {
 			formatIntComma(int64(e.AvgRawDamage)), formatIntComma(int64(e.MaxRawDamage)))
 	}
 	if lb.HighestSingle != nil {
-		fmt.Fprintf(&b, "单局最高实际伤害：%s（%s · %s）",
-			lb.HighestSingle.PlayerName, lb.HighestSingle.ChampionName, formatIntComma(int64(lb.HighestSingle.RawDamage)))
+		champ := strings.TrimSpace(lb.HighestSingle.ChampionName)
+		if champ != "" {
+			fmt.Fprintf(&b, "单局最高实际伤害：%s（%s · %s）",
+				lb.HighestSingle.PlayerName, champ, formatIntComma(int64(lb.HighestSingle.RawDamage)))
+		} else {
+			fmt.Fprintf(&b, "单局最高实际伤害：%s（%s）",
+				lb.HighestSingle.PlayerName, formatIntComma(int64(lb.HighestSingle.RawDamage)))
+		}
 	}
 	return strings.TrimSpace(b.String())
 }

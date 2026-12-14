@@ -307,14 +307,14 @@ export const LiveSyncModal: React.FC<LiveSyncModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-3 sm:p-5 overflow-y-auto overscroll-contain"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-2.5 sm:p-5 overscroll-contain"
       role="dialog"
       aria-modal="true"
       aria-label="多人跨设备实时联机房间"
     >
-      <div className="w-full max-w-3xl rounded-2xl surface-card border-[#d8b56c]/30 shadow-2xl overflow-hidden my-auto">
+      <div className="w-full max-w-3xl max-h-[calc(100dvh-1.25rem)] sm:max-h-[90dvh] flex flex-col rounded-2xl surface-card border-[#d8b56c]/30 shadow-2xl overflow-hidden">
         {/* Compact Modal Header */}
-        <div className="px-4 sm:px-5 py-3.5 border-b border-white/[0.08] flex items-center justify-between gap-3 bg-[#11131a]/95">
+        <div className="shrink-0 px-4 sm:px-5 py-3.5 border-b border-white/[0.08] flex items-center justify-between gap-3 bg-[#11131a]/95">
           <div className="flex items-center gap-2.5 min-w-0">
             <Radio
               aria-hidden="true"
@@ -347,7 +347,7 @@ export const LiveSyncModal: React.FC<LiveSyncModalProps> = ({
           </button>
         </div>
 
-        <div className="p-4 sm:p-5 space-y-3.5 max-h-[84vh] overflow-y-auto overscroll-contain text-xs">
+        <div className="flex-1 min-h-0 p-4 sm:p-5 space-y-3.5 overflow-y-auto overscroll-contain text-xs">
           {/* Switch-back banner when user switched to a different local room */}
           {session && !isViewingSyncedRoom && onSwitchToSyncedRoom && (
             <div className="px-3.5 py-2.5 rounded-xl bg-[#d8b56c]/14 border border-[#d8b56c]/40 text-[#f2dfb0] flex flex-wrap items-center justify-between gap-2">

@@ -12,17 +12,19 @@ import (
 )
 
 var (
+	modWinKernel32 = syscall.NewLazyDLL("kernel32.dll")
 	modWinUser32   = syscall.NewLazyDLL("user32.dll")
 	modWinGdi32    = syscall.NewLazyDLL("gdi32.dll")
 	modWinAdvapi32 = syscall.NewLazyDLL("advapi32.dll")
 
-	procWinSystemParametersInfoW = modWinUser32.NewProc("SystemParametersInfoW")
-	procWinGetDC                 = modWinUser32.NewProc("GetDC")
-	procWinReleaseDC             = modWinUser32.NewProc("ReleaseDC")
-	procWinGetDeviceCaps         = modWinGdi32.NewProc("GetDeviceCaps")
-	procWinRegOpenKeyExW         = modWinAdvapi32.NewProc("RegOpenKeyExW")
-	procWinRegQueryValueExW      = modWinAdvapi32.NewProc("RegQueryValueExW")
-	procWinRegCloseKey           = modWinAdvapi32.NewProc("RegCloseKey")
+	procWinExpandEnvironmentStringsW = modWinKernel32.NewProc("ExpandEnvironmentStringsW")
+	procWinSystemParametersInfoW     = modWinUser32.NewProc("SystemParametersInfoW")
+	procWinGetDC                     = modWinUser32.NewProc("GetDC")
+	procWinReleaseDC                 = modWinUser32.NewProc("ReleaseDC")
+	procWinGetDeviceCaps             = modWinGdi32.NewProc("GetDeviceCaps")
+	procWinRegOpenKeyExW             = modWinAdvapi32.NewProc("RegOpenKeyExW")
+	procWinRegQueryValueExW          = modWinAdvapi32.NewProc("RegQueryValueExW")
+	procWinRegCloseKey               = modWinAdvapi32.NewProc("RegCloseKey")
 )
 
 const (
@@ -75,12 +77,46 @@ func queryAppPathRegistry(exeName string) string {
 		_, _, _ = procWinRegCloseKey.Call(hKey)
 		if r2 == 0 && size >= 2 && (valType == winRegSZ || valType == winRegExpandSZ) {
 			p := strings.Trim(strings.TrimSpace(syscall.UTF16ToString(buf[:size/2])), `"`)
+			if valType == winRegExpandSZ && strings.Contains(p, "%") {
+				p = expandAppEnvString(p)
+			}
 			if p != "" {
 				return p
 			}
 		}
 	}
 	return ""
+}
+
+func expandAppEnvString(raw string) string {
+	if raw == "" || !strings.Contains(raw, "%") {
+		return raw
+	}
+	srcPtr, err := syscall.UTF16PtrFromString(raw)
+	if err != nil {
+		return raw
+	}
+	buf := make([]uint16, 1024)
+	n, _, _ := procWinExpandEnvironmentStringsW.Call(
+		uintptr(unsafe.Pointer(srcPtr)),
+		uintptr(unsafe.Pointer(&buf[0])),
+		uintptr(len(buf)),
+	)
+	if n == 0 {
+		return raw
+	}
+	if int(n) > len(buf) && n <= 32768 {
+		buf = make([]uint16, n)
+		n, _, _ = procWinExpandEnvironmentStringsW.Call(
+			uintptr(unsafe.Pointer(srcPtr)),
+			uintptr(unsafe.Pointer(&buf[0])),
+			uintptr(len(buf)),
+		)
+	}
+	if n == 0 || int(n) > len(buf) {
+		return raw
+	}
+	return strings.Trim(strings.TrimSpace(syscall.UTF16ToString(buf[:n])), `"`)
 }
 
 func discoverChromiumCandidates() []string {

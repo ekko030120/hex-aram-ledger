@@ -358,7 +358,7 @@ func discoverFromUxLogs(
 		return nil
 	}
 	if readHead == nil {
-		readHead = readFileHeadDefault
+		readHead = readFileHeadSharedPlatform
 	}
 
 	candidates := make([]uxLogCandidate, 0, 16)
@@ -439,7 +439,7 @@ func discoverFromUxLogs(
 func Discover(opts DiscoverOptions) DiscoveryResult {
 	readFile := opts.ReadFile
 	if readFile == nil {
-		readFile = os.ReadFile
+		readFile = readFileSharedPlatform
 	}
 	findProc := opts.FindProcess
 	if findProc == nil {

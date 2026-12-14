@@ -21,8 +21,51 @@ const (
 	hkeyCurrentUser = uintptr(0x80000001)
 	keyRead         = 0x20019
 	regSZ           = 1
+	regExpandSZ     = 2
 	regDword        = 4
+	errMoreData     = 234
 )
+
+func queryRegStringWithRetry(hKey uintptr, valueName string, initialChars int) string {
+	valPtr, err := syscall.UTF16PtrFromString(valueName)
+	if err != nil {
+		return ""
+	}
+	if initialChars < 128 {
+		initialChars = 128
+	}
+	buf := make([]uint16, initialChars)
+	bufBytes := uint32(len(buf) * 2)
+	var valType uint32
+	r1, _, _ := procRegQueryValueExW.Call(
+		hKey,
+		uintptr(unsafe.Pointer(valPtr)),
+		0,
+		uintptr(unsafe.Pointer(&valType)),
+		uintptr(unsafe.Pointer(&buf[0])),
+		uintptr(unsafe.Pointer(&bufBytes)),
+	)
+	if r1 == errMoreData && bufBytes > 0 && bufBytes <= 256*1024 {
+		buf = make([]uint16, bufBytes/2+1)
+		bufBytes = uint32(len(buf) * 2)
+		r1, _, _ = procRegQueryValueExW.Call(
+			hKey,
+			uintptr(unsafe.Pointer(valPtr)),
+			0,
+			uintptr(unsafe.Pointer(&valType)),
+			uintptr(unsafe.Pointer(&buf[0])),
+			uintptr(unsafe.Pointer(&bufBytes)),
+		)
+	}
+	if r1 != 0 || bufBytes < 2 || (valType != regSZ && valType != regExpandSZ) {
+		return ""
+	}
+	nChars := int(bufBytes / 2)
+	if nChars > len(buf) {
+		nChars = len(buf)
+	}
+	return strings.TrimSpace(syscall.UTF16ToString(buf[:nChars]))
+}
 
 func readWindowsSystemProxy(req *http.Request) (*url.URL, error) {
 	if req == nil || req.URL == nil {
@@ -62,42 +105,17 @@ func readWindowsSystemProxy(req *http.Request) (*url.URL, error) {
 		return nil, nil
 	}
 
-	// Read optional ProxyOverride REG_SZ and honor bypass list (e.g. "<local>;192.168.*;*.thewzy.com")
-	if ovPtr, ovErr := syscall.UTF16PtrFromString("ProxyOverride"); ovErr == nil {
-		ovBuf := make([]uint16, 2048)
-		ovBytes := uint32(len(ovBuf) * 2)
-		var ovType uint32
-		rOv, _, _ := procRegQueryValueExW.Call(
-			hKey,
-			uintptr(unsafe.Pointer(ovPtr)),
-			0,
-			uintptr(unsafe.Pointer(&ovType)),
-			uintptr(unsafe.Pointer(&ovBuf[0])),
-			uintptr(unsafe.Pointer(&ovBytes)),
-		)
-		if rOv == 0 && ovBytes >= 2 {
-			overrideRaw := strings.TrimSpace(syscall.UTF16ToString(ovBuf[:ovBytes/2]))
-			if shouldBypassWindowsProxy(req.URL.Host, overrideRaw) {
-				return nil, nil
-			}
+	// Read optional ProxyOverride REG_SZ (retrying on ERROR_MORE_DATA for long Clash/v2rayN bypass lists)
+	if overrideRaw := queryRegStringWithRetry(hKey, "ProxyOverride", 2048); overrideRaw != "" {
+		if shouldBypassWindowsProxy(req.URL.Host, overrideRaw) {
+			return nil, nil
 		}
 	}
 
 	// Read ProxyServer REG_SZ
-	srvPtr, _ := syscall.UTF16PtrFromString("ProxyServer")
-	buf := make([]uint16, 1024)
-	bufBytes := uint32(len(buf) * 2)
-	r1, _, _ = procRegQueryValueExW.Call(
-		hKey,
-		uintptr(unsafe.Pointer(srvPtr)),
-		0,
-		uintptr(unsafe.Pointer(&valType)),
-		uintptr(unsafe.Pointer(&buf[0])),
-		uintptr(unsafe.Pointer(&bufBytes)),
-	)
-	if r1 != 0 || bufBytes == 0 {
+	proxyRaw := queryRegStringWithRetry(hKey, "ProxyServer", 1024)
+	if proxyRaw == "" {
 		return nil, nil
 	}
-	proxyRaw := strings.TrimSpace(syscall.UTF16ToString(buf[:bufBytes/2]))
 	return parseWindowsProxyServer(proxyRaw, req.URL.Scheme), nil
 }

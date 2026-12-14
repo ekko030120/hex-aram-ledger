@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 )
 
@@ -98,11 +99,15 @@ func TestParseWindowsProxyServer(t *testing.T) {
 	if p2 == nil || p2.String() != "http://127.0.0.1:7891" {
 		t.Fatalf("expected http://127.0.0.1:7891, got %v", p2)
 	}
+	p3 := parseWindowsProxyServer("socks=127.0.0.1:10808", "https")
+	if p3 == nil || p3.String() != "socks5://127.0.0.1:10808" {
+		t.Fatalf("expected socks5://127.0.0.1:10808, got %v", p3)
+	}
 	if parseWindowsProxyServer("", "https") != nil {
 		t.Fatal("empty proxy string should return nil")
 	}
 
-	override := "localhost;127.*;192.168.*;*.thewzy.com;<local>"
+	override := "localhost;127.*;192.168.*;https://*.thewzy.com,<local>"
 	if !shouldBypassWindowsProxy("hd.thewzy.com", override) {
 		t.Fatal("expected wildcard *.thewzy.com to bypass proxy")
 	}
@@ -114,5 +119,31 @@ func TestParseWindowsProxyServer(t *testing.T) {
 	}
 	if shouldBypassWindowsProxy("github.com", override) {
 		t.Fatal("did not expect github.com to bypass proxy")
+	}
+}
+
+func TestCloudClientFallsBackDirectlyWhenProxyFails(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+	}))
+	defer srv.Close()
+
+	client := NewClient()
+	// Simulate a dead proxy on remoteHTTP while directHTTP connects cleanly to srv
+	client.remoteHTTP = &http.Client{
+		Transport: &http.Transport{
+			Proxy: func(r *http.Request) (*url.URL, error) {
+				return url.Parse("http://127.0.0.1:1")
+			},
+		},
+	}
+	// Pass a non-loopback serverURL label so doRequest exercises the remoteHTTP -> directHTTP fallback
+	resp, err := client.doRequest(context.Background(), "https://hd.thewzy.com", http.MethodGet, srv.URL+"/health", nil, "")
+	if err != nil {
+		t.Fatalf("expected direct fallback to succeed when proxy fails, got %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 OK from direct fallback, got %d", resp.StatusCode)
 	}
 }

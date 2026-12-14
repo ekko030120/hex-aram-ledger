@@ -23,6 +23,7 @@ func parseWindowsProxyServer(raw, targetScheme string) *url.URL {
 	}
 
 	candidate := ""
+	isSocks := false
 	if strings.Contains(text, "=") {
 		kv := make(map[string]string)
 		for _, part := range strings.Split(text, ";") {
@@ -41,6 +42,9 @@ func parseWindowsProxyServer(raw, targetScheme string) *url.URL {
 			candidate = v
 		} else if v := kv["http"]; v != "" {
 			candidate = v
+		} else if v := kv["socks"]; v != "" {
+			candidate = v
+			isSocks = true
 		}
 	} else {
 		candidate = text
@@ -50,7 +54,11 @@ func parseWindowsProxyServer(raw, targetScheme string) *url.URL {
 		return nil
 	}
 	if !strings.Contains(candidate, "://") {
-		candidate = "http://" + candidate
+		if isSocks {
+			candidate = "socks5://" + candidate
+		} else {
+			candidate = "http://" + candidate
+		}
 	}
 	parsed, err := url.Parse(candidate)
 	if err != nil || parsed.Host == "" {
@@ -75,7 +83,7 @@ func shouldBypassWindowsProxy(targetHost, proxyOverride string) bool {
 		hostOnly = host[:idx]
 	}
 
-	for _, rawRule := range strings.Split(proxyOverride, ";") {
+	for _, rawRule := range strings.FieldsFunc(proxyOverride, func(r rune) bool { return r == ';' || r == ',' }) {
 		rule := strings.ToLower(strings.TrimSpace(rawRule))
 		if rule == "" {
 			continue
@@ -85,6 +93,9 @@ func shouldBypassWindowsProxy(targetHost, proxyOverride string) bool {
 				return true
 			}
 			continue
+		}
+		if idx := strings.Index(rule, "://"); idx >= 0 {
+			rule = rule[idx+3:]
 		}
 		// Match against either host:port or hostname alone
 		if wildcardMatch(rule, host) || wildcardMatch(rule, hostOnly) {

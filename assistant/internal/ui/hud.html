@@ -96,6 +96,12 @@
       const s = Math.max(0, Math.round(sec || 0));
       return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
     }
+    function fmtMult(m) {
+      if (!m || Math.abs(m - 1) < 1e-6) return '';
+      const r = Math.round(m * 100) / 100;
+      const text = Number.isInteger(r) ? String(r) : r.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
+      return '<span class="pill">×' + text + '</span>';
+    }
     async function tick() {
       try {
         const [sRes, dRes] = await Promise.all([
@@ -109,27 +115,34 @@
 
         if (d.liveTelemetry && d.liveTelemetry.active && d.liveTelemetry.players && d.liveTelemetry.players.length) {
           const t = d.liveTelemetry;
+          const is10p = t.players.length > 5;
           if (t.phase === 'ChampSelect') {
-            badge.textContent = '选人 1F-5F';
+            badge.textContent = is10p ? '10人选人' : '选人 1F-5F';
             body.innerHTML = '<table><thead><tr><th>楼层 / 召唤师</th><th class="num">状态</th></tr></thead><tbody>' +
-              t.players.slice(0, 5).map((p, i) =>
-                '<tr><td>' + (p.floor || (i + 1)) + 'F ' + esc(p.summonerName) + (p.championName ? ' · ' + esc(p.championName) : '') + '</td><td class="num accent">已锁楼层</td></tr>'
-              ).join('') + '</tbody></table>';
+              t.players.slice(0, 5).map((p, i) => {
+                const prefix = is10p ? (p.team10p === 'blue' ? '[蓝] ' : p.team10p === 'red' ? '[红] ' : '') : ((p.floor || (i + 1)) + 'F ');
+                return '<tr><td>' + prefix + esc(p.summonerName) + (p.championName ? ' · ' + esc(p.championName) : '') + '</td><td class="num accent">已锁楼层</td></tr>';
+              }).join('') + '</tbody></table>';
           } else {
-            badge.textContent = (t.isDemo ? '演示 ' : '') + fmtTime(t.gameTimeSec);
+            badge.textContent = (t.isDemo ? '演示 ' : '') + (is10p ? '10人 ' : '') + fmtTime(t.gameTimeSec);
             const col = t.damageAvailable ? '实时伤害' : '装备经济';
             body.innerHTML = '<table><thead><tr><th>召唤师</th><th class="num">KDA</th><th class="num">' + col + '</th></tr></thead><tbody>' +
-              t.players.slice(0, 5).map((p, i) =>
-                '<tr><td>' + (p.floor || (i + 1)) + 'F ' + esc(p.summonerName) + '</td><td class="num">' + p.kills + '/' + p.deaths + '/' + p.assists + '</td><td class="num accent">' +
-                ((t.damageAvailable && typeof p.damageDealtToChampions === 'number') ? p.damageDealtToChampions.toLocaleString() : (p.itemGold || 0).toLocaleString() + 'g') + '</td></tr>'
-              ).join('') + '</tbody></table>';
+              t.players.slice(0, 5).map((p, i) => {
+                const prefix = is10p ? (p.team10p === 'blue' ? '[蓝] ' : p.team10p === 'red' ? '[红] ' : '') : ((p.floor || (i + 1)) + 'F ');
+                return '<tr><td>' + prefix + esc(p.summonerName) + '</td><td class="num">' + p.kills + '/' + p.deaths + '/' + p.assists + '</td><td class="num accent">' +
+                  ((t.damageAvailable && typeof p.damageDealtToChampions === 'number') ? p.damageDealtToChampions.toLocaleString() : (p.itemGold || 0).toLocaleString() + 'g') + '</td></tr>';
+              }).join('') + '</tbody></table>';
           }
+        } else if (dmg && dmg.activeRound && dmg.activeRound.isRemake) {
+          badge.textContent = '提前重开 · 作废';
+          body.innerHTML = '<div style="padding:4px 0 6px;color:#F4F2EC;font-weight:700;">本局已判定提前重开 · 自动作废</div>' +
+            '<div style="color:#BDB9AE;line-height:1.5;">不计入今晚场次与胜场，已通过的个人系数原样保留。</div>';
         } else if (dmg && dmg.activeRound && !dmg.activeRound.isRemake && dmg.activeRound.groups && dmg.activeRound.groups.length) {
           const r = dmg.activeRound;
           badge.textContent = '第 ' + r.roundNumber + ' 局结算';
           body.innerHTML = '<table><thead><tr><th>分组</th><th class="num">原始伤害</th><th class="num">最终计分</th></tr></thead><tbody>' +
             r.groups.map(g =>
-              '<tr><td>' + (g.isWinner ? '🏆 ' : '') + esc(g.label) + (g.multiplier > 1 ? '<span class="pill">×2</span>' : '') + '</td>' +
+              '<tr><td>' + (g.isWinner ? '🏆 ' : '') + esc(g.label) + fmtMult(g.multiplier) + '</td>' +
               '<td class="num">' + Math.round(g.rawDamage || 0).toLocaleString() + '</td>' +
               '<td class="num ' + (g.isWinner ? 'accent' : '') + '">' + Math.round(g.scoredDamage || 0).toLocaleString() + '</td></tr>'
             ).join('') + '</tbody></table>';

@@ -542,6 +542,63 @@ class TestLcuCompanionHardening(unittest.TestCase):
             self.assertEqual(norm["players"][0]["summonerName"], "红本尊")
             self.assertEqual(norm["bannedAugmentsDetected"][0]["augmentId"], 1310)
 
+    def test_read_lockfile_handles_windows_delete_on_close_sharing(self):
+        import os
+
+        if os.name != "nt":
+            return
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        CreateFileW = kernel32.CreateFileW
+        CreateFileW.argtypes = [
+            wintypes.LPCWSTR,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.HANDLE,
+        ]
+        CreateFileW.restype = wintypes.HANDLE
+        WriteFile = kernel32.WriteFile
+        WriteFile.argtypes = [
+            wintypes.HANDLE,
+            wintypes.LPCVOID,
+            wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD),
+            wintypes.LPVOID,
+        ]
+        WriteFile.restype = wintypes.BOOL
+        CloseHandle = kernel32.CloseHandle
+        CloseHandle.argtypes = [wintypes.HANDLE]
+        CloseHandle.restype = wintypes.BOOL
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            lock_path = Path(tmpdir) / "lockfile"
+            handle = CreateFileW(
+                str(lock_path),
+                0x80000000 | 0x40000000 | 0x00010000,  # GENERIC_READ | GENERIC_WRITE | DELETE
+                0x00000001 | 0x00000002 | 0x00000004,  # SHARE READ | WRITE | DELETE
+                None,
+                2,  # CREATE_ALWAYS
+                0x04000000,  # FILE_FLAG_DELETE_ON_CLOSE
+                None,
+            )
+            self.assertNotEqual(handle, wintypes.HANDLE(-1).value)
+            try:
+                payload = b"LeagueClient:7777:56789:PyShareTok:https"
+                written = wintypes.DWORD(0)
+                self.assertTrue(WriteFile(handle, payload, len(payload), ctypes.byref(written), None))
+                creds, reason = lcu_bridge.read_lockfile(lock_path)
+                self.assertIsNotNone(creds, f"expected shared lockfile read to succeed, got {reason}")
+                assert creds is not None
+                self.assertEqual(creds.port, 56789)
+                self.assertEqual(creds.password, "PyShareTok")
+            finally:
+                CloseHandle(handle)
+
 
 if __name__ == "__main__":
     unittest.main()
