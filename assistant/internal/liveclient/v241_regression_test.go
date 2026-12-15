@@ -1,6 +1,7 @@
 package liveclient
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -109,12 +110,50 @@ func TestBuildTelemetryDuplicateNameEventsAndAcingTeam(t *testing.T) {
 	for _, ev := range tel.RecentEvents {
 		if ev.EventName == "Multikill" && ev.KillStreak == 5 {
 			foundPentaEvent = true
+			if !strings.Contains(ev.Summary, "[红方]") {
+				t.Fatalf("expected duplicate-name pentakill summary to disambiguate team [红方], got %q", ev.Summary)
+			}
 		}
 		if ev.EventName == "Ace" {
 			foundAceEvent = true
+			if !strings.Contains(ev.Summary, "[红方]") {
+				t.Fatalf("expected duplicate-name Ace summary to use AcingTeam [红方], got %q", ev.Summary)
+			}
 		}
 	}
 	if !foundPentaEvent || !foundAceEvent {
 		t.Fatalf("expected both pentakill and ace events, got %+v", tel.RecentEvents)
+	}
+}
+
+func TestBuildTelemetryAcingTeamBreaksTieForAmbiguousPentakill(t *testing.T) {
+	// Even when the only ChampionKill has KillerName == VictimName with NO unique assisters,
+	// simultaneous Ace.AcingTeam disambiguates which side's duplicate-name player scored the pentakill.
+	data := &AllGameData{
+		ActivePlayer: ActivePlayer{RiotID: "眼泪成诗#45213", RiotIDGameName: "眼泪成诗", RiotIDTagLine: "45213"},
+		GameData:     LiveGameData{GameMode: "KIWI", GameTime: 600, MapNumber: 12},
+		AllPlayers: []LivePlayer{
+			{RiotID: "眼泪成诗#45213", RiotIDGameName: "眼泪成诗", RiotIDTagLine: "45213", ChampionName: "阿狸", Team: "ORDER", Level: 12},
+			{RiotID: "眼泪成诗#96365", RiotIDGameName: "眼泪成诗", RiotIDTagLine: "96365", ChampionName: "亚索", Team: "CHAOS", Level: 12},
+		},
+		Events: LiveEventsWrapper{
+			Events: []LiveEvent{
+				{EventID: 1, EventName: "ChampionKill", EventTime: 500, KillerName: "眼泪成诗", VictimName: "眼泪成诗"},
+				{EventID: 2, EventName: "Multikill", EventTime: 501, KillerName: "眼泪成诗", KillStreak: 5},
+				{EventID: 3, EventName: "Ace", EventTime: 501.5, Acer: "眼泪成诗", AcingTeam: "ORDER"},
+			},
+		},
+	}
+	tel := BuildTelemetry(data, nil, true, "测试")
+	var bluePenta, redPenta int
+	for _, p := range tel.Players {
+		if p.Team10p == "blue" {
+			bluePenta = p.Pentakills
+		} else if p.Team10p == "red" {
+			redPenta = p.Pentakills
+		}
+	}
+	if bluePenta != 1 || redPenta != 0 {
+		t.Fatalf("expected Ace.AcingTeam=ORDER to credit bluePenta=1, redPenta=0, got blue=%d red=%d", bluePenta, redPenta)
 	}
 }

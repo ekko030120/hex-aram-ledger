@@ -125,6 +125,9 @@ func TestHUDFormattingDPIAndWindowLifecycle(t *testing.T) {
 		RoomCode:  "HUD001",
 		LCUStatus: "connected",
 		Phase:     "Reconnect",
+		LastIngest: &cloud.MatchIngestPayload{
+			Players: []cloud.MatchIngestPlayer{{SummonerName: "上一局玩家", Damage: 50000}},
+		},
 	})
 	ctrl.Hide()
 }

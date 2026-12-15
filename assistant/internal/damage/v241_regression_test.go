@@ -194,3 +194,42 @@ func TestDiskLoadedLCURosterStartsUnconfirmedUntilLiveSync(t *testing.T) {
 		t.Fatal("confirming previously unconfirmed disk LCU roster must bump Rev so cloud push triggers")
 	}
 }
+
+func TestIsLocalAcquaintanceAndRecallRespectGtagTagLineConflicts(t *testing.T) {
+	eng := NewEngine(filepath.Join(t.TempDir(), "damage_gtag.json"))
+	eng.mu.Lock()
+	// Simulate legacy bare gname memory + newer gtag memory belonging to 眼泪成诗#45213,
+	// while current e.players does NOT hold 眼泪成诗#45213 (e.g. next day empty/different lobby).
+	eng.aliasMemory["gtag:眼泪成诗#45213"] = "本尊小诗"
+	eng.aliasMemory["gname:眼泪成诗"] = "本尊小诗"
+	eng.factorMemory["gtag:眼泪成诗#45213"] = Factor(150)
+	eng.factorMemory["gname:眼泪成诗"] = Factor(150)
+	eng.excludedMemory["gtag:眼泪成诗#45213"] = true
+	eng.excludedMemory["gname:眼泪成诗"] = true
+	eng.mu.Unlock()
+
+	// Exact matching #45213 -> recognized as acquaintance
+	if ok, _ := eng.IsLocalAcquaintance("", "眼泪成诗#45213"); !ok {
+		t.Fatal("expected exact #45213 to be recognized as local acquaintance")
+	}
+	// Different #96365 (PUUID-less LiveClient string) MUST NOT fall through to gname:眼泪成诗!
+	if ok, reason := eng.IsLocalAcquaintance("", "眼泪成诗#96365"); ok {
+		t.Fatalf("different #TagLine stranger 眼泪成诗#96365 MUST NOT match #45213 acquaintance memory (reason=%q)", reason)
+	}
+
+	eng.mu.Lock()
+	stranger := Player{GameName: "眼泪成诗", TagLine: "96365"}
+	if got := eng.recallAliasLocked(stranger); got != "" {
+		eng.mu.Unlock()
+		t.Fatalf("expected empty alias for conflicting tagLine #96365, got %q", got)
+	}
+	if got := eng.recallFactorLocked(stranger); got != DefaultFactor {
+		eng.mu.Unlock()
+		t.Fatalf("expected default factor for conflicting tagLine #96365, got %d", got)
+	}
+	if got := eng.recallExcludedLocked(stranger); got {
+		eng.mu.Unlock()
+		t.Fatalf("expected excluded=false for conflicting tagLine #96365")
+	}
+	eng.mu.Unlock()
+}

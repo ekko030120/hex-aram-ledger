@@ -279,12 +279,19 @@ func BuildTelemetry(
 		}
 	}
 
-	// Build per-normName team membership map to disambiguate duplicate gameNames on opposite teams.
+	// Build per-fullID and per-normName team membership maps to disambiguate duplicate gameNames on opposite teams.
+	teamsByFullID := make(map[string]map[string]bool, len(data.AllPlayers))
 	teamsByNormName := make(map[string]map[string]bool, len(data.AllPlayers))
 	for _, p := range data.AllPlayers {
 		team := strings.ToUpper(strings.TrimSpace(p.Team))
 		if team == "" {
 			continue
+		}
+		if fid := fullRiotIDKey(p.RiotID, p.RiotIDGameName, p.RiotIDTagLine); fid != "" {
+			if teamsByFullID[fid] == nil {
+				teamsByFullID[fid] = make(map[string]bool)
+			}
+			teamsByFullID[fid][team] = true
 		}
 		nk := normalizePlayerKey(displayPlayerName(p))
 		if nk == "" {
@@ -298,7 +305,34 @@ func BuildTelemetry(
 		}
 		teamsByNormName[nk][team] = true
 	}
+	normalizeTeamCode := func(raw string) string {
+		switch strings.ToUpper(strings.TrimSpace(raw)) {
+		case "ORDER", "BLUE":
+			return "ORDER"
+		case "CHAOS", "RED":
+			return "CHAOS"
+		default:
+			return ""
+		}
+	}
+	teamSideTag := func(team string) string {
+		switch normalizeTeamCode(team) {
+		case "ORDER":
+			return "蓝方"
+		case "CHAOS":
+			return "红方"
+		default:
+			return ""
+		}
+	}
 	uniqueTeamOf := func(raw string) string {
+		if fid := fullRiotIDKey(raw, "", ""); fid != "" {
+			if set := teamsByFullID[fid]; len(set) == 1 {
+				for t := range set {
+					return t
+				}
+			}
+		}
 		nk := normalizePlayerKey(raw)
 		if nk == "" {
 			return ""
@@ -359,8 +393,18 @@ func BuildTelemetry(
 			return ""
 		}
 		votes := make(map[string]int, 2)
+		aceTeam := ""
 		for j, other := range data.Events.Events {
-			if j == evIdx || other.EventName != "ChampionKill" {
+			if j == evIdx {
+				continue
+			}
+			if other.EventName == "Ace" && normalizePlayerKey(other.Acer) == nk && math.Abs(other.EventTime-ev.EventTime) <= 2.0 {
+				if at := normalizeTeamCode(other.AcingTeam); at != "" {
+					aceTeam = at
+				}
+				continue
+			}
+			if other.EventName != "ChampionKill" {
 				continue
 			}
 			if normalizePlayerKey(other.KillerName) != nk {
@@ -380,7 +424,8 @@ func BuildTelemetry(
 		if votes["CHAOS"] > votes["ORDER"] {
 			return "CHAOS"
 		}
-		return ""
+		// Simultaneous Ace.AcingTeam breaks ties or resolves fully ambiguous killer==victim kills
+		return aceTeam
 	}
 
 	// Scan events for pentakills (keyed by (team, normGameName)) and notable highlights
@@ -395,10 +440,20 @@ func BuildTelemetry(
 		evSec := int(math.Max(0, math.Round(ev.EventTime)))
 		switch ev.EventName {
 		case "Multikill":
+			nk := normalizePlayerKey(ev.KillerName)
+			mkTeam := ""
+			if ev.KillStreak >= 3 {
+				mkTeam = resolveMultikillTeam(idx)
+			}
+			killerDisp := ev.KillerName
+			if len(teamsByNormName[nk]) > 1 {
+				if tag := teamSideTag(mkTeam); tag != "" {
+					killerDisp = fmt.Sprintf("%s [%s]", ev.KillerName, tag)
+				}
+			}
 			if ev.KillStreak >= 5 {
-				nk := normalizePlayerKey(ev.KillerName)
-				if team := resolveMultikillTeam(idx); team != "" {
-					pentasByTeamName[pentaKey{team: team, normName: nk}]++
+				if mkTeam != "" {
+					pentasByTeamName[pentaKey{team: mkTeam, normName: nk}]++
 				} else {
 					pentasByFallbackName[nk]++
 				}
@@ -407,7 +462,7 @@ func BuildTelemetry(
 					EventTimeSec: evSec,
 					KillerName:   ev.KillerName,
 					KillStreak:   ev.KillStreak,
-					Summary:      fmt.Sprintf("🔥 五杀！%s (%s)", ev.KillerName, formatMMSS(ev.EventTime)),
+					Summary:      fmt.Sprintf("🔥 五杀！%s (%s)", killerDisp, formatMMSS(ev.EventTime)),
 				})
 			} else if ev.KillStreak == 4 {
 				notable = append(notable, cloud.LiveTelemetryEvent{
@@ -415,7 +470,7 @@ func BuildTelemetry(
 					EventTimeSec: evSec,
 					KillerName:   ev.KillerName,
 					KillStreak:   ev.KillStreak,
-					Summary:      fmt.Sprintf("四杀！%s (%s)", ev.KillerName, formatMMSS(ev.EventTime)),
+					Summary:      fmt.Sprintf("四杀！%s (%s)", killerDisp, formatMMSS(ev.EventTime)),
 				})
 			} else if ev.KillStreak == 3 {
 				notable = append(notable, cloud.LiveTelemetryEvent{
@@ -423,7 +478,7 @@ func BuildTelemetry(
 					EventTimeSec: evSec,
 					KillerName:   ev.KillerName,
 					KillStreak:   ev.KillStreak,
-					Summary:      fmt.Sprintf("三杀 · %s (%s)", ev.KillerName, formatMMSS(ev.EventTime)),
+					Summary:      fmt.Sprintf("三杀 · %s (%s)", killerDisp, formatMMSS(ev.EventTime)),
 				})
 			}
 		case "FirstBlood":
@@ -443,11 +498,18 @@ func BuildTelemetry(
 			}
 		case "Ace":
 			acer := formatEventActor(ev.Acer)
+			acerDisp := acer
+			aceTag := teamSideTag(ev.AcingTeam)
+			if acerDisp == "" && aceTag != "" {
+				acerDisp = aceTag
+			} else if aceTag != "" && len(teamsByNormName[normalizePlayerKey(ev.Acer)]) > 1 {
+				acerDisp = fmt.Sprintf("%s [%s]", acer, aceTag)
+			}
 			notable = append(notable, cloud.LiveTelemetryEvent{
 				EventName:    ev.EventName,
 				EventTimeSec: evSec,
 				KillerName:   acer,
-				Summary:      fmt.Sprintf("团灭 (Ace) · %s (%s)", acer, formatMMSS(ev.EventTime)),
+				Summary:      fmt.Sprintf("团灭 (Ace) · %s (%s)", acerDisp, formatMMSS(ev.EventTime)),
 			})
 		case "TurretKilled":
 			actor := formatEventActor(ev.KillerName)

@@ -1000,9 +1000,13 @@ func (e *Engine) ListRecentMatches(ctx context.Context) (*RecentMatchesResult, e
 				SummonerName: localName,
 			})
 			for _, cm := range rec.CoPlayers {
+				sn := cm.DisplayName
+				if cm.TagLine != "" && sn != "" && !strings.Contains(sn, "#") {
+					sn = sn + "#" + cm.TagLine
+				}
 				evalPlayers = append(evalPlayers, cloud.MatchIngestPlayer{
 					PUUID:        cm.PUUID,
-					SummonerName: cm.DisplayName,
+					SummonerName: sn,
 				})
 			}
 			ev := e.evaluateMatchCrewWithRemake(ctx, nil, gid, createdAtMs, rec.IsCustom, isRemake, evalPlayers, false)
@@ -2508,6 +2512,7 @@ func (e *Engine) captureChampSelect(ctx context.Context, client *lcu.Client, ses
 	e.liveTelemetrySeq++
 	mySeq := e.liveTelemetrySeq
 	prevCancel := e.cancelChampPush
+	e.cancelChampPush = nil
 	var pushCtx context.Context
 	var pushCancel context.CancelFunc
 	wasCloudActive := e.cloudTelemetryActive
@@ -2524,7 +2529,9 @@ func (e *Engine) captureChampSelect(ctx context.Context, client *lcu.Client, ses
 	e.syncHUD()
 
 	if suppressed {
-		if wasCloudActive {
+		// If we already pushed Active:true OR an async ChampSelect push was in-flight and just cancelled,
+		// serialize retraction behind livePushMu so cloud can never remain stuck at Active:true.
+		if wasCloudActive || prevCancel != nil {
 			go e.retractCloudLiveTelemetryOnly(ctx, mySeq)
 		}
 		return
@@ -2556,16 +2563,22 @@ func (e *Engine) captureChampSelect(ctx context.Context, client *lcu.Client, ses
 				if errors.Is(err, context.Canceled) {
 					// Request was already dispatched over the wire before a dodge/transition cancelled pCtx;
 					// the server may have already applied Active:true before seeing TCP close. Mark
-					// cloudTelemetryActive=true so serialized clearCloudLiveTelemetry guarantees Active:false.
+					// cloudTelemetryActive=true ONLY if still bound to the same room so serialized
+					// clearCloudLiveTelemetry / retractCloudLiveTelemetryOnly guarantees Active:false
+					// without ever poisoning a newly bound room.
 					e.mu.Lock()
-					e.cloudTelemetryActive = true
+					if e.cfg.RoomCode == code {
+						e.cloudTelemetryActive = true
+					}
 					e.mu.Unlock()
 				} else {
 					e.handleTelemetryPushError(err)
 				}
 			} else {
 				e.mu.Lock()
-				e.cloudTelemetryActive = true
+				if e.cfg.RoomCode == code {
+					e.cloudTelemetryActive = true
+				}
 				e.mu.Unlock()
 			}
 		}(tel, mySeq, pushCtx, pushCancel)
@@ -2647,9 +2660,10 @@ func (e *Engine) applyLiveClientData(ctx context.Context, data *liveclient.AllGa
 	e.syncHUD()
 
 	if suppressed {
-		// If suppressed flipped false -> true after we already pushed Active: true, retract once from cloud
-		// while keeping local e.liveTelemetry intact for the local Win32 HUD.
-		if wasCloudActive {
+		// If suppressed flipped false -> true after we already pushed Active: true OR while an async
+		// ChampSelect push was in-flight and just cancelled, retract once from cloud while keeping
+		// local e.liveTelemetry intact for the local Win32 HUD.
+		if wasCloudActive || prevCancel != nil {
 			e.retractCloudLiveTelemetryOnly(ctx, mySeq)
 		}
 		return
@@ -2669,7 +2683,10 @@ func (e *Engine) applyLiveClientData(ctx context.Context, data *liveclient.AllGa
 			e.handleTelemetryPushError(err)
 		} else {
 			e.mu.Lock()
-			if e.liveTelemetrySeq == mySeq {
+			// Always record cloudTelemetryActive=true when PushLiveTelemetry succeeded on the
+			// currently bound room (even if clearCloudLiveTelemetry already incremented seq and
+			// is waiting on livePushMu!) so the serialized clear sends Active:false.
+			if e.cfg.RoomCode == code {
 				e.cloudTelemetryActive = true
 			}
 			e.mu.Unlock()
@@ -3011,7 +3028,10 @@ func (e *Engine) deliverNormalizedMatchDetail(ctx context.Context, client *lcu.C
 	e.mu.RUnlock()
 
 	if rec := lcu.ExtractCoplayFromMatchDetail(detail, puuid, sid); rec != nil {
-		e.storeCoplayRecord(rec)
+		if rec.CreatedAtMs <= 0 {
+			rec.CreatedAtMs = time.Now().UnixMilli()
+		}
+		e.recordCoplayRecord(rec)
 	}
 	payload := lcu.NormalizeMatchDetail(detail, puuid, sid, floors, e.champs, includeAll)
 	e.deliverMatchIngestFull(ctx, client, payload, false, lcu.ExtractGameCreationMs(detail))
@@ -3135,6 +3155,15 @@ func (e *Engine) processEogPayload(ctx context.Context, client *lcu.Client, eog 
 	floors := e.floors
 	includeAll := e.cfg.IncludeAllTeams || e.damage.Mode() == damage.ModeCustom10
 	e.mu.RUnlock()
+
+	// Extract full coplay record (allies + enemies + remake metadata) directly from EOG teams
+	// with zero extra HTTP requests so live high-ELO enemy negative signals & remake lockstep work.
+	if rec := lcu.ExtractCoplayFromEog(eog, puuid, sid); rec != nil {
+		if rec.CreatedAtMs <= 0 {
+			rec.CreatedAtMs = time.Now().UnixMilli()
+		}
+		e.recordCoplayRecord(rec)
+	}
 
 	payload := lcu.NormalizeEogStatsBlockWithLocal(eog, puuid, sid, floors, e.champs, includeAll)
 	if len(payload.Players) == 0 && payload.MatchOutcome != "remake" {
@@ -3313,7 +3342,8 @@ func (e *Engine) deliverMatchIngestFullWithMode(ctx context.Context, client *lcu
 		}
 		ds := e.damage.Snapshot()
 		isManualRoster := ds.RosterSource == "manual" && !ds.Placeholder && len(ds.Players) >= 2
-		eval := e.evaluateMatchCrewWithRemake(ctx, client, payloadCopy.GameID, createdAtMs, false, true, payloadCopy.Players, true)
+		isCustomRemake := strings.Contains(payloadCopy.QueueName, "自定义") || len(payloadCopy.Players) > 5
+		eval := e.evaluateMatchCrewWithRemake(ctx, client, payloadCopy.GameID, createdAtMs, isCustomRemake, true, payloadCopy.Players, true)
 		if eval.Kind == CrewVerdictSolo || eval.Kind == CrewVerdictSuspected {
 			isL1Solo := eval.Source == "L1_solo_lobby"
 			if !autoSolo && (isL1Solo || !isManualRoster) {
@@ -3324,6 +3354,13 @@ func (e *Engine) deliverMatchIngestFullWithMode(ctx context.Context, client *lcu
 				e.syncHUD()
 				return
 			}
+		} else if eval.Kind == CrewVerdictConfirmed || eval.Kind == CrewVerdictCustom {
+			if !isManualRoster {
+				ingestOpts.CrewPUUIDs = eval.CrewPUUIDs
+				ingestOpts.CrewNames = eval.CrewNames
+			}
+			ingestOpts.CrewSummary = eval.BadgeLabel
+			ingestOpts.CrewSource = eval.Source
 		}
 	}
 

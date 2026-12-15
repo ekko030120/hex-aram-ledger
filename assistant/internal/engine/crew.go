@@ -668,6 +668,33 @@ func (e *Engine) storeCoplayRecord(rec *lcu.MatchCoplayRecord) {
 	e.storeCoplayRecordLocked(rec)
 }
 
+// recordCoplayRecord stores a full MatchCoplayRecord (from EOG or match detail) and ensures its
+// GameID is registered at the front of recentGameOrder so consecutive live games see full ally+enemy data.
+func (e *Engine) recordCoplayRecord(rec *lcu.MatchCoplayRecord) {
+	if rec == nil || rec.GameID == "" {
+		return
+	}
+	e.crew.mu.Lock()
+	defer e.crew.mu.Unlock()
+	e.storeCoplayRecordLocked(rec)
+	e.prependRecentGameOrderLocked(rec.GameID)
+}
+
+func (e *Engine) prependRecentGameOrderLocked(gid string) {
+	if gid == "" {
+		return
+	}
+	for _, existing := range e.crew.recentGameOrder {
+		if existing == gid {
+			return
+		}
+	}
+	e.crew.recentGameOrder = append([]string{gid}, e.crew.recentGameOrder...)
+	if len(e.crew.recentGameOrder) > maxCoplayWindow {
+		e.crew.recentGameOrder = e.crew.recentGameOrder[:maxCoplayWindow]
+	}
+}
+
 func (e *Engine) storeCoplayRecordForGen(rec *lcu.MatchCoplayRecord, gen uint64) {
 	if rec == nil || rec.GameID == "" {
 		return
@@ -682,7 +709,15 @@ func (e *Engine) storeCoplayRecordForGen(rec *lcu.MatchCoplayRecord, gen uint64)
 
 func (e *Engine) storeCoplayRecordLocked(rec *lcu.MatchCoplayRecord) {
 	e.crew.initLocked()
-	if _, exists := e.crew.coplayByGameID[rec.GameID]; !exists {
+	if existing, exists := e.crew.coplayByGameID[rec.GameID]; exists && existing != nil {
+		// Never let a stripped ingest-only record (no EnemyCoPlayers, no HumanCount) clobber a
+		// complete detail/EOG record that already captured enemy negative signals and remake metadata.
+		existingRich := len(existing.EnemyCoPlayers) > 0 || existing.HumanCount > 0
+		incomingPartial := len(rec.EnemyCoPlayers) == 0 && rec.HumanCount == 0
+		if existingRich && incomingPartial {
+			return
+		}
+	} else {
 		e.crew.coplayCacheOrd = append(e.crew.coplayCacheOrd, rec.GameID)
 		if len(e.crew.coplayCacheOrd) > maxCoplayCache {
 			evict := e.crew.coplayCacheOrd[0]
@@ -1254,13 +1289,13 @@ func (e *Engine) evaluateMatchCrewWithRemake(
 	windowRecs := make([]*lcu.MatchCoplayRecord, 0, len(selectedIDs))
 	seenTargetInWindow := false
 	for _, gid := range selectedIDs {
-		if gid == gameID && gameID != "" {
-			seenTargetInWindow = true
-		}
 		if rec, ok := e.crew.coplayByGameID[gid]; ok && rec != nil {
 			windowRecs = append(windowRecs, rec)
-			if gid == gameID && rec.IsRemake {
-				isRemake = true
+			if gid == gameID && gameID != "" {
+				seenTargetInWindow = true
+				if rec.IsRemake {
+					isRemake = true
+				}
 			}
 		}
 	}
@@ -1699,12 +1734,39 @@ func (e *Engine) shouldSuppressCloudLiveTelemetry(players []cloud.LiveTelemetryP
 	selectedIDs := selectCoplayWindow(windowIDs, curActiveGID, 20)
 	coplayByPUUID := make(map[string]int)
 	coplayByFullID := make(map[string]int)
+	enemyByPUUID := make(map[string]int)
+	enemyByFullID := make(map[string]int)
 	// Per-normName count is tracked as the MAX count of any SINGLE PUUID (never summed across distinct PUUIDs!)
 	coplayPerNormPUUID := make(map[string]map[string]int)
+	enemyPerNormPUUID := make(map[string]map[string]int)
 	coplayWindowCount := 0
 	for _, gid := range selectedIDs {
 		rec := e.crew.coplayByGameID[gid]
-		if rec == nil || rec.IsRemake {
+		if rec == nil {
+			continue
+		}
+		if !rec.IsCustom {
+			for _, em := range rec.EnemyCoPlayers {
+				epu := lcu.CleanPUUID(em.PUUID)
+				if epu != "" {
+					enemyByPUUID[epu]++
+				}
+				if fid := fullCrewIDKey(em.DisplayName, em.TagLine); fid != "" {
+					enemyByFullID[fid]++
+				}
+				if em.NormName != "" {
+					idKey := epu
+					if idKey == "" {
+						idKey = "puuidless:" + em.NormName
+					}
+					if enemyPerNormPUUID[em.NormName] == nil {
+						enemyPerNormPUUID[em.NormName] = make(map[string]int)
+					}
+					enemyPerNormPUUID[em.NormName][idKey]++
+				}
+			}
+		}
+		if rec.IsRemake {
 			continue
 		}
 		coplayWindowCount++
@@ -1730,23 +1792,82 @@ func (e *Engine) shouldSuppressCloudLiveTelemetry(players []cloud.LiveTelemetryP
 	}
 	e.crew.mu.Unlock()
 
-	coplayMaxSingleByNorm := func(nk string) int {
-		best := 0
-		for _, cnt := range coplayPerNormPUUID[nk] {
-			if cnt > best {
-				best = cnt
+	coplayConfirmedByNorm := func(nk string) bool {
+		for idKey, cnt := range coplayPerNormPUUID[nk] {
+			if cnt >= 2 && enemyPerNormPUUID[nk][idKey] < cnt+1 {
+				return true
 			}
 		}
-		return best
+		return false
 	}
 
-	isSelfLiveName := func(raw string) bool {
-		nk := normCrewName(raw)
+	// Build floors PUUID resolution maps FIRST so both Tab 0 overlap checks and L3/L4 checks
+	// strictly respect ChampSelect PUUIDs (preventing a duplicate-name stranger in LiveClient
+	// from matching a PUUID-known Tab 0 friend whose TagLine is blank!).
+	floorPUUIDByFull := make(map[string]string)
+	floorPUUIDByChamp := make(map[string]string)
+	floorPUUIDByFloor := make(map[int]string)
+	floorPUUIDByNorm := make(map[string]string)
+	floorNormCounts := make(map[string]int)
+	if floors != nil {
+		for _, fe := range floors.Entries {
+			if nk := normCrewName(fe.SummonerName); nk != "" {
+				floorNormCounts[nk]++
+			}
+		}
+		for _, fe := range floors.Entries {
+			pu := lcu.CleanPUUID(fe.PUUID)
+			if pu == "" {
+				continue
+			}
+			if fe.Floor > 0 {
+				floorPUUIDByFloor[fe.Floor] = pu
+			}
+			if fid := fullCrewIDKey(fe.SummonerName, fe.TagLine); fid != "" {
+				floorPUUIDByFull[fid] = pu
+			}
+			if ck := strings.ToLower(strings.TrimSpace(fe.ChampionName)); ck != "" {
+				floorPUUIDByChamp[ck] = pu
+			}
+			if nk := normCrewName(fe.SummonerName); nk != "" && floorNormCounts[nk] == 1 {
+				floorPUUIDByNorm[nk] = pu
+			}
+		}
+	}
+	resolveFloorPUUID := func(lp cloud.LiveTelemetryPlayer) string {
+		if fid := fullCrewIDKey(lp.SummonerName, ""); fid != "" {
+			if pu := floorPUUIDByFull[fid]; pu != "" {
+				return pu
+			}
+		}
+		if lp.Floor > 0 {
+			if pu := floorPUUIDByFloor[lp.Floor]; pu != "" {
+				return pu
+			}
+		}
+		if lp.ChampionName != "" {
+			if pu := floorPUUIDByChamp[strings.ToLower(strings.TrimSpace(lp.ChampionName))]; pu != "" {
+				return pu
+			}
+		}
+		if nk := normCrewName(lp.SummonerName); nk != "" {
+			if pu := floorPUUIDByNorm[nk]; pu != "" {
+				return pu
+			}
+		}
+		return ""
+	}
+
+	isSelfLivePlayer := func(lp cloud.LiveTelemetryPlayer, resolvedPU string) bool {
+		if localPUUID != "" && resolvedPU != "" {
+			return resolvedPU == localPUUID
+		}
+		nk := normCrewName(lp.SummonerName)
 		if nk == "" || localName == "" || nk != localName {
 			return false
 		}
 		if localTagLine != "" {
-			if tag := extractCrewTagLine(raw); tag != "" && !strings.EqualFold(tag, localTagLine) {
+			if tag := extractCrewTagLine(lp.SummonerName); tag != "" && !strings.EqualFold(tag, localTagLine) {
 				return false
 			}
 		}
@@ -1828,9 +1949,11 @@ func (e *Engine) shouldSuppressCloudLiveTelemetry(players []cloud.LiveTelemetryP
 				}
 			}
 		}
-		// Check LiveClient players against non-self Tab 0 players (full Riot ID strict when both sides carry tagLine)
+		// Check LiveClient players against non-self Tab 0 players (skip players whose exact PUUID
+		// was already authoritatively resolved & checked via floors above!)
 		for _, lp := range players {
-			if isSelfLiveName(lp.SummonerName) {
+			resolvedPU := resolveFloorPUUID(lp)
+			if isSelfLivePlayer(lp, resolvedPU) || resolvedPU != "" {
 				continue
 			}
 			lpFull := fullCrewIDKey(lp.SummonerName, "")
@@ -1859,33 +1982,11 @@ func (e *Engine) shouldSuppressCloudLiveTelemetry(players []cloud.LiveTelemetryP
 	}
 
 	// L3 / L4 check: inspect floors.Entries exact PUUID FIRST (highest fidelity against duplicate names!)
-	floorPUUIDByFull := make(map[string]string)
-	floorPUUIDByChamp := make(map[string]string)
-	floorPUUIDByFloor := make(map[int]string)
-	floorPUUIDByNorm := make(map[string]string)
-	floorNormCounts := make(map[string]int)
 	if floors != nil {
-		for _, fe := range floors.Entries {
-			if nk := normCrewName(fe.SummonerName); nk != "" {
-				floorNormCounts[nk]++
-			}
-		}
 		for _, fe := range floors.Entries {
 			pu := lcu.CleanPUUID(fe.PUUID)
 			if pu == "" {
 				continue
-			}
-			if fe.Floor > 0 {
-				floorPUUIDByFloor[fe.Floor] = pu
-			}
-			if fid := fullCrewIDKey(fe.SummonerName, fe.TagLine); fid != "" {
-				floorPUUIDByFull[fid] = pu
-			}
-			if ck := strings.ToLower(strings.TrimSpace(fe.ChampionName)); ck != "" {
-				floorPUUIDByChamp[ck] = pu
-			}
-			if nk := normCrewName(fe.SummonerName); nk != "" && floorNormCounts[nk] == 1 {
-				floorPUUIDByNorm[nk] = pu
 			}
 			if localPUUID != "" && pu == localPUUID {
 				continue
@@ -1893,7 +1994,7 @@ func (e *Engine) shouldSuppressCloudLiveTelemetry(players []cloud.LiveTelemetryP
 			if _, ok := friendsByPUUID[pu]; ok {
 				return false, ""
 			}
-			if coplayByPUUID[pu] >= 2 {
+			if coplayByPUUID[pu] >= 2 && enemyByPUUID[pu] < coplayByPUUID[pu]+1 {
 				return false, ""
 			}
 			fullDisplay := fe.SummonerName
@@ -1928,56 +2029,39 @@ func (e *Engine) shouldSuppressCloudLiveTelemetry(players []cloud.LiveTelemetryP
 		return false
 	}
 
-	if hasFriends || coplayWindowCount > 0 {
-		for _, lp := range players {
-			if isSelfLiveName(lp.SummonerName) {
-				continue
-			}
-			// If this LiveClient player already resolved to a known FloorEntry PUUID, step above was authoritative!
-			resolvedFloorPU := ""
-			if fid := fullCrewIDKey(lp.SummonerName, ""); fid != "" {
-				resolvedFloorPU = floorPUUIDByFull[fid]
-			}
-			if resolvedFloorPU == "" && lp.Floor > 0 {
-				resolvedFloorPU = floorPUUIDByFloor[lp.Floor]
-			}
-			if resolvedFloorPU == "" && lp.ChampionName != "" {
-				resolvedFloorPU = floorPUUIDByChamp[strings.ToLower(strings.TrimSpace(lp.ChampionName))]
-			}
-			if resolvedFloorPU == "" {
-				if nk := normCrewName(lp.SummonerName); nk != "" {
-					resolvedFloorPU = floorPUUIDByNorm[nk]
-				}
-			}
-			if resolvedFloorPU != "" {
-				continue
-			}
-
-			if matchFriendByLiveName(lp.SummonerName) {
+	for _, lp := range players {
+		resolvedFloorPU := resolveFloorPUUID(lp)
+		if isSelfLivePlayer(lp, resolvedFloorPU) || resolvedFloorPU != "" {
+			continue
+		}
+		// Local acquaintance book (disk-backed) works consistently even before LCU friends/coplay finish warming
+		if ok, _ := e.damage.IsLocalAcquaintance("", lp.SummonerName); ok {
+			return false, ""
+		}
+		if !(hasFriends || coplayWindowCount > 0) {
+			continue
+		}
+		if matchFriendByLiveName(lp.SummonerName) {
+			return false, ""
+		}
+		if fid := fullCrewIDKey(lp.SummonerName, ""); fid != "" {
+			if coplayByFullID[fid] >= 2 && enemyByFullID[fid] < coplayByFullID[fid]+1 {
 				return false, ""
 			}
-			if fid := fullCrewIDKey(lp.SummonerName, ""); fid != "" {
-				if coplayByFullID[fid] >= 2 {
-					return false, ""
+			// Only fall back to single-PUUID normName count if we have NO tagLine-indexed entries for this name
+			nk := normCrewName(lp.SummonerName)
+			hasOtherTagForName := false
+			for k := range coplayByFullID {
+				if strings.HasPrefix(k, nk+"#") && k != fid {
+					hasOtherTagForName = true
+					break
 				}
-				// Only fall back to single-PUUID normName count if we have NO tagLine-indexed entries for this name
-				nk := normCrewName(lp.SummonerName)
-				hasOtherTagForName := false
-				for k := range coplayByFullID {
-					if strings.HasPrefix(k, nk+"#") && k != fid {
-						hasOtherTagForName = true
-						break
-					}
-				}
-				if !hasOtherTagForName && coplayMaxSingleByNorm(nk) >= 2 {
-					return false, ""
-				}
-			} else if nk := normCrewName(lp.SummonerName); nk != "" && coplayMaxSingleByNorm(nk) >= 2 {
+			}
+			if !hasOtherTagForName && coplayConfirmedByNorm(nk) {
 				return false, ""
 			}
-			if ok, _ := e.damage.IsLocalAcquaintance("", lp.SummonerName); ok {
-				return false, ""
-			}
+		} else if nk := normCrewName(lp.SummonerName); nk != "" && coplayConfirmedByNorm(nk) {
+			return false, ""
 		}
 	}
 

@@ -782,6 +782,49 @@ func (e *Engine) hasConflictingPUUIDForNameLocked(cp, nk string) bool {
 	return false
 }
 
+// hasConflictingTagLineForNameLocked reports whether any known player or gtag memory entry
+// with normalized gameName/name == nk belongs to a DIFFERENT non-empty TagLine than tagLine.
+// Prevents a PUUID-less duplicate-name stranger (e.g. LiveClient 眼泪成诗#96365) from matching
+// bare-name memory (gname:眼泪成诗) written for 眼泪成诗#45213.
+func (e *Engine) hasConflictingTagLineForNameLocked(tagLine, nk string) bool {
+	tl := strings.ToLower(strings.TrimSpace(tagLine))
+	if tl == "" || nk == "" {
+		return false
+	}
+	wantKey := "gtag:" + nk + "#" + tl
+	prefix := "gtag:" + nk + "#"
+	for _, pl := range e.players {
+		if (pl.GameName != "" && normName(pl.GameName) == nk) || normName(pl.Name) == nk {
+			if plTag := strings.ToLower(strings.TrimSpace(pl.TagLine)); plTag != "" && plTag != tl {
+				return true
+			}
+		}
+	}
+	for k := range e.aliasMemory {
+		if strings.HasPrefix(k, prefix) && k != wantKey {
+			return true
+		}
+	}
+	for k := range e.factorMemory {
+		if strings.HasPrefix(k, prefix) && k != wantKey {
+			return true
+		}
+	}
+	for k := range e.excludedMemory {
+		if strings.HasPrefix(k, prefix) && k != wantKey {
+			return true
+		}
+	}
+	for _, entry := range e.knownCrew {
+		if normName(entry.Name) == nk {
+			if eTag := strings.ToLower(extractTagLine(entry.Name)); eTag != "" && eTag != tl {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (e *Engine) rememberFactorLocked(p Player) {
 	f := clampFactor(p.Factor)
 	for _, k := range playerStrongFactorKeys(p) {
@@ -802,9 +845,14 @@ func (e *Engine) recallFactorLocked(p Player) Factor {
 		}
 	}
 	cp := lcu.CleanPUUID(p.PUUID)
+	ptl := strings.TrimSpace(p.TagLine)
+	if ptl == "" {
+		ptl = extractTagLine(p.GameName)
+	}
 	for _, k := range playerWeakFactorKeys(p) {
 		nk := strings.TrimPrefix(strings.TrimPrefix(k, "gname:"), "name:")
-		if cp != "" && e.hasConflictingPUUIDForNameLocked(cp, nk) {
+		if (cp != "" && e.hasConflictingPUUIDForNameLocked(cp, nk)) ||
+			(ptl != "" && e.hasConflictingTagLineForNameLocked(ptl, nk)) {
 			continue
 		}
 		if f, ok := e.factorMemory[k]; ok {
@@ -850,9 +898,14 @@ func (e *Engine) recallAliasLocked(p Player) string {
 		}
 	}
 	cp := lcu.CleanPUUID(p.PUUID)
+	ptl := strings.TrimSpace(p.TagLine)
+	if ptl == "" {
+		ptl = extractTagLine(p.GameName)
+	}
 	for _, k := range playerWeakAliasKeys(p) {
 		nk := strings.TrimPrefix(k, "gname:")
-		if cp != "" && e.hasConflictingPUUIDForNameLocked(cp, nk) {
+		if (cp != "" && e.hasConflictingPUUIDForNameLocked(cp, nk)) ||
+			(ptl != "" && e.hasConflictingTagLineForNameLocked(ptl, nk)) {
 			continue
 		}
 		if alias, ok := e.aliasMemory[k]; ok && strings.TrimSpace(alias) != "" {
@@ -896,9 +949,14 @@ func (e *Engine) recallExcludedLocked(p Player) bool {
 		}
 	}
 	cp := lcu.CleanPUUID(p.PUUID)
+	ptl := strings.TrimSpace(p.TagLine)
+	if ptl == "" {
+		ptl = extractTagLine(p.GameName)
+	}
 	for _, k := range playerWeakAliasKeys(p) {
 		nk := strings.TrimPrefix(k, "gname:")
-		if cp != "" && e.hasConflictingPUUIDForNameLocked(cp, nk) {
+		if (cp != "" && e.hasConflictingPUUIDForNameLocked(cp, nk)) ||
+			(ptl != "" && e.hasConflictingTagLineForNameLocked(ptl, nk)) {
 			continue
 		}
 		if ex, ok := e.excludedMemory[k]; ok && ex {

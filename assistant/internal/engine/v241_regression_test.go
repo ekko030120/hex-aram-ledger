@@ -985,3 +985,478 @@ func TestV241_B5_ReconnectPhaseLogAndHUDState(t *testing.T) {
 		t.Fatalf("expected friendly Reconnect log message, got logs=%+v", snap.Logs)
 	}
 }
+
+// Review Hardening #1: Live match detail & EOG MUST preserve EnemyCoPlayers across recordCoplayFromIngest
+// so consecutive live high-ELO matches retain negative enemy collision signals and remake lockstep checks.
+func TestV241_Review_LiveDetailAndEogPreserveEnemyCoPlayers(t *testing.T) {
+	eng := New(Options{ConfigDir: t.TempDir()})
+	eng.mu.Lock()
+	eng.localPUUID = "p-me"
+	eng.localGameName = "我本人"
+	eng.localTagLine = "1001"
+	eng.mu.Unlock()
+
+	nowMs := time.Now().UnixMilli()
+	// Game 1 delivered via WS EOG where 高分路人甲 is on the ENEMY team
+	eog1 := map[string]any{
+		"gameId":          55001,
+		"queueId":         2400,
+		"gameMode":        "KIWI",
+		"gameLength":      960,
+		"endOfGameResult": "GameComplete",
+		"localPlayer":     map[string]any{"teamId": 100, "puuid": "p-me"},
+		"teams": []any{
+			map[string]any{
+				"teamId":       100,
+				"isPlayerTeam": true,
+				"players": []any{
+					map[string]any{"puuid": "p-me", "riotIdGameName": "我本人", "riotIdTagLine": "1001", "isLocalPlayer": true, "championId": 1, "stats": map[string]any{"TOTAL_DAMAGE_DEALT_TO_CHAMPIONS": 20000}},
+					map[string]any{"puuid": "p-r1", "riotIdGameName": "路人1", "championId": 2, "stats": map[string]any{"TOTAL_DAMAGE_DEALT_TO_CHAMPIONS": 15000}},
+				},
+			},
+			map[string]any{
+				"teamId": 200,
+				"players": []any{
+					map[string]any{"puuid": "p-snipe", "riotIdGameName": "楚岩cy", "riotIdTagLine": "8888", "championId": 3, "stats": map[string]any{"TOTAL_DAMAGE_DEALT_TO_CHAMPIONS": 22000}},
+				},
+			},
+		},
+	}
+	eng.processEogPayload(context.Background(), nil, eog1, "")
+
+	eng.crew.mu.Lock()
+	rec1 := eng.crew.coplayByGameID["55001"]
+	eng.crew.mu.Unlock()
+	if rec1 == nil || len(rec1.EnemyCoPlayers) != 1 || rec1.EnemyCoPlayers[0].PUUID != "p-snipe" {
+		t.Fatalf("EOG delivery MUST preserve EnemyCoPlayers without being clobbered by recordCoplayFromIngest, got %+v", rec1)
+	}
+
+	// Game 2 delivered via deliverNormalizedMatchDetail where 楚岩cy is on ENEMY team again
+	detail2 := map[string]any{
+		"gameId":       55002,
+		"gameCreation": float64(nowMs - 600000),
+		"gameDuration": 900,
+		"queueId":      2400,
+		"gameMode":     "KIWI",
+		"mapId":        12,
+		"participantIdentities": []any{
+			map[string]any{"participantId": 1, "player": map[string]any{"puuid": "p-me", "gameName": "我本人", "tagLine": "1001"}},
+			map[string]any{"participantId": 2, "player": map[string]any{"puuid": "p-r2", "gameName": "路人2", "tagLine": "2"}},
+			map[string]any{"participantId": 6, "player": map[string]any{"puuid": "p-snipe", "gameName": "楚岩cy", "tagLine": "8888"}},
+		},
+		"participants": []any{
+			map[string]any{"participantId": 1, "teamId": 100, "championId": 1, "stats": map[string]any{"totalDamageDealtToChampions": 18000}},
+			map[string]any{"participantId": 2, "teamId": 100, "championId": 2, "stats": map[string]any{"totalDamageDealtToChampions": 16000}},
+			map[string]any{"participantId": 6, "teamId": 200, "championId": 3, "stats": map[string]any{"totalDamageDealtToChampions": 21000}},
+		},
+	}
+	eng.deliverNormalizedMatchDetail(context.Background(), nil, detail2)
+	eng.crew.mu.Lock()
+	rec2 := eng.crew.coplayByGameID["55002"]
+	eng.crew.mu.Unlock()
+	if rec2 == nil || len(rec2.EnemyCoPlayers) != 1 || rec2.EnemyCoPlayers[0].PUUID != "p-snipe" {
+		t.Fatalf("deliverNormalizedMatchDetail MUST preserve EnemyCoPlayers without recordCoplayFromIngest clobbering, got %+v", rec2)
+	}
+}
+
+// Review Hardening #2: When gameID is listed in recentGameOrder but NOT yet present in coplayByGameID
+// (e.g. background warm still running or 503), evaluateMatchCrew MUST still count the current match's players!
+func TestV241_Review_EvaluateMatchCrewCountsTargetWhenInOrderButUncached(t *testing.T) {
+	eng := New(Options{ConfigDir: t.TempDir()})
+	eng.mu.Lock()
+	eng.localPUUID = "p-me"
+	eng.localGameName = "我本人"
+	eng.mu.Unlock()
+
+	nowMs := time.Now().UnixMilli()
+	eng.crew.mu.Lock()
+	eng.crew.initLocked()
+	// G3 is in recentGameOrder, but coplayByGameID only has G1 and G2 cached so far!
+	eng.crew.recentGameOrder = []string{"G3", "G2", "G1"}
+	eng.crew.coplayByGameID["G1"] = &lcu.MatchCoplayRecord{
+		GameID: "G1", CreatedAtMs: nowMs - 40*60*1000, HumanCount: 5,
+		CoPlayers: []lcu.CoplayMember{{PUUID: "p-mate", DisplayName: "真车友", NormName: "真车友"}},
+	}
+	eng.crew.coplayByGameID["G2"] = &lcu.MatchCoplayRecord{
+		GameID: "G2", CreatedAtMs: nowMs - 20*60*1000, HumanCount: 5,
+		CoPlayers: []lcu.CoplayMember{{PUUID: "p-mate", DisplayName: "真车友", NormName: "真车友"}},
+	}
+	eng.crew.mu.Unlock()
+
+	ev := eng.evaluateMatchCrew(context.Background(), nil, "G3", nowMs, false, []cloud.MatchIngestPlayer{
+		{PUUID: "p-me", SummonerName: "我本人"},
+		{PUUID: "p-mate", SummonerName: "真车友"},
+		{PUUID: "p-r1", SummonerName: "路人1"},
+	}, true)
+	if ev.Kind != CrewVerdictConfirmed || !ev.CrewPUUIDs["p-mate"] {
+		t.Fatalf("uncached G3 in recentGameOrder MUST still be counted (2 cached + G3 = 3 -> Confirmed), got %+v", ev)
+	}
+}
+
+// Review Hardening #3: shouldSuppressCloudLiveTelemetry MUST NOT let a duplicate-name LiveClient stranger
+// bypass floors PUUID rejection via bare-name Tab 0 fallback, AND MUST apply enemy negative signal to L4 coplay.
+func TestV241_Review_SoloGuardBlocksTab0BareNameBypassAndEnemyPoolRegular(t *testing.T) {
+	eng := New(Options{ConfigDir: t.TempDir()})
+	eng.mu.Lock()
+	eng.lcuStatus = lcu.StatusConnected
+	eng.localPUUID = "pu-me"
+	eng.localGameName = "我本人"
+	eng.localTagLine = "1001"
+	eng.cfg.RoomCode = "ROOM01"
+	// ChampSelect floors captured exact PUUID of teammate 眼泪成诗#96365 (a STRANGER!)
+	eng.floors = lcu.ExtractChampSelectFloors(map[string]any{
+		"myTeam": []any{
+			map[string]any{"cellId": 1, "puuid": "pu-me", "gameName": "我本人", "tagLine": "1001", "championId": 1},
+			map[string]any{"cellId": 2, "puuid": "pu-stranger-96365", "gameName": "眼泪成诗", "tagLine": "96365", "championId": 2},
+		},
+	}, lcu.NewChampionLookup())
+	eng.mu.Unlock()
+
+	// Tab 0 holds friend 眼泪成诗 with PUUID="pu-friend-45213" and BLANK TagLine!
+	eng.damage.SyncLobbyMembers(&lcu.LobbySnapshot{
+		PartyID: "party-old",
+		QueueID: 2400,
+		Members: []lcu.LobbyMember{
+			{PUUID: "pu-me", GameName: "我本人", DisplayName: "我本人", IsLeader: true},
+			{PUUID: "pu-friend-45213", GameName: "眼泪成诗", DisplayName: "眼泪成诗"},
+		},
+	})
+	eng.crew.mu.Lock()
+	eng.crew.initLocked()
+	eng.crew.friendsFetchedAt = time.Now()
+	eng.crew.mu.Unlock()
+
+	livePlayers := []cloud.LiveTelemetryPlayer{
+		{SummonerName: "我本人#1001", Floor: 1},
+		{SummonerName: "眼泪成诗#96365", Floor: 2},
+	}
+	if suppressed, _ := eng.shouldSuppressCloudLiveTelemetry(livePlayers); !suppressed {
+		t.Fatal("duplicate-name stranger resolved by floors PUUID MUST NOT bypass Tab 0 check via blank TagLine bare name")
+	}
+
+	// High-ELO pool regular: 2 ally games AND 3 enemy games in recent window -> MUST remain suppressed!
+	eng.damage.ClearLiveLobby()
+	eng.mu.Lock()
+	eng.floors = lcu.ExtractChampSelectFloors(map[string]any{
+		"myTeam": []any{
+			map[string]any{"cellId": 1, "puuid": "pu-me", "gameName": "我本人", "tagLine": "1001", "championId": 1},
+			map[string]any{"cellId": 2, "puuid": "pu-poolreg", "gameName": "楚岩cy", "tagLine": "8888", "championId": 2},
+		},
+	}, lcu.NewChampionLookup())
+	eng.mu.Unlock()
+	eng.crew.mu.Lock()
+	eng.crew.recentGameOrder = []string{"E3", "E2", "E1", "A2", "A1"}
+	for _, gid := range []string{"A1", "A2"} {
+		eng.crew.coplayByGameID[gid] = &lcu.MatchCoplayRecord{
+			GameID: gid, HumanCount: 5,
+			CoPlayers: []lcu.CoplayMember{{PUUID: "pu-poolreg", DisplayName: "楚岩cy", TagLine: "8888", NormName: "楚岩cy"}},
+		}
+	}
+	for _, gid := range []string{"E1", "E2", "E3"} {
+		eng.crew.coplayByGameID[gid] = &lcu.MatchCoplayRecord{
+			GameID: gid, HumanCount: 5,
+			EnemyCoPlayers: []lcu.CoplayMember{{PUUID: "pu-poolreg", DisplayName: "楚岩cy", TagLine: "8888", NormName: "楚岩cy"}},
+		}
+	}
+	eng.crew.mu.Unlock()
+	if suppressed, _ := eng.shouldSuppressCloudLiveTelemetry([]cloud.LiveTelemetryPlayer{
+		{SummonerName: "我本人#1001", Floor: 1},
+		{SummonerName: "楚岩cy#8888", Floor: 2},
+	}); !suppressed {
+		t.Fatal("high-ELO pool regular with 2 ally + 3 enemy games MUST NOT unlock cloud live telemetry")
+	}
+}
+
+// Review Hardening #4: Concurrent ChampSelect/LiveClient cancellation, retract on suppressed flip
+// while ChampSelect push is in-flight, and room switch never poisoning cloudTelemetryActive for new room.
+func TestV241_Review_InFlightChampCancelToSuppressedRetractsAndRoomSwitchSafe(t *testing.T) {
+	var mu sync.Mutex
+	type pushRec struct {
+		room   string
+		active bool
+	}
+	var pushes []pushRec
+	firstStarted := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	var firstOnce sync.Once
+
+	cloudSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/live-telemetry") {
+			parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+			room := ""
+			if len(parts) >= 3 {
+				room = parts[2]
+			}
+			var p cloud.LiveTelemetryPayload
+			_ = json.NewDecoder(r.Body).Decode(&p)
+			if p.Active && room == "ROOMA1" {
+				firstOnce.Do(func() {
+					close(firstStarted)
+					select {
+					case <-releaseFirst:
+					case <-r.Context().Done():
+					}
+				})
+			}
+			mu.Lock()
+			pushes = append(pushes, pushRec{room: room, active: p.Active})
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":true}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer cloudSrv.Close()
+
+	eng := New(Options{ConfigDir: t.TempDir()})
+	eng.mu.Lock()
+	eng.lcuStatus = lcu.StatusConnected
+	eng.cloudStatus = "connected"
+	eng.cfg.ServerURL = cloudSrv.URL
+	eng.cfg.RoomCode = "ROOMA1"
+	eng.localPUUID = "p-me"
+	eng.localGameName = "我本人"
+	eng.mu.Unlock()
+
+	// Step 1: Allow ChampSelect push via AutoRecordSolo=true -> starts in-flight HTTP to ROOMA1
+	eng.SetAutoRecordSolo(true)
+	eng.captureChampSelect(context.Background(), nil, map[string]any{
+		"myTeam": []any{
+			map[string]any{"cellId": 1, "puuid": "p-me", "gameName": "我本人", "championId": 1},
+		},
+	})
+	select {
+	case <-firstStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for in-flight ChampSelect push to start")
+	}
+
+	// Step 2: Before ChampSelect push returns (cloudTelemetryActive is still FALSE!), flip to solo-suppressed
+	// and receive LiveClient tick -> MUST cancel ChampSelect push AND retract Active:false on ROOMA1!
+	eng.SetAutoRecordSolo(false)
+	eng.crew.mu.Lock()
+	eng.crew.friendsFetchedAt = time.Now()
+	eng.crew.mu.Unlock()
+	eng.applyLiveClientData(context.Background(), &liveclient.AllGameData{
+		ActivePlayer: liveclient.ActivePlayer{RiotID: "我本人#1", RiotIDGameName: "我本人", RiotIDTagLine: "1"},
+		GameData:     liveclient.LiveGameData{GameMode: "KIWI", GameTime: 30, MapNumber: 12},
+		AllPlayers: []liveclient.LivePlayer{
+			{RiotID: "我本人#1", RiotIDGameName: "我本人", RiotIDTagLine: "1", Team: "ORDER", ChampionName: "阿狸"},
+		},
+	})
+	close(releaseFirst)
+
+	mu.Lock()
+	sawRetract := false
+	for _, pr := range pushes {
+		if pr.room == "ROOMA1" && !pr.active {
+			sawRetract = true
+		}
+	}
+	mu.Unlock()
+	if !sawRetract {
+		t.Fatalf("flipping suppressed=true while ChampSelect push was in-flight MUST send Active:false retract, got pushes=%+v", pushes)
+	}
+
+	// Step 3: Room switch while ChampSelect push is in-flight to ROOMA2 -> MUST NOT poison ROOM_B!
+	secondStarted := make(chan struct{})
+	releaseSecond := make(chan struct{})
+	var secondOnce sync.Once
+	cloudSrv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/live-telemetry") {
+			parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+			room := ""
+			if len(parts) >= 3 {
+				room = parts[2]
+			}
+			var p cloud.LiveTelemetryPayload
+			_ = json.NewDecoder(r.Body).Decode(&p)
+			if p.Active && room == "ROOMA2" {
+				secondOnce.Do(func() {
+					close(secondStarted)
+					select {
+					case <-releaseSecond:
+					case <-r.Context().Done():
+					}
+				})
+			}
+			mu.Lock()
+			pushes = append(pushes, pushRec{room: room, active: p.Active})
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":true}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer cloudSrv2.Close()
+
+	eng.mu.Lock()
+	eng.cfg.ServerURL = cloudSrv2.URL
+	eng.cfg.RoomCode = "ROOMA2"
+	eng.cloudTelemetryActive = false
+	eng.lastChampSelectSig = ""
+	eng.mu.Unlock()
+	eng.SetAutoRecordSolo(true)
+	eng.captureChampSelect(context.Background(), nil, map[string]any{
+		"myTeam": []any{
+			map[string]any{"cellId": 1, "puuid": "p-me", "gameName": "我本人", "championId": 2},
+		},
+	})
+	select {
+	case <-secondStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for second in-flight ChampSelect push")
+	}
+	// Unbind ROOMA2 -> switch to ROOMB9 while ROOMA2 push is cancelled mid-flight!
+	if err := eng.BindRoom(context.Background(), "", "", "", nil); err != nil {
+		t.Fatalf("unbind failed: %v", err)
+	}
+	close(releaseSecond)
+	// Wait for cancelled goroutine to finish releasing livePushMu
+	eng.livePushMu.Lock()
+	eng.livePushMu.Unlock()
+
+	eng.mu.Lock()
+	eng.cfg.ServerURL = cloudSrv2.URL
+	eng.cfg.RoomCode = "ROOMB9"
+	eng.cloudStatus = "connected"
+	poisoned := eng.cloudTelemetryActive
+	eng.mu.Unlock()
+	if poisoned {
+		t.Fatal("cancelled push to ROOMA2 MUST NOT poison cloudTelemetryActive after unbind")
+	}
+	eng.clearCloudLiveTelemetry(context.Background(), true)
+	mu.Lock()
+	for _, pr := range pushes {
+		if pr.room == "ROOMB9" && !pr.active {
+			mu.Unlock()
+			t.Fatalf("ROOMB9 MUST NEVER receive Active:false from cancelled ROOMA2 push: %+v", pushes)
+		}
+	}
+	mu.Unlock()
+}
+
+// Review Hardening #5: Custom 10p remake MUST NOT be falsely intercepted as a solo remake!
+func TestV241_Review_Custom10pRemakeNotInterceptedAsSolo(t *testing.T) {
+	eng := New(Options{ConfigDir: t.TempDir()})
+	eng.mu.Lock()
+	eng.localPUUID = "p-me"
+	eng.localGameName = "我本人"
+	eng.mu.Unlock()
+	eng.crew.mu.Lock()
+	eng.crew.friendsFetchedAt = time.Now()
+	eng.crew.mu.Unlock()
+
+	players := make([]cloud.MatchIngestPlayer, 0, 10)
+	for i := 0; i < 10; i++ {
+		pu := fmt.Sprintf("p-%d", i)
+		nm := fmt.Sprintf("内战玩家%d", i)
+		if i == 0 {
+			pu = "p-me"
+			nm = "我本人"
+		}
+		side := "blue"
+		if i >= 5 {
+			side = "red"
+		}
+		players = append(players, cloud.MatchIngestPlayer{PUUID: pu, SummonerName: nm, Team10p: side})
+	}
+	eng.deliverMatchIngestFull(context.Background(), nil, cloud.MatchIngestPayload{
+		GameID:       "G_CUST10_REMAKE",
+		QueueName:    "自定义内战",
+		MatchOutcome: "remake",
+		Players:      players,
+	}, false, time.Now().UnixMilli())
+	if len(eng.Damage().Snapshot().History) != 1 || !eng.Damage().Snapshot().History[0].IsRemake {
+		t.Fatalf("custom 10p remake MUST be accepted (not intercepted as solo), got history=%+v", eng.Damage().Snapshot().History)
+	}
+}
+
+// Review Hardening #6: If applyLiveClientData is in-flight pushing Active:true and clearCloudLiveTelemetry
+// runs concurrently (bumping liveTelemetrySeq and waiting on livePushMu), applyLiveClientData MUST still
+// mark cloudTelemetryActive=true upon HTTP 200 so clearCloudLiveTelemetry sends Active:false!
+func TestV241_Review_ApplyLiveClientInFlightThenClearStillSendsActiveFalse(t *testing.T) {
+	var mu sync.Mutex
+	var actives []bool
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+
+	cloudSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/live-telemetry") {
+			var p cloud.LiveTelemetryPayload
+			_ = json.NewDecoder(r.Body).Decode(&p)
+			if p.Active {
+				once.Do(func() {
+					close(started)
+					<-release
+				})
+			}
+			mu.Lock()
+			actives = append(actives, p.Active)
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":true}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer cloudSrv.Close()
+
+	eng := New(Options{ConfigDir: t.TempDir()})
+	eng.mu.Lock()
+	eng.lcuStatus = lcu.StatusConnected
+	eng.cloudStatus = "connected"
+	eng.cfg.ServerURL = cloudSrv.URL
+	eng.cfg.RoomCode = "ROOMLC"
+	eng.cfg.AutoRecordSolo = true
+	eng.localPUUID = "p-me"
+	eng.localGameName = "我本人"
+	eng.mu.Unlock()
+
+	doneApply := make(chan struct{})
+	go func() {
+		defer close(doneApply)
+		eng.applyLiveClientData(context.Background(), &liveclient.AllGameData{
+			ActivePlayer: liveclient.ActivePlayer{RiotID: "我本人#1", RiotIDGameName: "我本人", RiotIDTagLine: "1"},
+			GameData:     liveclient.LiveGameData{GameMode: "KIWI", GameTime: 60, MapNumber: 12},
+			AllPlayers: []liveclient.LivePlayer{
+				{RiotID: "我本人#1", RiotIDGameName: "我本人", RiotIDTagLine: "1", Team: "ORDER", ChampionName: "阿狸"},
+			},
+		})
+	}()
+
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for applyLiveClientData HTTP push")
+	}
+
+	doneClear := make(chan struct{})
+	go func() {
+		defer close(doneClear)
+		eng.clearCloudLiveTelemetry(context.Background(), true)
+	}()
+	// Wait briefly until clearCloudLiveTelemetry has incremented liveTelemetrySeq and queued behind livePushMu
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		eng.mu.RLock()
+		seq := eng.liveTelemetrySeq
+		eng.mu.RUnlock()
+		if seq >= 2 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	close(release)
+	<-doneApply
+	<-doneClear
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(actives) != 2 || !actives[0] || actives[1] {
+		t.Fatalf("expected [true, false] sequence on concurrent applyLiveClientData + clearCloudLiveTelemetry, got %+v", actives)
+	}
+}

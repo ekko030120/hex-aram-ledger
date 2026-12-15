@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"hex-aram-assistant/internal/cloud"
 )
 
 func TestExtractCoplayEnemyCoPlayersAndTagLine(t *testing.T) {
@@ -241,5 +243,73 @@ func TestBackfillAugmentsNoCrossTeamDuplicateNameContamination(t *testing.T) {
 	if len(pCross.BannedAugmentsDetected) != 0 || len(pCross.Players[0].Augments) != 0 {
 		t.Fatalf("enemy duplicate-name banned augment MUST NOT cross-team backfill onto blue ally: augments=%+v banned=%+v",
 			pCross.Players[0].Augments, pCross.BannedAugmentsDetected)
+	}
+}
+
+func TestExtractCoplayFromEogCapturesAlliesEnemiesAndCustom(t *testing.T) {
+	eog := map[string]any{
+		"gameId":          99887766,
+		"queueId":         2400,
+		"gameMode":        "KIWI",
+		"gameLength":      1020,
+		"endOfGameResult": "GameComplete",
+		"localPlayer":     map[string]any{"teamId": 100, "puuid": "p-me"},
+		"teams": []any{
+			map[string]any{
+				"teamId":       100,
+				"isPlayerTeam": true,
+				"players": []any{
+					map[string]any{"puuid": "p-me", "riotIdGameName": "我方本人", "riotIdTagLine": "1001", "isLocalPlayer": true},
+					map[string]any{"puuid": "p-a1", "riotIdGameName": "队友甲", "riotIdTagLine": "2001"},
+					map[string]any{"puuid": "p-a2", "riotIdGameName": "队友乙", "riotIdTagLine": "2002"},
+				},
+			},
+			map[string]any{
+				"teamId": 200,
+				"players": []any{
+					map[string]any{"puuid": "p-e1", "riotIdGameName": "楚岩cy", "riotIdTagLine": "8888"},
+					map[string]any{"puuid": "p-e2", "riotIdGameName": "薄荷水", "riotIdTagLine": "9999"},
+				},
+			},
+		},
+	}
+	rec := ExtractCoplayFromEog(eog, "p-me", 0)
+	if rec == nil {
+		t.Fatalf("expected non-nil MatchCoplayRecord from EOG")
+	}
+	if rec.HumanCount != 3 || len(rec.CoPlayers) != 2 || len(rec.EnemyCoPlayers) != 2 {
+		t.Fatalf("unexpected EOG coplay record: human=%d allies=%+v enemies=%+v", rec.HumanCount, rec.CoPlayers, rec.EnemyCoPlayers)
+	}
+	if rec.EnemyCoPlayers[0].PUUID != "p-e1" || rec.EnemyCoPlayers[0].TagLine != "8888" {
+		t.Fatalf("expected enemy tagLine/PUUID preserved, got %+v", rec.EnemyCoPlayers[0])
+	}
+
+	// Custom EOG puts both teams into CoPlayers and leaves EnemyCoPlayers empty
+	eogCustom := map[string]any{
+		"gameId":   99887767,
+		"gameType": "CUSTOM_GAME",
+		"teams":    eog["teams"],
+	}
+	recCustom := ExtractCoplayFromEog(eogCustom, "p-me", 0)
+	if recCustom == nil || !recCustom.IsCustom || len(recCustom.CoPlayers) != 4 || len(recCustom.EnemyCoPlayers) != 0 {
+		t.Fatalf("unexpected custom EOG coplay record: %+v", recCustom)
+	}
+}
+
+func TestBackfillAugmentsTagLineConflictGuardWithoutPUUIDOrChamp(t *testing.T) {
+	target := &cloud.MatchIngestPayload{
+		GameID: "11574635840",
+		Players: []cloud.MatchIngestPlayer{
+			{SummonerName: "眼泪成诗#45213", Team10p: "blue"},
+		},
+	}
+	source := []cloud.MatchIngestPlayer{
+		{SummonerName: "眼泪成诗#96365", Team10p: "blue", Augments: []int{1025}},
+	}
+	if backfillAugmentsFromPlayers(target, source) {
+		t.Fatalf("expected different #TagLine to be blocked from bare-name augment backfill, got %+v", target.Players[0].Augments)
+	}
+	if len(target.Players[0].Augments) != 0 || len(target.BannedAugmentsDetected) != 0 {
+		t.Fatalf("different #TagLine leaked banned augment: %+v", target)
 	}
 }

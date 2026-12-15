@@ -365,3 +365,167 @@ func ExtractCoplayFromMatchDetail(game map[string]any, localPUUID string, localS
 		EnemyCoPlayers:  enemyCoPlayers,
 	}
 }
+
+// ExtractCoplayFromEog extracts a complete MatchCoplayRecord (including EnemyCoPlayers for standard
+// non-custom queues) directly from an LCU `/lol-end-of-game/v1/eog-stats-block` payload with zero
+// extra HTTP requests, so live-played games preserve enemy negative signals and remake lockstep checks.
+func ExtractCoplayFromEog(eog map[string]any, localPUUID string, localSummonerID int64) *MatchCoplayRecord {
+	eog = UnwrapEogPayload(eog)
+	if len(eog) == 0 {
+		return nil
+	}
+	gid := AsIDString(eog["gameId"])
+	if gid == "" || gid == "0" {
+		return nil
+	}
+	teams := asSlice(eog["teams"])
+	if len(teams) == 0 {
+		return nil
+	}
+
+	localPUUID = CleanPUUID(localPUUID)
+	localTeamID := 0
+	if lp := asMap(eog["localPlayer"]); lp != nil {
+		localTeamID = safeInt(lp["teamId"])
+	}
+	if localTeamID == 0 {
+		for _, rawTeam := range teams {
+			team := asMap(rawTeam)
+			if team == nil {
+				continue
+			}
+			if asBool(team["isPlayerTeam"]) {
+				localTeamID = safeInt(team["teamId"])
+				break
+			}
+		}
+	}
+	if localTeamID == 0 {
+		for _, rawTeam := range teams {
+			team := asMap(rawTeam)
+			if team == nil {
+				continue
+			}
+			tid := safeInt(team["teamId"])
+			for _, rawPl := range asSlice(team["players"]) {
+				pl := asMap(rawPl)
+				if pl == nil {
+					continue
+				}
+				pu := CleanPUUID(asString(pl["puuid"]))
+				sid := safeInt64(pl["summonerId"])
+				if asBool(pl["isLocalPlayer"]) || asBool(pl["localPlayer"]) ||
+					(localPUUID != "" && pu == localPUUID) ||
+					(localSummonerID > 0 && sid == localSummonerID) {
+					if tid > 0 {
+						localTeamID = tid
+					} else {
+						localTeamID = safeInt(pl["teamId"])
+					}
+					break
+				}
+			}
+			if localTeamID > 0 {
+				break
+			}
+		}
+	}
+
+	isCustom := strings.EqualFold(asString(eog["gameType"]), "CUSTOM_GAME") ||
+		strings.EqualFold(asString(eog["queueType"]), "CUSTOM_GAME")
+	if !isCustom && localTeamID == 0 {
+		return nil
+	}
+	includeBothTeams := isCustom
+
+	coPlayers := make([]CoplayMember, 0, 9)
+	enemyCoPlayers := make([]CoplayMember, 0, 5)
+	sawSelf := false
+	for _, rawTeam := range teams {
+		team := asMap(rawTeam)
+		if team == nil {
+			continue
+		}
+		tid := safeInt(team["teamId"])
+		for _, rawPl := range asSlice(team["players"]) {
+			pl := asMap(rawPl)
+			if pl == nil || asBool(pl["botPlayer"]) || asBool(pl["isBot"]) {
+				continue
+			}
+			teamID := tid
+			if teamID == 0 {
+				teamID = safeInt(pl["teamId"])
+			}
+			isEnemy := !includeBothTeams && localTeamID > 0 && teamID != localTeamID
+			rawPU := strings.TrimSpace(asString(pl["puuid"]))
+			pu := CleanPUUID(rawPU)
+			sid := safeInt64(pl["summonerId"])
+			if rawPU == EmptyPUUID && sid == 0 {
+				continue
+			}
+			isSelf := asBool(pl["isLocalPlayer"]) || asBool(pl["localPlayer"]) ||
+				(localPUUID != "" && pu != "" && pu == localPUUID) ||
+				(localSummonerID > 0 && sid > 0 && sid == localSummonerID)
+			if isSelf {
+				if !isEnemy {
+					sawSelf = true
+				}
+				continue
+			}
+			name := strings.TrimSpace(firstNonEmpty(
+				asString(pl["riotIdGameName"]),
+				asString(pl["gameName"]),
+				asString(pl["summonerName"]),
+			))
+			tagLine := strings.TrimSpace(firstNonEmpty(
+				asString(pl["riotIdTagLine"]),
+				asString(pl["riotIdTagline"]),
+				asString(pl["tagLine"]),
+				asString(pl["gameTag"]),
+			))
+			if hashIdx := strings.Index(name, "#"); hashIdx > 0 {
+				if tagLine == "" {
+					tagLine = strings.TrimSpace(name[hashIdx+1:])
+				}
+				name = strings.TrimSpace(name[:hashIdx])
+			}
+			if pu == "" && name == "" {
+				continue
+			}
+			member := CoplayMember{
+				PUUID:       pu,
+				DisplayName: name,
+				TagLine:     tagLine,
+				NormName:    normalizeMatchKey(name),
+				TeamID:      teamID,
+			}
+			if isEnemy {
+				enemyCoPlayers = append(enemyCoPlayers, member)
+			} else {
+				coPlayers = append(coPlayers, member)
+			}
+		}
+	}
+
+	humanCount := len(coPlayers)
+	if sawSelf {
+		humanCount++
+	}
+	durSec := safeInt(eog["gameLength"])
+	if durSec <= 0 {
+		durSec = safeInt(eog["gameDuration"])
+	}
+	return &MatchCoplayRecord{
+		GameID:          gid,
+		QueueID:         safeInt(eog["queueId"]),
+		IsCustom:        isCustom,
+		CreatedAtMs:     ExtractGameCreationMs(eog),
+		DurationSec:     durSec,
+		IsRemake:        IsRemake(eog),
+		EndOfGameResult: strings.TrimSpace(asString(eog["endOfGameResult"])),
+		HumanCount:      humanCount,
+		LocalTeamID:     localTeamID,
+		CoPlayers:       coPlayers,
+		EnemyCoPlayers:  enemyCoPlayers,
+	}
+}

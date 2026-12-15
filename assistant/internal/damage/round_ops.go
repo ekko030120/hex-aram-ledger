@@ -484,16 +484,10 @@ func (e *Engine) IsLocalAcquaintance(puuid, name string) (bool, string) {
 	if cp != "" && e.hasConflictingPUUIDForNameLocked(cp, nk) {
 		return false, ""
 	}
-	// If caller passed a full Riot ID (gameName#tagLine) without PUUID, block matching a different tagLine
-	// that exists in current roster or gtag memories.
-	if cp == "" && gtk != "" {
-		for _, pl := range e.players {
-			if (pl.GameName != "" && normName(pl.GameName) == nk) || normName(pl.Name) == nk {
-				if pl.TagLine != "" && tagLineConflicts(name, pl.TagLine) {
-					return false, ""
-				}
-			}
-		}
+	// If caller passed a full Riot ID (gameName#tagLine), block bare-name matching against a
+	// different tagLine stored in current roster, gtag memories, or knownCrew.
+	if tl := extractTagLine(name); tl != "" && e.hasConflictingTagLineForNameLocked(tl, nk) {
+		return false, ""
 	}
 	for _, k := range []string{"gname:" + nk, "name:" + nk} {
 		if alias, ok := e.aliasMemory[k]; ok && strings.TrimSpace(alias) != "" {

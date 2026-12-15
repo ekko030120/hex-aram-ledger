@@ -410,6 +410,9 @@ func UnwrapEogPayload(raw map[string]any) map[string]any {
 							if plChamp > 0 && s.champID > 0 && plChamp != s.champID {
 								return false
 							}
+							if pf, sf := fullRiotKeyFromName(plExact), fullRiotKeyFromName(s.exactName); pf != "" && sf != "" && pf != sf {
+								return false
+							}
 							return true
 						}
 
@@ -1212,7 +1215,7 @@ func backfillAugmentsFromPlayers(target *cloud.MatchIngestPayload, sourcePlayers
 			pExact := strings.ToLower(strings.TrimSpace(p.SummonerName))
 			pNorm := normalizeMatchKey(p.SummonerName)
 
-			// Never cross-fill augments across different PUUIDs, different teams, or different champions.
+			// Never cross-fill augments across different PUUIDs, different teams, different champions, or different #TagLines.
 			compat := func(s srcEntry) bool {
 				if cp != "" && s.puuid != "" && cp != s.puuid {
 					return false
@@ -1221,6 +1224,9 @@ func backfillAugmentsFromPlayers(target *cloud.MatchIngestPayload, sourcePlayers
 					return false
 				}
 				if p.ChampionID > 0 && s.champID > 0 && p.ChampionID != s.champID {
+					return false
+				}
+				if pf, sf := fullRiotKeyFromName(pExact), fullRiotKeyFromName(s.exactName); pf != "" && sf != "" && pf != sf {
 					return false
 				}
 				return true

@@ -657,8 +657,8 @@ func paintHUD(hwnd, hdc uintptr, st HUDState, dpi int32) {
 	headerRight := w - s(136)
 	badgeLeft := w - s(142)
 	if st.LiveCloudPaused && liveVisible {
-		headerRight = w - s(168)
-		badgeLeft = w - s(172)
+		headerRight = w - s(182)
+		badgeLeft = w - s(186)
 	}
 	drawTextLine(memDC, headerText, s(12), s(4), headerRight, s(32), gold, dtLeft)
 	_, _, _ = procSelectObject.Call(memDC, fontSmall)
@@ -736,6 +736,12 @@ func paintHUD(hwnd, hdc uintptr, st HUDState, dpi int32) {
 			}
 			y += s(30)
 		}
+	} else if st.Phase == "Reconnect" {
+		_, _, _ = procSelectObject.Call(memDC, fontBody)
+		drawTextLine(memDC, "对局断线重连中，重回战场后将自动恢复实时追踪...", s(14), s(76), w-s(14), s(106), gold, dtLeft)
+		_, _, _ = procSelectObject.Call(memDC, fontSmall)
+		drawTextLine(memDC, "断线期间不清空好友共享房间横幅，重连成功后继续实时同步。", s(14), s(114), w-s(14), s(138), ivory, dtLeft)
+		drawTextLine(memDC, "提示：请将游戏画面设为「无边框窗口」以便置顶显示", s(14), s(152), w-s(14), s(176), emerald, dtLeft)
 	} else if st.LastIngest != nil && st.LastIngest.MatchOutcome == "remake" {
 		_, _, _ = procSelectObject.Call(memDC, fontBody)
 		drawTextLine(memDC, "本局已判定提前重开 · 自动作废", s(14), s(76), w-s(14), s(106), gold, dtLeft)

@@ -168,6 +168,10 @@
                   ((t.damageAvailable && typeof p.damageDealtToChampions === 'number') ? p.damageDealtToChampions.toLocaleString() : (p.itemGold || 0).toLocaleString() + 'g') + '</td></tr>';
               }).join('') + '</tbody></table>';
           }
+        } else if (d.phase === 'Reconnect') {
+          badge.textContent = '重连中';
+          body.innerHTML = '<div style="padding:4px 0 6px;color:#E3B35B;font-weight:700;">对局断线重连中</div>' +
+            '<div style="color:#BDB9AE;line-height:1.5;">检测到对局断线重连中，重回战场后将自动恢复实时追踪...</div>';
         } else if (dmg && dmg.activeRound && dmg.activeRound.isRemake) {
           badge.textContent = '提前重开 · 作废';
           body.innerHTML = '<div style="padding:4px 0 6px;color:#F4F2EC;font-weight:700;">本局已判定提前重开 · 自动作废</div>' +
