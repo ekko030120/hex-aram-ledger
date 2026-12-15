@@ -15,7 +15,7 @@ import (
 	"hex-aram-assistant/internal/protocol"
 )
 
-const defaultUserAgent = "HexAramAssistant/2.4.1 (OfficialReadOnly)"
+const defaultUserAgent = "HexAramAssistant/2.5.0 (OfficialReadOnly)"
 
 // HTTPError represents a non-2xx response from the cloud sync server.
 type HTTPError struct {

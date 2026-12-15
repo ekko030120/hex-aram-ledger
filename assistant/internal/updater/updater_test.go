@@ -721,3 +721,94 @@ func TestGitHubFallbackNeverTrustsAChecksumFromAMirror(t *testing.T) {
 		ghSrv.Close()
 	}
 }
+
+func TestReleaseNoticeParsingAndExpiryFiltering(t *testing.T) {
+	_, goodSHA := makeFakePE("v2.5.0", 2048)
+	var mode string
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/release" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		payload := map[string]any{
+			"ok": true,
+			"desktop": map[string]any{
+				"available":   true,
+				"version":     "2.5.0",
+				"size":        2048,
+				"sha256":      goodSHA,
+				"downloadUrl": srv.URL + "/downloads/HexAramAssistant.exe",
+			},
+		}
+		switch mode {
+		case "info":
+			payload["notice"] = map[string]any{
+				"id":        "notice-info-1",
+				"level":     "info",
+				"title":     "功能说明",
+				"body":      "仅展示在管理抽屉顶部轻卡片",
+				"expiresAt": time.Now().Add(2 * time.Hour).UTC().Format(time.RFC3339),
+			}
+		case "important":
+			payload["notice"] = map[string]any{
+				"id":        "notice-imp-1",
+				"level":     "important",
+				"title":     "重要维护提醒",
+				"body":      "今晚 03:00 维护 5 分钟",
+				"expiresAt": time.Now().Add(2 * time.Hour).UTC().Format(time.RFC3339),
+			}
+		case "expired":
+			payload["notice"] = map[string]any{
+				"id":        "notice-old-1",
+				"level":     "important",
+				"title":     "已过期公告",
+				"body":      "不应再展示",
+				"expiresAt": time.Now().Add(-10 * time.Minute).UTC().Format(time.RFC3339),
+			}
+		case "malformed":
+			payload["notice"] = map[string]any{
+				"id":    "",
+				"level": "important",
+				"title": "缺少 ID",
+				"body":  "应忽略",
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(payload)
+	}))
+	defer srv.Close()
+
+	mgr := New(Options{
+		CurrentVersion:  "2.5.0",
+		ExePath:         filepath.Join(t.TempDir(), "HexAramAssistant.exe"),
+		DataDir:         t.TempDir(),
+		CustomServerURL: srv.URL,
+		MinBinarySize:   512,
+	})
+
+	mode = "none"
+	if snap := mgr.CheckNow(context.Background()); snap.Notice != nil {
+		t.Fatalf("expected nil notice when absent, got %+v", snap.Notice)
+	}
+
+	mode = "info"
+	if snap := mgr.CheckNow(context.Background()); snap.Notice == nil || snap.Notice.ID != "notice-info-1" || snap.Notice.Level != "info" {
+		t.Fatalf("expected active info notice, got %+v", snap.Notice)
+	}
+
+	mode = "important"
+	if snap := mgr.CheckNow(context.Background()); snap.Notice == nil || snap.Notice.ID != "notice-imp-1" || snap.Notice.Level != "important" {
+		t.Fatalf("expected active important notice, got %+v", snap.Notice)
+	}
+
+	mode = "expired"
+	if snap := mgr.CheckNow(context.Background()); snap.Notice != nil {
+		t.Fatalf("expected expired notice suppressed, got %+v", snap.Notice)
+	}
+
+	mode = "malformed"
+	if snap := mgr.CheckNow(context.Background()); snap.Notice != nil {
+		t.Fatalf("expected malformed notice without ID suppressed, got %+v", snap.Notice)
+	}
+}

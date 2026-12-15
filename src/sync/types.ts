@@ -174,11 +174,20 @@ export interface DesktopReleaseInfo {
   minAutoUpdateVersion?: string;
 }
 
+export interface ReleaseNotice {
+  id: string;
+  level: 'info' | 'important';
+  title: string;
+  body: string;
+  expiresAt?: string;
+}
+
 export interface ReleaseManifest {
   ok: boolean;
   serverTime: string;
   web: WebReleaseInfo;
   desktop: DesktopReleaseInfo;
+  notice?: ReleaseNotice | null;
 }
 
 export interface AssistantClientInfo {

@@ -6,7 +6,6 @@ import (
 	"math"
 	"math/rand"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -310,9 +309,11 @@ type LeaderboardSummary struct {
 
 // StateSnapshot is returned by GET /api/damage/state to drive the 3-tab desktop UI.
 type StateSnapshot struct {
-	Rev             uint64               `json:"rev"`           // monotonic state revision (drop older snapshots)
-	Instance        string               `json:"instance"`      // process-run nonce (rev restarts after relaunch)
-	Mode            Mode                 `json:"mode"`          // the style the host picked
+	Rev             uint64               `json:"rev"`                 // monotonic state revision (drop older snapshots)
+	Instance        string               `json:"instance"`            // process-run nonce (rev restarts after relaunch)
+	AccountID       string               `json:"accountId,omitempty"` // active account directory key ("_manual" or sanitized puuid)
+	ReadOnly        bool                 `json:"readOnly,omitempty"`  // true in offline_checkout read-only settlement view
+	Mode            Mode                 `json:"mode"`                // the style the host picked
 	EffectiveMode   Mode                 `json:"effectiveMode"` // the style actually played with tonight's head count
 	FloorOrdered    bool                 `json:"floorOrdered"`  // roster is in champ-select floor order (1F first)
 	ModeFormula     string               `json:"modeFormula"`
@@ -398,6 +399,11 @@ type realSessionStash struct {
 type Engine struct {
 	mu                     sync.RWMutex
 	storagePath            string
+	remarksPath            string
+	accountID              string
+	readOnly               bool
+	sharedRemarksLoaded    bool
+	remarksDirty           bool
 	mode                   Mode
 	rosterSource           string
 	isDemo                 bool
@@ -481,10 +487,28 @@ func (e *Engine) Mode() Mode {
 	return e.mode
 }
 
+// EngineOptions configures a damage-match rules engine with optional account-isolated session
+// storage and a machine-local shared remarks file (remarks.json).
+type EngineOptions struct {
+	AccountID       string
+	StoragePath     string
+	RemarksPath     string
+	LCUEmptyDefault bool
+}
+
 // NewEngine creates a damage-match rules engine with optional JSON persistence.
 func NewEngine(storagePath string) *Engine {
+	return NewEngineWithOptions(EngineOptions{
+		StoragePath: storagePath,
+	})
+}
+
+// NewEngineWithOptions creates a damage-match rules engine with explicit account and shared-remarks paths.
+func NewEngineWithOptions(opts EngineOptions) *Engine {
 	e := &Engine{
-		storagePath:    storagePath,
+		storagePath:    opts.StoragePath,
+		remarksPath:    opts.RemarksPath,
+		accountID:      strings.TrimSpace(opts.AccountID),
 		mode:           Mode221,
 		rosterSource:   "manual",
 		factorMemory:   make(map[string]Factor),
@@ -497,13 +521,115 @@ func NewEngine(storagePath string) *Engine {
 		rev:            1,
 		ledgerRule:     DefaultLedgerRule(),
 	}
-	if storagePath != "" {
+	if opts.LCUEmptyDefault {
+		e.rosterSource = "lcu"
+	}
+	e.loadSharedRemarksLocked()
+	if opts.StoragePath != "" {
 		e.loadFromDisk()
 	}
 	if len(e.players) == 0 && e.rosterSource != "lcu" {
 		e.seedDefaultWaitingRosterLocked()
 	}
 	return e
+}
+
+// SwitchAccountStorage atomically switches this engine in-place to a different account's storage
+// directory while preserving the shared machine-local remarks.json and keeping the SSE change
+// channel and monotonic Rev intact.
+func (e *Engine) SwitchAccountStorage(accountID, storagePath, remarksPath string, lcuEmptyDefault bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	e.accountID = strings.TrimSpace(accountID)
+	e.storagePath = storagePath
+	if remarksPath != "" {
+		e.remarksPath = remarksPath
+	}
+	e.readOnly = false
+	e.isDemo = false
+	e.demoPreset = ""
+	e.realStash = nil
+	e.activeVote = nil
+	e.mode = Mode221
+	if lcuEmptyDefault {
+		e.rosterSource = "lcu"
+	} else {
+		e.rosterSource = "manual"
+	}
+	e.groupsLocked = false
+	e.players = nil
+	e.groups = nil
+	e.hooks = nil
+	e.history = nil
+	e.activeRoundID = ""
+	e.factorMemory = make(map[string]Factor)
+	e.aliasMemory = make(map[string]string)
+	e.excludedMemory = make(map[string]bool)
+	e.knownCrew = make(map[string]KnownCrewEntry)
+	e.lobbySig = ""
+	e.lcuRosterUnconfirmed = false
+	e.sessionDate = ""
+	e.lastRoundAt = ""
+	e.overnightDismissedDate = ""
+	e.tableSwitchDismissedSig = ""
+	e.ledgerRule = DefaultLedgerRule()
+	e.sharedRemarksLoaded = false
+	e.remarksDirty = false
+
+	e.loadSharedRemarksLocked()
+	if e.storagePath != "" {
+		e.loadFromDisk()
+	}
+	if len(e.players) == 0 && e.rosterSource != "lcu" {
+		e.seedDefaultWaitingRosterLocked()
+	}
+	e.bumpLocked()
+}
+
+// SetReadOnly toggles read-only offline-checkout mode (UI & API guard).
+func (e *Engine) SetReadOnly(ro bool) {
+	e.mu.Lock()
+	if e.readOnly != ro {
+		e.readOnly = ro
+		e.bumpLocked()
+	}
+	e.mu.Unlock()
+}
+
+// IsReadOnly reports whether the engine is currently in read-only offline-checkout mode.
+func (e *Engine) IsReadOnly() bool {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.readOnly
+}
+
+// AccountID returns the active account directory identifier ("_manual" or sanitized puuid).
+func (e *Engine) AccountID() string {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.accountID
+}
+
+// StoragePath returns the currently loaded session storage file path.
+func (e *Engine) StoragePath() string {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.storagePath
+}
+
+func (e *Engine) loadSharedRemarksLocked() {
+	if strings.TrimSpace(e.remarksPath) == "" {
+		return
+	}
+	aliases, exists, err := ReadSharedRemarksFile(e.remarksPath)
+	if err != nil {
+		return
+	}
+	e.sharedRemarksLoaded = exists
+	for k, v := range aliases {
+		e.aliasMemory[k] = v
+	}
 }
 
 // ComputeScoredDamage calculates exact rounded final damage using integer hundredths math.
@@ -871,6 +997,9 @@ func (e *Engine) rememberAliasLocked(p Player) {
 		} else {
 			delete(e.aliasMemory, k)
 		}
+		if !e.isDemo && IsSharedAliasKey(k) {
+			e.remarksDirty = true
+		}
 	}
 	if cp == "" {
 		for _, k := range playerWeakAliasKeys(p) {
@@ -1053,10 +1182,25 @@ func (e *Engine) loadFromDisk() {
 			e.factorMemory[k] = clampFactor(v)
 		}
 	}
+	seededSharedFromSession := false
 	for k, v := range ps.AliasMemory {
-		if strings.TrimSpace(v) != "" {
-			e.aliasMemory[k] = strings.TrimSpace(v)
+		trimmed := strings.TrimSpace(v)
+		if trimmed == "" {
+			continue
 		}
+		if e.remarksPath != "" && IsSharedAliasKey(k) {
+			// Once shared remarks.json exists, it is authoritative for real accounts so deleted
+			// remarks never resurrect from an older account's session file.
+			if e.sharedRemarksLoaded {
+				continue
+			}
+			if _, exists := e.aliasMemory[k]; !exists {
+				e.aliasMemory[k] = trimmed
+				seededSharedFromSession = true
+			}
+			continue
+		}
+		e.aliasMemory[k] = trimmed
 	}
 	for k, v := range ps.ExcludedMemory {
 		if v {
@@ -1074,7 +1218,15 @@ func (e *Engine) loadFromDisk() {
 				e.players[i].AvatarColor = avatarPalette[i%len(avatarPalette)]
 			}
 			e.rememberFactorLocked(e.players[i])
-			if e.players[i].CustomName != "" {
+			if e.remarksPath != "" && e.sharedRemarksLoaded && (lcu.CleanPUUID(e.players[i].PUUID) != "" || e.players[i].SummonerID > 0) {
+				if alias := e.recallAliasLocked(e.players[i]); alias != "" {
+					e.players[i].CustomName = alias
+					e.players[i].Name = alias
+				} else if e.players[i].GameName != "" {
+					e.players[i].CustomName = ""
+					e.players[i].Name = e.players[i].GameName
+				}
+			} else if e.players[i].CustomName != "" {
 				e.rememberAliasLocked(e.players[i])
 			}
 			if e.players[i].Excluded {
@@ -1083,6 +1235,11 @@ func (e *Engine) loadFromDisk() {
 		}
 		if e.rosterSource == "lcu" {
 			e.lcuRosterUnconfirmed = true
+		}
+	}
+	if seededSharedFromSession && e.remarksPath != "" {
+		if WriteSharedRemarksFile(e.remarksPath, e.aliasMemory) == nil {
+			e.sharedRemarksLoaded = true
 		}
 	}
 	if len(ps.Hooks) > 0 {
@@ -1140,23 +1297,40 @@ func isLikelyPUUID(id string) bool {
 
 func (e *Engine) persistLocked() {
 	e.bumpLocked()
-	if e.storagePath == "" || e.isDemo {
+	if e.isDemo {
 		return
 	}
-	_ = os.MkdirAll(filepath.Dir(e.storagePath), 0o755)
+	if e.remarksPath != "" && e.remarksDirty {
+		if WriteSharedRemarksFile(e.remarksPath, e.aliasMemory) == nil {
+			e.sharedRemarksLoaded = true
+			e.remarksDirty = false
+		}
+	}
+	if e.storagePath == "" {
+		return
+	}
+	sessionAliases := e.aliasMemory
+	if e.remarksPath != "" {
+		sessionAliases = make(map[string]string)
+		for k, v := range e.aliasMemory {
+			if !IsSharedAliasKey(k) {
+				sessionAliases[k] = v
+			}
+		}
+	}
 	ps := persistedSession{
-		Mode:                   e.mode,
-		RosterSource:           e.rosterSource,
-		GroupsLocked:           e.groupsLocked,
-		Players:                e.players,
-		Groups:                 e.groups,
-		Hooks:                  e.hooks,
-		FactorMemory:           e.factorMemory,
-		AliasMemory:            e.aliasMemory,
-		ExcludedMemory:         e.excludedMemory,
-		KnownCrew:              e.knownCrew,
-		History:                e.history,
-		LobbySig:               e.lobbySig,
+		Mode:                    e.mode,
+		RosterSource:            e.rosterSource,
+		GroupsLocked:            e.groupsLocked,
+		Players:                 e.players,
+		Groups:                  e.groups,
+		Hooks:                   e.hooks,
+		FactorMemory:            e.factorMemory,
+		AliasMemory:             sessionAliases,
+		ExcludedMemory:          e.excludedMemory,
+		KnownCrew:               e.knownCrew,
+		History:                 e.history,
+		LobbySig:                e.lobbySig,
 		SessionDate:             e.sessionDate,
 		LastRoundAt:             e.lastRoundAt,
 		OvernightDismissedDate:  e.overnightDismissedDate,
@@ -1168,7 +1342,7 @@ func (e *Engine) persistLocked() {
 	if err != nil {
 		return
 	}
-	_ = os.WriteFile(e.storagePath, raw, 0o600)
+	_ = AtomicWriteFile(e.storagePath, raw, 0o600)
 }
 
 // SetSeed makes shuffling deterministic for unit tests.
@@ -1840,18 +2014,56 @@ func (e *Engine) RenamePlayer(playerID, newName string) error {
 		clean = string(runes[:24])
 	}
 
-	if clean == "" {
+	targetPUUID := lcu.CleanPUUID(e.players[idx].PUUID)
+	isSameTarget := func(sp SettledPlayer) bool {
+		if sp.PlayerID == playerID {
+			return true
+		}
+		if targetPUUID != "" && (lcu.CleanPUUID(sp.PUUID) == targetPUUID || lcu.CleanPUUID(sp.PlayerID) == targetPUUID) {
+			return true
+		}
+		return false
+	}
+
+	targetName := clean
+	if targetName == "" {
 		if e.players[idx].GameName == "" {
 			return fmt.Errorf("自定义昵称不能为空")
 		}
+		targetName = strings.TrimSpace(e.players[idx].GameName)
+	}
+	for i, p := range e.players {
+		if i != idx && strings.EqualFold(strings.TrimSpace(p.Name), targetName) {
+			return fmt.Errorf("昵称「%s」已被其他玩家使用，请换一个名称", targetName)
+		}
+	}
+	// Also validate against historical rounds so two distinct participants in the same round
+	// never collide into one display name / personKey.
+	for _, r := range e.history {
+		hasTarget, clash := false, false
+		for _, sp := range roundPlayersOf(r) {
+			if isSameTarget(sp) {
+				hasTarget = true
+			} else if strings.EqualFold(strings.TrimSpace(sp.Name), targetName) {
+				clash = true
+			}
+		}
+		for _, sp := range r.ExcludedPlayers {
+			if isSameTarget(sp) {
+				hasTarget = true
+			} else if strings.EqualFold(strings.TrimSpace(sp.Name), targetName) {
+				clash = true
+			}
+		}
+		if hasTarget && clash {
+			return fmt.Errorf("第 %d 局里已经有另一个人叫「%s」：同一局的两个人不能使用相同昵称", r.RoundNumber, targetName)
+		}
+	}
+
+	if clean == "" {
 		e.players[idx].CustomName = ""
 		e.players[idx].Name = e.players[idx].GameName
 	} else {
-		for i, p := range e.players {
-			if i != idx && strings.EqualFold(strings.TrimSpace(p.Name), clean) {
-				return fmt.Errorf("昵称「%s」已被其他玩家使用，请换一个名称", clean)
-			}
-		}
 		e.players[idx].CustomName = clean
 		e.players[idx].Name = clean
 	}
@@ -1883,10 +2095,13 @@ func (e *Engine) RenamePlayer(playerID, newName string) error {
 	}
 	for hi := range e.history {
 		changed := false
+		renamedIDs := make(map[string]bool)
 		for gi := range e.history[hi].Groups {
 			for pi := range e.history[hi].Groups[gi].Players {
-				if e.history[hi].Groups[gi].Players[pi].PlayerID == playerID {
-					e.history[hi].Groups[gi].Players[pi].Name = effectiveName
+				sp := &e.history[hi].Groups[gi].Players[pi]
+				if isSameTarget(*sp) {
+					sp.Name = effectiveName
+					renamedIDs[sp.PlayerID] = true
 					changed = true
 					if e.history[hi].Mode == ModeSolo && len(e.history[hi].Groups[gi].Players) == 1 {
 						e.history[hi].Groups[gi].Label = effectiveName
@@ -1895,29 +2110,47 @@ func (e *Engine) RenamePlayer(playerID, newName string) error {
 			}
 		}
 		for si := range e.history[hi].SoloRanking {
-			if e.history[hi].SoloRanking[si].Player.PlayerID == playerID {
-				e.history[hi].SoloRanking[si].Player.Name = effectiveName
+			sp := &e.history[hi].SoloRanking[si].Player
+			if isSameTarget(*sp) {
+				sp.Name = effectiveName
+				renamedIDs[sp.PlayerID] = true
 				changed = true
 			}
 		}
 		for oi := range e.history[hi].OutsidePlayers {
-			if e.history[hi].OutsidePlayers[oi].PlayerID == playerID {
-				e.history[hi].OutsidePlayers[oi].Name = effectiveName
+			sp := &e.history[hi].OutsidePlayers[oi]
+			if isSameTarget(*sp) {
+				sp.Name = effectiveName
+				renamedIDs[sp.PlayerID] = true
 				changed = true
+			}
+		}
+		for ei := range e.history[hi].ExcludedPlayers {
+			ep := &e.history[hi].ExcludedPlayers[ei]
+			if isSameTarget(*ep) {
+				oldExName := ep.Name
+				ep.Name = effectiveName
+				renamedIDs[ep.PlayerID] = true
+				changed = true
+				for eni, en := range e.history[hi].ExcludedNames {
+					if strings.EqualFold(strings.TrimSpace(en), strings.TrimSpace(oldExName)) {
+						e.history[hi].ExcludedNames[eni] = effectiveName
+					}
+				}
 			}
 		}
 		for hki := range e.history[hi].HookResults {
 			hk := &e.history[hi].HookResults[hki]
 			hkChanged := false
-			if hk.PlayerAID == playerID {
+			if hk.PlayerAID == playerID || renamedIDs[hk.PlayerAID] {
 				hk.PlayerAName = effectiveName
 				hkChanged = true
 			}
-			if hk.PlayerBID == playerID {
+			if hk.PlayerBID == playerID || renamedIDs[hk.PlayerBID] {
 				hk.PlayerBName = effectiveName
 				hkChanged = true
 			}
-			if hk.WinnerID == playerID {
+			if hk.WinnerID == playerID || renamedIDs[hk.WinnerID] {
 				hk.WinnerName = effectiveName
 				hkChanged = true
 			}
@@ -2884,21 +3117,13 @@ func (e *Engine) ApplyMatchIngestWithOptions(ing cloud.MatchIngestPayload, opts 
 
 	if ing.MatchOutcome == "remake" {
 		wasEmpty := len(e.history) == 0
-		prevSessionDate := e.sessionDate
 		rr := e.recordRemakeLocked(ing.GameID, queueName, ing.GameDurationSec, "客户端判定提前重开，本局作废且不计入场次与胜场，已通过的个人系数保持不变")
 		e.stampRoundPlayedAtLocked(&rr, opts.PlayedAtMs, opts.Historical)
 		e.history[len(e.history)-1] = rr
-		if !opts.Historical {
-			e.sessionDate = rr.SessionDate
-		} else if wasEmpty || prevSessionDate == "" {
-			e.sessionDate = rr.SessionDate
-			if rr.SessionDate < e.todayDateStr() {
-				e.overnightDismissedDate = e.todayDateStr()
-			}
-		} else {
-			e.sessionDate = prevSessionDate
+		e.syncSessionTimestampsLocked()
+		if opts.Historical && wasEmpty && rr.SessionDate < e.todayDateStr() {
+			e.overnightDismissedDate = e.todayDateStr()
 		}
-		e.lastRoundAt = rr.CreatedAt
 		e.persistLocked()
 		return &rr, nil
 	}
@@ -3028,12 +3253,13 @@ func (e *Engine) ApplyMatchIngestWithOptions(ing cloud.MatchIngestPayload, opts 
 	rr.ReportText = formatRoundReport(rr)
 
 	e.completeSingleRoundHooksLocked(rr.HookResults)
+	wasEmpty := len(e.history) == 0
 	e.history = append(e.history, rr)
 	e.activeRoundID = rr.ID
-	if !opts.Historical || e.sessionDate == "" {
-		e.sessionDate = rr.SessionDate
+	e.syncSessionTimestampsLocked()
+	if opts.Historical && wasEmpty && rr.SessionDate < e.todayDateStr() {
+		e.overnightDismissedDate = e.todayDateStr()
 	}
-	e.lastRoundAt = rr.CreatedAt
 	e.persistLocked()
 	return &rr, nil
 }
@@ -3280,16 +3506,11 @@ func (e *Engine) settleDecoupledIngestLocked(ing cloud.MatchIngestPayload, queue
 	wasEmpty := len(e.history) == 0
 	e.history = append(e.history, rr)
 	e.activeRoundID = rr.ID
-	if !opts.Historical {
-		e.sessionDate = rr.SessionDate
-	} else if wasEmpty || e.sessionDate == "" {
-		e.sessionDate = rr.SessionDate
-		if rr.SessionDate < e.todayDateStr() {
-			// User intentionally imported a past match/table: don't immediately nag with "昨日遗留账本".
-			e.overnightDismissedDate = e.todayDateStr()
-		}
+	e.syncSessionTimestampsLocked()
+	if opts.Historical && wasEmpty && rr.SessionDate < e.todayDateStr() {
+		// User intentionally imported a past match/table: don't immediately nag with "昨日遗留账本".
+		e.overnightDismissedDate = e.todayDateStr()
 	}
-	e.lastRoundAt = rr.CreatedAt
 	e.persistLocked()
 	return &rr, nil
 }
@@ -3894,8 +4115,9 @@ func (e *Engine) RecomputeRound(roundID string, mode Mode, syncLiveMode bool, sy
 	e.mode = mode
 	e.players = roundPlayers
 	e.hooks = evalHooks
-	// If live groups already match the target mode and cover the exact same active player set, use them
-	// (so host's custom draw/swap on Tab 0 is faithfully applied!); otherwise build default groups for target mode.
+	// If live groups already match the target mode and cover the round's active players
+	// (either exact match OR clean projection after stripping round-excluded strangers), use them
+	// so host's custom draw/swap on Tab 0 is faithfully applied; otherwise build default groups.
 	activeSaved := make([]Player, 0, len(savedPlayers))
 	for _, sp := range savedPlayers {
 		if !sp.Excluded {
@@ -3905,6 +4127,13 @@ func (e *Engine) RecomputeRound(roundID string, mode Mode, syncLiveMode bool, sy
 	useSavedGroups := savedMode == mode && samePlayerIDSet(activeSaved, roundPlayers) && e.groupsValidForLocked(savedGroups)
 	if useSavedGroups {
 		e.groups = cloneGroupsSlice(savedGroups)
+	} else if savedMode == mode && len(savedGroups) > 0 {
+		projected := projectGroupsToPlayers(savedGroups, roundPlayers, effectiveMode(mode, len(roundPlayers)))
+		if len(projected) > 0 && e.groupsValidForLocked(projected) && groupsFitMode(projected, effectiveMode(mode, len(roundPlayers))) {
+			e.groups = projected
+		} else {
+			e.buildDefaultGroupsLocked(false)
+		}
 	} else {
 		e.buildDefaultGroupsLocked(false)
 	}
@@ -3952,23 +4181,18 @@ func (e *Engine) RoundByGameID(gameID string) *RoundResult {
 	return nil
 }
 
-// ExcludePlayerFromRound marks a player as a random stranger ("路人不算") and immediately
-// recomputes the specified (or active) settled round without that player, faithfully preserving
-// the round's historical roster, group assignments, personal factors, and hooks (including single-round packages).
+// ExcludePlayerFromRound marks a player in the specified (or active) settled round as a random
+// stranger ("路人不算") and immediately recomputes that round without the player, faithfully
+// preserving the round's historical roster, group assignments, personal factors, and hooks.
+// Completely decoupled from Tab 0: NEVER mutates Tab 0's live lobby, locked groups, or active vote,
+// and is never blocked by Tab 0's live player count.
 func (e *Engine) ExcludePlayerFromRound(roundID, playerID string) (*RoundResult, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	pIdx := -1
-	for i := range e.players {
-		if e.players[i].ID == playerID {
-			pIdx = i
-			break
-		}
-	}
-
-	// Find target round to recompute (default: activeRoundID or latest round)
-	targetID := strings.TrimSpace(roundID)
+	// Find target round to recompute (explicit roundID must match; empty defaults to activeRoundID or latest)
+	explicitID := strings.TrimSpace(roundID)
+	targetID := explicitID
 	if targetID == "" {
 		targetID = e.activeRoundID
 	}
@@ -3979,103 +4203,64 @@ func (e *Engine) ExcludePlayerFromRound(roundID, playerID string) (*RoundResult,
 			break
 		}
 	}
-	if rIdx < 0 && len(e.history) > 0 {
+	if rIdx < 0 && explicitID == "" && len(e.history) > 0 {
 		rIdx = len(e.history) - 1
+	}
+	if rIdx < 0 {
+		return nil, fmt.Errorf("未找到对应的对局记录")
+	}
+
+	orig := e.history[rIdx]
+	if orig.IsRemake {
+		return nil, fmt.Errorf("重开作废局无需排除玩家")
 	}
 
 	var foundInOrig *SettledPlayer
 	origDistinctCount := 0
-	if rIdx >= 0 && !e.history[rIdx].IsRemake {
-		orig := e.history[rIdx]
-		seen := make(map[string]bool, 10)
-		scan := func(sp SettledPlayer) {
-			if seen[sp.PlayerID] {
-				return
-			}
-			seen[sp.PlayerID] = true
-			origDistinctCount++
-			if sp.PlayerID == playerID {
-				cp := sp
-				foundInOrig = &cp
-			}
+	seen := make(map[string]bool, 10)
+	scan := func(sp SettledPlayer) {
+		if seen[sp.PlayerID] {
+			return
 		}
-		for _, g := range orig.Groups {
-			for _, sp := range g.Players {
-				scan(sp)
-			}
+		seen[sp.PlayerID] = true
+		origDistinctCount++
+		if sp.PlayerID == playerID {
+			cp := sp
+			foundInOrig = &cp
 		}
-		for _, sp := range orig.OutsidePlayers {
+	}
+	for _, g := range orig.Groups {
+		for _, sp := range g.Players {
 			scan(sp)
 		}
 	}
-
-	if pIdx < 0 && foundInOrig == nil {
-		return nil, fmt.Errorf("未找到指定的玩家")
+	for _, sp := range orig.OutsidePlayers {
+		scan(sp)
 	}
-	if pIdx >= 0 && !e.players[pIdx].Excluded && len(e.activePlayersLocked()) <= 2 {
+
+	if foundInOrig == nil {
+		return nil, fmt.Errorf("该玩家不在本局参战名单中")
+	}
+	if origDistinctCount-1 < 2 {
 		return nil, fmt.Errorf("至少需要保留 2 位参战玩家，无法继续排除")
 	}
-	if foundInOrig != nil && origDistinctCount-1 < 2 {
-		return nil, fmt.Errorf("至少需要保留 2 位参战玩家，无法继续排除")
-	}
 
-	excludedDisplayName := ""
-	if pIdx >= 0 {
-		excludedDisplayName = e.players[pIdx].Name
-		if !e.players[pIdx].Excluded {
-			e.players[pIdx].Excluded = true
-			e.rememberExcludedLocked(e.players[pIdx])
-			if e.players[pIdx].IsHost {
-				e.players[pIdx].IsHost = false
-				for i := range e.players {
-					if !e.players[i].Excluded {
-						e.players[i].IsHost = true
-						break
-					}
-				}
-			}
-			if e.activeVote != nil && (e.activeVote.TargetPlayerID == playerID || e.activeVote.ExcludedPlayerID == playerID) {
-				e.activeVote = nil
-			}
-			// Strip excluded player from live groups without scrambling existing team pairings
-			strippedLive := stripPlayerFromGroups(e.groups, playerID, e.mode)
-			if e.groupsValidForLocked(strippedLive) {
-				e.groups = strippedLive
-			} else {
-				e.groupsLocked = false
-				e.buildDefaultGroupsLocked(false)
-			}
-		}
-	} else if foundInOrig != nil {
-		excludedDisplayName = foundInOrig.Name
-		puuid := lcu.CleanPUUID(foundInOrig.PUUID)
-		if puuid == "" && isLikelyPUUID(foundInOrig.PlayerID) {
-			puuid = lcu.CleanPUUID(foundInOrig.PlayerID)
-		}
-		gName := foundInOrig.GameName
-		if gName == "" {
-			gName = foundInOrig.Name
-		}
-		e.rememberExcludedLocked(Player{
-			ID:       foundInOrig.PlayerID,
-			PUUID:    puuid,
-			Name:     foundInOrig.Name,
-			GameName: gName,
-			Excluded: true,
-		})
+	excludedDisplayName := foundInOrig.Name
+	puuid := lcu.CleanPUUID(foundInOrig.PUUID)
+	if puuid == "" && isLikelyPUUID(foundInOrig.PlayerID) {
+		puuid = lcu.CleanPUUID(foundInOrig.PlayerID)
 	}
-
-	if rIdx < 0 {
-		e.persistLocked()
-		return nil, nil
+	gName := foundInOrig.GameName
+	if gName == "" {
+		gName = foundInOrig.Name
 	}
-
-	orig := e.history[rIdx]
-	if orig.IsRemake || foundInOrig == nil {
-		e.persistLocked()
-		cp := orig
-		return &cp, nil
-	}
+	e.rememberExcludedLocked(Player{
+		ID:       foundInOrig.PlayerID,
+		PUUID:    puuid,
+		Name:     foundInOrig.Name,
+		GameName: gName,
+		Excluded: true,
+	})
 
 	// Reconstruct remaining participants, raw inputs, historical factors, and banned augments directly from orig
 	// so excluding a player works cleanly for BOTH the live roster and any historical round with different teammates.
@@ -4310,6 +4495,29 @@ func (e *Engine) ExcludePlayerFromRound(roundID, playerID string) (*RoundResult,
 	e.persistLocked()
 	cp := rebuilt
 	return &cp, nil
+}
+
+func projectGroupsToPlayers(groups []Group, roundPlayers []Player, playMode Mode) []Group {
+	keep := make(map[string]bool, len(roundPlayers))
+	for _, p := range roundPlayers {
+		keep[p.ID] = true
+	}
+	out := make([]Group, 0, len(groups))
+	for _, g := range groups {
+		pids := make([]string, 0, len(g.PlayerIDs))
+		for _, pid := range g.PlayerIDs {
+			if keep[pid] {
+				pids = append(pids, pid)
+			}
+		}
+		if len(pids) == 0 {
+			continue
+		}
+		cp := g
+		cp.PlayerIDs = pids
+		out = append(out, cp)
+	}
+	return normalizeGroupMultipliersAfterRemoval(out, playMode)
 }
 
 func stripPlayerFromGroups(groups []Group, playerID string, mode Mode) []Group {
@@ -5242,6 +5450,8 @@ func (e *Engine) Snapshot() StateSnapshot {
 	return StateSnapshot{
 		Rev:             e.rev,
 		Instance:        e.instance,
+		AccountID:       e.accountID,
+		ReadOnly:        e.readOnly,
 		Mode:            e.mode,
 		EffectiveMode:   play,
 		FloorOrdered:    e.groupsFollowFloorsLocked(),

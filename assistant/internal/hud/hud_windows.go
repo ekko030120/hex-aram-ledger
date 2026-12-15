@@ -927,10 +927,13 @@ func formatHUDBadge(st HUDState, liveVisible bool) (badge string, colorKind stri
 	if st.Phase == "Reconnect" {
 		return "重连中", "gold"
 	}
-	if st.LastIngest != nil && (len(st.LastIngest.Players) > 0 || st.LastIngest.MatchOutcome == "remake") {
-		if st.LastIngest.MatchOutcome == "remake" {
-			return "提前重开 · 作废", "gold"
-		}
+	if st.LastIngest != nil && st.LastIngest.MatchOutcome == "remake" {
+		return "提前重开 · 作废", "gold"
+	}
+	if st.MatchMode == "solo" && len(st.SoloRows) > 0 {
+		return "各自为战结算", "gold"
+	}
+	if st.LastIngest != nil && len(st.LastIngest.Players) > 0 {
 		if len(st.LastIngest.Players) > 5 {
 			return "10人结算 · TOP5", "gold"
 		}

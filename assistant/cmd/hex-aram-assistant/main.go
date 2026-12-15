@@ -363,12 +363,37 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 	})
 
 	// --- Authoritative Damage-Match Rules Engine APIs ---
+	rejectIfOfflineReadOnly := func(w http.ResponseWriter) bool {
+		if eng.IsOfflineCheckoutReadOnly() {
+			writeJSON(w, http.StatusConflict, map[string]any{
+				"error": "当前处于「离线结账」只读模式，如需修改请先重新打开客户端或退出离线结账",
+			})
+			return true
+		}
+		return false
+	}
+	mux.HandleFunc("/api/account/exit-offline-checkout", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		exited := eng.ExitOfflineCheckout()
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":     true,
+			"exited": exited,
+			"status": eng.Snapshot(),
+			"damage": eng.Damage().Snapshot(),
+		})
+	})
 	mux.HandleFunc("/api/damage/state", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
 	})
 	mux.HandleFunc("/api/damage/mode", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		if rejectIfOfflineReadOnly(w) {
 			return
 		}
 		var body struct {
@@ -389,6 +414,9 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
 			return
 		}
+		if rejectIfOfflineReadOnly(w) {
+			return
+		}
 		if err := eng.Damage().ShuffleGroups(); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 			return
@@ -400,12 +428,18 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
 			return
 		}
+		if rejectIfOfflineReadOnly(w) {
+			return
+		}
 		eng.Damage().UnlockGroups()
 		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
 	})
 	mux.HandleFunc("/api/damage/swap", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		if rejectIfOfflineReadOnly(w) {
 			return
 		}
 		var body struct {
@@ -425,6 +459,9 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 	mux.HandleFunc("/api/damage/roster", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		if rejectIfOfflineReadOnly(w) {
 			return
 		}
 		var body struct {
@@ -447,6 +484,9 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
 			return
 		}
+		if rejectIfOfflineReadOnly(w) {
+			return
+		}
 		var body struct {
 			PlayerID string `json:"playerId"`
 			Name     string `json:"name"`
@@ -465,6 +505,9 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 	mux.HandleFunc("/api/damage/player/exclude", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		if rejectIfOfflineReadOnly(w) {
 			return
 		}
 		var body struct {
@@ -495,6 +538,9 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
 			return
 		}
+		if rejectIfOfflineReadOnly(w) {
+			return
+		}
 		var body struct {
 			Name string `json:"name"`
 		}
@@ -514,6 +560,9 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
 			return
 		}
+		if rejectIfOfflineReadOnly(w) {
+			return
+		}
 		var body struct {
 			PlayerID string `json:"playerId"`
 		}
@@ -531,6 +580,9 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 	mux.HandleFunc("/api/damage/hook/add", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		if rejectIfOfflineReadOnly(w) {
 			return
 		}
 		var body struct {
@@ -555,6 +607,9 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 	mux.HandleFunc("/api/damage/hook/update", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		if rejectIfOfflineReadOnly(w) {
 			return
 		}
 		var body struct {
@@ -583,6 +638,9 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
 			return
 		}
+		if rejectIfOfflineReadOnly(w) {
+			return
+		}
 		var body struct {
 			HookID string `json:"hookId"`
 		}
@@ -599,6 +657,9 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 	mux.HandleFunc("/api/damage/vote/start", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		if rejectIfOfflineReadOnly(w) {
 			return
 		}
 		var body struct {
@@ -620,6 +681,9 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
 			return
 		}
+		if rejectIfOfflineReadOnly(w) {
+			return
+		}
 		var body struct {
 			VoterID string `json:"voterId"`
 			Approve bool   `json:"approve"`
@@ -639,12 +703,18 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
 			return
 		}
+		if rejectIfOfflineReadOnly(w) {
+			return
+		}
 		eng.Damage().CancelVote()
 		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
 	})
 	mux.HandleFunc("/api/damage/settle", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		if rejectIfOfflineReadOnly(w) {
 			return
 		}
 		var body struct {
@@ -671,6 +741,9 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 	mux.HandleFunc("/api/damage/round/recompute", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		if rejectIfOfflineReadOnly(w) {
 			return
 		}
 		var body struct {
@@ -703,6 +776,9 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
 			return
 		}
+		if rejectIfOfflineReadOnly(w) {
+			return
+		}
 		var body struct {
 			RoundID string `json:"roundId"`
 		}
@@ -727,6 +803,9 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
 			return
 		}
+		if rejectIfOfflineReadOnly(w) {
+			return
+		}
 		var body struct {
 			RoundID  string `json:"roundId"`
 			PlayerID string `json:"playerId"`
@@ -745,6 +824,9 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 	mux.HandleFunc("/api/damage/round/hook/add", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		if rejectIfOfflineReadOnly(w) {
 			return
 		}
 		var body struct {
@@ -771,6 +853,9 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 	mux.HandleFunc("/api/damage/round/hook/delete", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		if rejectIfOfflineReadOnly(w) {
 			return
 		}
 		var body struct {
@@ -827,6 +912,14 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
 			return
 		}
+		if eng.IsOfflineCheckoutReadOnly() {
+			if err := eng.CompleteOfflineCheckoutArchive(); err != nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+				return
+			}
+			writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
+			return
+		}
 		if err := eng.Damage().ResetTonight(); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 			return
@@ -838,6 +931,9 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 	mux.HandleFunc("/api/damage/ledger-rule", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		if rejectIfOfflineReadOnly(w) {
 			return
 		}
 		var body damage.LedgerRule
@@ -852,6 +948,9 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 	mux.HandleFunc("/api/damage/remark", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		if rejectIfOfflineReadOnly(w) {
 			return
 		}
 		var body struct {
@@ -888,6 +987,9 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
 			return
 		}
+		if rejectIfOfflineReadOnly(w) {
+			return
+		}
 		var body struct {
 			Date string `json:"date"`
 		}
@@ -909,6 +1011,9 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 	mux.HandleFunc("/api/damage/demo", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		if rejectIfOfflineReadOnly(w) {
 			return
 		}
 		var body struct {
@@ -940,7 +1045,7 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 			return
 		}
 		w.Header().Set("Content-Type", ct)
-		w.Header().Set("Cache-Control", "public, max-age=300")
+		w.Header().Set("Cache-Control", "private, no-cache")
 		_, _ = w.Write(data)
 	})
 	mux.HandleFunc("/api/lcu-asset/profile-icon/", func(w http.ResponseWriter, r *http.Request) {
@@ -1498,9 +1603,8 @@ func main() {
 	actualPort := ln.Addr().(*net.TCPAddr).Port
 
 	if !*flagHeadless {
-		_ = os.MkdirAll(engine.DefaultDataDir(), 0o755)
 		metaBytes, _ := json.Marshal(runtimeMeta{Port: actualPort, PID: os.Getpid()})
-		_ = os.WriteFile(runtimeMetaPath(), metaBytes, 0o600)
+		_ = damage.AtomicWriteFile(runtimeMetaPath(), metaBytes, 0o600)
 		defer removeRuntimeMetaIfOwned()
 	}
 

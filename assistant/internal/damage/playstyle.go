@@ -416,13 +416,24 @@ func (e *Engine) SetAccountRemark(puuid, gameName, remark string) (string, error
 				renamed[sp.PlayerID] = sp.Name
 			}
 		}
+		excludedChanged := false
 		for ei := range r.ExcludedPlayers {
 			sp := &r.ExcludedPlayers[ei]
 			if isAccount(sp.PUUID, sp.PlayerID, sp.GameName) {
+				oldName := sp.Name
 				sp.Name = nameFor(sp)
+				excludedChanged = true
+				for eni, en := range r.ExcludedNames {
+					if strings.EqualFold(strings.TrimSpace(en), strings.TrimSpace(oldName)) {
+						r.ExcludedNames[eni] = sp.Name
+					}
+				}
 			}
 		}
 		if len(renamed) == 0 {
+			if excludedChanged && !r.IsRemake {
+				r.ReportText = formatRoundReport(*r)
+			}
 			continue
 		}
 		for hki := range r.HookResults {

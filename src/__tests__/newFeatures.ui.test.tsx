@@ -732,4 +732,90 @@ describe('New features UI render checks (House Rules, Live Sync + QR, OCR & LCU 
     expect(modalHtml).toContain('GitHub Release');
     expect(modalHtml).not.toContain('NaN');
   });
+
+  it('keeps zero-pixel footprint for absent/expired/info notices on main banner and shows important strip or modal info card on demand', () => {
+    const futureIso = new Date(Date.now() + 3600_000).toISOString();
+    const pastIso = new Date(Date.now() - 3600_000).toISOString();
+
+    // 1. Absent, expired, or info-level notice renders 0 DOM on main page banner
+    expect(renderToStaticMarkup(<UpdateNoticeBanner notice={null} />)).toBe('');
+    expect(
+      renderToStaticMarkup(
+        <UpdateNoticeBanner
+          notice={{
+            id: 'exp-1',
+            level: 'important',
+            title: '过期重要公告',
+            body: '不应出现',
+            expiresAt: pastIso,
+          }}
+        />
+      )
+    ).toBe('');
+    expect(
+      renderToStaticMarkup(
+        <UpdateNoticeBanner
+          notice={{
+            id: 'info-1',
+            level: 'info',
+            title: '轻量提示',
+            body: '仅放弹窗不占主屏',
+            expiresAt: futureIso,
+          }}
+        />
+      )
+    ).toBe('');
+
+    // 2. Active important notice renders compact 1-line dismissible strip, and disappears once dismissed by id
+    const impNotice = {
+      id: 'imp-250',
+      level: 'important' as const,
+      title: '维护通知',
+      body: '服务器将于 04:00 重启 2 分钟',
+      expiresAt: futureIso,
+    };
+    const impHtml = renderToStaticMarkup(
+      <UpdateNoticeBanner notice={impNotice} dismissedNoticeIds={[]} />
+    );
+    expect(impHtml).toContain('维护通知');
+    expect(impHtml).toContain('服务器将于 04:00 重启 2 分钟');
+
+    expect(
+      renderToStaticMarkup(
+        <UpdateNoticeBanner notice={impNotice} dismissedNoticeIds={['imp-250']} />
+      )
+    ).toBe('');
+
+    // 3. Info notice renders cleanly inside ReleaseNotesModal (and expired info notice does not)
+    const infoModalHtml = renderToStaticMarkup(
+      <ReleaseNotesModal
+        open
+        onClose={() => {}}
+        notice={{
+          id: 'info-modal-1',
+          level: 'info',
+          title: '版本公告',
+          body: '欢迎体验 v2.5.0 多账号强隔离',
+          expiresAt: futureIso,
+        }}
+      />
+    );
+    expect(infoModalHtml).toContain('版本公告');
+    expect(infoModalHtml).toContain('欢迎体验 v2.5.0 多账号强隔离');
+
+    const expiredInfoModalHtml = renderToStaticMarkup(
+      <ReleaseNotesModal
+        open
+        onClose={() => {}}
+        notice={{
+          id: 'info-modal-exp',
+          level: 'info',
+          title: '旧公告',
+          body: '已过期不显示',
+          expiresAt: pastIso,
+        }}
+      />
+    );
+    expect(expiredInfoModalHtml).not.toContain('旧公告');
+  });
 });

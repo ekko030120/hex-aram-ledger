@@ -1,15 +1,15 @@
 # 海克斯大乱斗 · 牧场账本 & 伤害局桌面助手 (Hex ARAM Ledger & Assistant)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-d97757.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/Release-v2.4.1-5bb98c.svg)](https://github.com/ekko030120/hex-aram-ledger/releases/tag/v2.4.1)
+[![Release](https://img.shields.io/badge/Release-v2.5.0-5bb98c.svg)](https://github.com/ekko030120/hex-aram-ledger/releases/tag/v2.5.0)
 [![Live Web](https://img.shields.io/badge/在线牧场账本-hd.thewzy.com-d8b56c.svg)](https://hd.thewzy.com)
-[![Windows](https://img.shields.io/badge/Windows_10/11_64位-9.04_MB_免安装-3b82f6.svg)](https://hd.thewzy.com/downloads/HexAramAssistant.exe)
+[![Windows](https://img.shields.io/badge/Windows_10/11_64位-9.16_MB_免安装-3b82f6.svg)](https://hd.thewzy.com/downloads/HexAramAssistant.exe)
 [![Bilibili](https://img.shields.io/badge/B站实机演示-BV1QzUFzxEwN-fb7299.svg)](https://www.bilibili.com/video/BV1QzUFzxEwN)
 
 专为《英雄联盟》**极地大乱斗 / 海克斯大乱斗（ARAM）**熟人开黑打造的开源免费一体化工具：
 
 - **网页端「海克斯牧场账本」**（[https://hd.thewzy.com](https://hd.thewzy.com) · 适配手机 / 平板 / 电脑 / 微信浏览器）：完整支持 **鸡 / 羊 / 牛 / 馒头** 牧场单位、**5 位数伤害算牛牛 & `21111` 神龙炸弹**、**跨局把挂大比分**、**中途下桌提前结清**、**Bitmask DP 全局最少次转账**、**公网多桌扫码实时联机**与**网页/桌面新版本自动提醒**。
-- **Windows 端「三标签自动抓伤害助手」**（`HexAramAssistant.exe` · `v2.4.1` · 仅 `9.04 MB` 纯 Go 零依赖单文件免安装）：**`对局 / 结算 / 总榜`** 一目了然，支持**实时大厅与历史复盘彻底解耦**、**四级智能车友识别与单排防污染门禁**、**近 40 局近期战绩智能分桌（一键导入整桌）与同日换桌防串账**、**每局自动记账、散场一次结清**、**账号备注与按桌/按日期统计**、**自定义主播/好友昵称**、**`212` 按选人楼层分组（3楼单人双倍，人不够自动各自为战）**、**`2+2` 场外独立把挂（几比几透明计算）**、**各自为战直接按个人排行（自动剥离路人并支持一键恢复）**、严格 **`>2/3` 系数投票**、**同刻度双层伤害占比条**、**暗/浅双主题**、**游戏内原生置顶 HUD**、**WeGame 免管理员自动抓伤害**与**内置自动检查更新 & 一键热替换重启**，自动适配各种屏幕分辨率/DPI/代理环境，也可一键推送至云端牧场账本。
+- **Windows 端「三标签自动抓伤害助手」**（`HexAramAssistant.exe` · `v2.5.0` · 仅 `9.16 MB` 纯 Go 零依赖单文件免安装）：**`对局 / 结算 / 总榜`** 一目了然，支持**按 PUUID 多账号强隔离与只读「离线结账」视图（老数据无损迁移）**、**好友备注跨小号本机共享**、**结算页极简切局（支持 `←`/`→` 翻局）**、**历史导入默认仅进本地账本不刷屏云端房**、**实时大厅与历史复盘彻底解耦**、**四级智能车友识别与单排防污染门禁**、**近 40 局近期战绩智能分桌（一键导入整桌）与同日换桌防串账**、**每局自动记账、散场一次结清**、**自定义主播/好友昵称**、**`212` 按选人楼层分组（3楼单人双倍，人不够自动各自为战）**、**`2+2` 场外独立把挂（几比几透明计算）**、**各自为战直接按个人排行（自动剥离路人并支持一键恢复）**、严格 **`>2/3` 系数投票**、**同刻度双层伤害占比条**、**暗/浅双主题**、**游戏内原生置顶 HUD**、**WeGame 免管理员自动抓伤害**、**零占位按需通知**与**内置自动检查更新 & 一键热替换重启**，自动适配各种屏幕分辨率/DPI/代理环境，也可一键推送至云端牧场账本。
 
 > **安全与开源声明**：Windows 助手严格仅调用 Riot 官方本机只读接口（LCU + `127.0.0.1:2999`），**零内存读取、零游戏修改、零注入**，仅静态依赖系统 `kernel32.dll`（无需安装 Python / Node / .NET / WebView2），全部源码基于 MIT 协议公开可审计。
 
@@ -28,14 +28,14 @@
 | 入口 / 下载线路 | 地址 | 说明 |
 | :--- | :--- | :--- |
 | **在线牧场账本（公网多桌联机）** | [https://hd.thewzy.com](https://hd.thewzy.com) | 电脑 / 手机 / 微信打开即用，扫码建桌实时 SSE 同步 |
-| **Windows 助手官网直连（推荐 · v2.4.1）** | [HexAramAssistant.exe](https://hd.thewzy.com/downloads/HexAramAssistant.exe) | 华为云高速直连（最新构建 v2.4.1 · 近 40 局精准分桌 + 共享房间零误清屏 + 内置自动更新）· **`9.04 MB`**（`9,481,728` bytes）· 免安装双击即用 · [SHA-256 校验](https://hd.thewzy.com/downloads/HexAramAssistant.exe.sha256) |
+| **Windows 助手官网直连（推荐 · v2.5.0）** | [HexAramAssistant.exe](https://hd.thewzy.com/downloads/HexAramAssistant.exe) | 华为云高速直连（最新构建 v2.5.0 · 多账号强隔离 + 离线结账 + 结算切局 + 零占位通知）· **`9.16 MB`**（`9,604,608` bytes）· 免安装双击即用 · [SHA-256 校验](https://hd.thewzy.com/downloads/HexAramAssistant.exe.sha256) |
 | **GitHub 加速镜像 1（gh-proxy）** | [gh-proxy.com/…/latest/HexAramAssistant.exe](https://gh-proxy.com/https://github.com/ekko030120/hex-aram-ledger/releases/latest/download/HexAramAssistant.exe) | 国内高速加速下载通道（自动指向最新 Release） |
 | **GitHub 加速镜像 2（ghfast）** | [ghfast.top/…/latest/HexAramAssistant.exe](https://ghfast.top/https://github.com/ekko030120/hex-aram-ledger/releases/latest/download/HexAramAssistant.exe) | 备用国内加速通道 |
 | **GitHub 官方 Release** | [GitHub Releases 最新版页面](https://github.com/ekko030120/hex-aram-ledger/releases/latest) | 原始归档与版本更新日志 |
 
-- **官网直连最新构建（v2.4.1）SHA-256**：`e54c2dcbe53ec445fd25711a6060f87f681ed5fd53b47a1c8056db393fae31a1`
+- **官网直连最新构建（v2.5.0）SHA-256**：`79dd0528b6c9f39cbaa6c251f8aebbfc7c8eaaccc170839cd3a21e1cd0a05a9a`
 - **PowerShell 校验命令**：`Get-FileHash .\HexAramAssistant.exe -Algorithm SHA256`
-- **旧版升级提示**：已安装 `v2.2.0` / `v2.3.0` / `v2.4.0` 的用户启动即可在桌面助手弹窗一键热更新至 `v2.4.1`；早期下载过 `v2.0.0` / `v2.1.x` 的用户请从上方「官网直连」重新下载覆盖运行一次（原有配置与战绩保存在系统数据目录中，不会丢失），升级后永久享有自动检查与一键热更新。
+- **旧版升级提示**：已安装 `v2.2.0` ~ `v2.4.1` 的用户启动即可在桌面助手弹窗一键热更新至 `v2.5.0`（存量账本与历史存档会自动按参战 PUUID 无损迁移，绝不丢账）；早期下载过 `v2.0.0` / `v2.1.x` 的用户请从上方「官网直连」重新下载覆盖运行一次（原有配置与战绩保存在系统数据目录中，不会丢失），升级后永久享有自动检查与一键热更新。
 
 ---
 
@@ -135,6 +135,11 @@
    - **每局只记不结**：主盘、把挂/挂包每局自动记一笔；「总榜 → 今晚记账」算出每人净额和最少几笔的散场结清清单，一键复制。记账规则（单位名称、主盘每份、挂包每份、全员互挂）可改，改完今晚已打的局一起重算。
    - **账号备注**：「结算」页点名字旁 ✏️ 写备注，同一个人的几个号写同一个备注就算一个人。
    - **按日期统计**：点「结束今晚 · 存档」或第二天打第一局时自动存档；「按日期」里看每桌/每晚的净额与结清、每个人的累计；已存档的局再拉取不会重复计算。
+7. **按 PUUID 多账号强隔离、跨小号共享备注与结算极简切局（v2.5.0+）**：
+   - **三态账号隔离与无损迁移**：连上客户端严格加载 `accounts/<puuid>/` 专属账本、历史存档、车友簿与云端绑定房号（新号零串账、纯空态）；刚打完退出客户端立刻清空实时态与 HUD，若今晚仍有未归档账本则保留只读「离线结账」视图方便散场算账；冷启动未开客户端默认进入干净离线手动工作区（`accounts/_manual/`）；登录新号瞬间原子切换，存量旧版账本按参战 PUUID 自动无损迁移。
+   - **跨小号本机共享好友备注**：好友备注独立存于 `remarks.json`（按对方 PUUID 索引），换小号陪同一批朋友免重填备注且绝不将无关账号带入界面。
+   - **结算页极简切局与历史导入零刷屏**：对局 `>= 2` 局时在结算页标题右侧提供 `[ ‹ ] 第 X / N 局 ▾ [ › ]` 切局器并支持键盘 `←`/`→` 翻局；导入历史整桌/单局默认仅写入本地账本，避免把旧桌刷进今晚云端房（需要时可手动补推）。
+   - **零占位按需通知 & 全盘原子写盘**：复用 `/api/release` 可选 `notice` 字段（默认无公告占 `0` 像素）；全部本地状态与配置文件采用 `.tmp` + `Rename` 原子写盘，杜绝异常断电损档。
    - 详见 **[伤害局玩法与使用流程](docs/玩法与使用流程.md)**。
 
 ---
@@ -208,7 +213,7 @@
 <details>
 <summary><strong>8. 桌面助手和网页端怎么自动更新？以前下过旧版怎么办？</strong></summary>
 
-- **以前下载过 `v2.0.0` / `v2.1.x` 旧版**：旧版程序尚未内置更新器，请前往 **[https://hd.thewzy.com](https://hd.thewzy.com)** 或点击上方「官网直连」重新下载 `HexAramAssistant.exe`（`v2.4.1`）覆盖原文件运行一次（配置与今晚记录保存在 `%LOCALAPPDATA%\HexAramAssistant`，覆盖完全不丢数据）；此外，如果房间里连入了旧版桌面助手，网页端也会自动弹窗提醒升级。
+- **以前下载过 `v2.0.0` / `v2.1.x` 旧版**：旧版程序尚未内置更新器，请前往 **[https://hd.thewzy.com](https://hd.thewzy.com)** 或点击上方「官网直连」重新下载 `HexAramAssistant.exe`（`v2.5.0`）覆盖原文件运行一次（配置与今晚记录保存在 `%LOCALAPPDATA%\HexAramAssistant`，覆盖完全不丢数据）；此外，如果房间里连入了旧版桌面助手，网页端也会自动弹窗提醒升级。
 - **使用 `v2.2.0` 及以上版本**：启动后自动检查新版本并在桌面弹窗，点击 **「立即一键更新并重启」** 即可自动完成下载、SHA-256 完整性校验、原地热替换与重启（无需手动再下文件）；也可以勾选 **「空闲时自动更新」**，以后非对局空闲时自动升级到最新版。
 - **网页端**：服务发布新版本后，已打开的电脑/手机网页顶部会自动出现「网页端已发布新版本，点击刷新」提示条，一键刷新即可生效。
 </details>

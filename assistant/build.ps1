@@ -69,6 +69,9 @@ try {
     )
     minAutoUpdateVersion = $minAutoVer
   }
+  if ($releaseMeta -and ($releaseMeta.PSObject.Properties.Name -contains "notice") -and $releaseMeta.notice) {
+    $manifestObj["notice"] = $releaseMeta.notice
+  }
   $manifestJson = (($manifestObj | ConvertTo-Json -Depth 5) -replace "`r`n", "`n") + "`n"
   [System.IO.File]::WriteAllText($outManifest, $manifestJson, $utf8NoBom)
 

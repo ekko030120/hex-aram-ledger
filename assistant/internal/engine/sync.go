@@ -216,7 +216,7 @@ func (e *Engine) BuildAssistantSetup() cloud.AssistantSetupPayload {
 	isSoloOrEmptyLCU := ds.RosterSource == "lcu" && activeCount < 2
 	play := playedMode(ds)
 	out := cloud.AssistantSetupPayload{
-		Active:       !ds.IsDemo && !ds.Placeholder && len(ds.Players) > 0 && !isSoloOrEmptyLCU,
+		Active:       !ds.IsDemo && !ds.Placeholder && !ds.ReadOnly && len(ds.Players) > 0 && !isSoloOrEmptyLCU,
 		Mode:         string(play),
 		ModeLabel:    ModeLabel(play),
 		Formula:      ds.ModeFormula,
@@ -322,10 +322,13 @@ func (e *Engine) pushAssistantSetup(ctx context.Context, force bool) {
 	ready := e.cloudStatus == "connected"
 	sender := e.localGameName
 	e.mu.RUnlock()
-	if !ready || !protocol.IsValidRoomCode(code) {
+	if !ready || !protocol.IsValidRoomCode(code) || e.IsOfflineCheckoutReadOnly() {
 		return
 	}
 	ds := e.damage.Snapshot()
+	if ds.ReadOnly {
+		return
+	}
 	activeCount := 0
 	for _, p := range ds.Players {
 		if !p.Excluded {

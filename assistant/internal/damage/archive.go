@@ -167,11 +167,7 @@ func (e *Engine) writeArchiveLocked(af archiveFile) error {
 	if err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return AtomicWriteFile(path, raw, 0o600)
 }
 
 // buildArchivedNightLocked summarizes tonight's games for the archive.

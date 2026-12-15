@@ -541,15 +541,44 @@ func (e *Engine) DeleteRound(roundID string) (string, error) {
 		e.activeRoundID = ""
 		e.sessionDate = ""
 		e.lastRoundAt = ""
-	} else if e.activeRoundID == targetID {
-		nextIdx := idx - 1
-		if nextIdx < 0 {
-			nextIdx = 0
+	} else {
+		if e.activeRoundID == targetID {
+			nextIdx := idx - 1
+			if nextIdx < 0 {
+				nextIdx = 0
+			}
+			e.activeRoundID = e.history[nextIdx].ID
 		}
-		e.activeRoundID = e.history[nextIdx].ID
+		e.syncSessionTimestampsLocked()
 	}
 	e.persistLocked()
 	return deletedGameID, nil
+}
+
+// syncSessionTimestampsLocked keeps e.lastRoundAt and e.sessionDate consistent with the
+// chronologically latest round currently present in e.history (never overwritten by an older
+// historical import or left stale after deleting the latest round).
+func (e *Engine) syncSessionTimestampsLocked() {
+	if len(e.history) == 0 {
+		e.sessionDate = ""
+		e.lastRoundAt = ""
+		return
+	}
+	latestIdx := len(e.history) - 1
+	bestMs := e.history[latestIdx].PlayedAtMs
+	for i := range e.history {
+		if e.history[i].PlayedAtMs > 0 && e.history[i].PlayedAtMs >= bestMs {
+			bestMs = e.history[i].PlayedAtMs
+			latestIdx = i
+		}
+	}
+	latest := e.history[latestIdx]
+	e.lastRoundAt = strings.TrimSpace(latest.CreatedAt)
+	if sd := strings.TrimSpace(latest.SessionDate); sd != "" {
+		e.sessionDate = sd
+	} else if latest.PlayedAtMs > 0 {
+		e.sessionDate = gameNightDate(time.UnixMilli(latest.PlayedAtMs))
+	}
 }
 
 // RestorePlayerToRound restores a previously auto- or manually-excluded player (with their full
@@ -617,19 +646,7 @@ func (e *Engine) RestorePlayerToRound(roundID, playerID string) (*RoundResult, e
 	e.clearExcludedForMemberLocked(puuid, 0, restoredSP.Name)
 	e.rememberKnownCrewLocked(puuid, baseName, "restored")
 
-	// Also un-exclude in live roster if currently present there
-	for i := range e.players {
-		if e.players[i].ID == restoredSP.PlayerID || (puuid != "" && e.players[i].PUUID == puuid) {
-			if e.players[i].Excluded {
-				e.players[i].Excluded = false
-				e.groupsLocked = false
-				e.buildDefaultGroupsLocked(false)
-			}
-			break
-		}
-	}
-
-	// Reconstruct round participants including restoredSP
+	// Reconstruct round participants including restoredSP (never mutating Tab 0's live lobby or locked groups)
 	inputs := make(map[string]ManualSettlePlayer, len(orig.RawInputs)+10)
 	for k, v := range orig.RawInputs {
 		inputs[k] = v
@@ -908,7 +925,7 @@ func (e *Engine) AddRoundHook(roundID, playerAID, playerBID string, ratioA, rati
 		hooksCopy = append(hooksCopy, sh)
 	}
 	rr.HookResults = hooksCopy
-	rr.ReportText = formatRoundReport(rr)
+	e.applyLedgerLocked(&rr)
 	e.history[rIdx] = rr
 	e.activeRoundID = rr.ID
 	e.persistLocked()
@@ -953,7 +970,7 @@ func (e *Engine) DeleteRoundHook(roundID, hookID string) (*RoundResult, error) {
 		return nil, fmt.Errorf("未在本局中找到该条把挂记录")
 	}
 	rr.HookResults = kept
-	rr.ReportText = formatRoundReport(rr)
+	e.applyLedgerLocked(&rr)
 	e.history[rIdx] = rr
 	e.persistLocked()
 	cp := rr

@@ -572,3 +572,80 @@ func TestTab1RoundOpsOvernightAndCrewGuardHTTPAPIs(t *testing.T) {
 		t.Fatalf("expected history cleared after deleting sole round, got hist=%d", len(snap.History))
 	}
 }
+
+func TestV250_HTTPExitOfflineCheckoutAndRoundHookLedger(t *testing.T) {
+	eng := engine.New(engine.Options{ConfigDir: t.TempDir()})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	handler := buildHandler(ctx, eng, 24680, cancel)
+
+	post := func(path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:24680"+path, strings.NewReader(body))
+		req.Host = "127.0.0.1:24680"
+		req.Header.Set("Origin", "http://127.0.0.1:24680")
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 1. Settle 2 rounds and verify /api/damage/select-round switches activeRound cleanly
+	if rec := post("/api/damage/mode", `{"mode":"solo"}`); rec.Code != http.StatusOK {
+		t.Fatalf("set solo failed: %d", rec.Code)
+	}
+	if rec := post("/api/damage/ledger-rule", `{"unit":"分","mainStake":100,"hookStake":300,"allPairsHook":false}`); rec.Code != http.StatusOK {
+		t.Fatalf("ledger-rule failed: %d", rec.Code)
+	}
+	r1Rec := post("/api/damage/settle", `{"mode":"solo","players":[{"playerId":"slot_1","rawDamage":50000},{"playerId":"slot_2","rawDamage":30000},{"playerId":"slot_3","rawDamage":20000}]}`)
+	if r1Rec.Code != http.StatusOK {
+		t.Fatalf("settle r1 failed: %d %s", r1Rec.Code, r1Rec.Body.String())
+	}
+	var snap1 damage.StateSnapshot
+	_ = json.Unmarshal(r1Rec.Body.Bytes(), &snap1)
+	r1ID := snap1.ActiveRound.ID
+
+	r2Rec := post("/api/damage/settle", `{"mode":"solo","players":[{"playerId":"slot_1","rawDamage":20000},{"playerId":"slot_2","rawDamage":45000},{"playerId":"slot_3","rawDamage":35000}]}`)
+	if r2Rec.Code != http.StatusOK {
+		t.Fatalf("settle r2 failed: %d %s", r2Rec.Code, r2Rec.Body.String())
+	}
+	var snap2 damage.StateSnapshot
+	_ = json.Unmarshal(r2Rec.Body.Bytes(), &snap2)
+	r2ID := snap2.ActiveRound.ID
+
+	// Add round hook on r2 via HTTP API -> NightLedger updates immediately
+	addHookRec := post("/api/damage/round/hook/add", fmt.Sprintf(`{"roundId":%q,"playerAId":"slot_2","playerBId":"slot_3","ratioA":100,"ratioB":100,"singleRound":true}`, r2ID))
+	if addHookRec.Code != http.StatusOK {
+		t.Fatalf("round/hook/add failed: %d %s", addHookRec.Code, addHookRec.Body.String())
+	}
+	var snapHook damage.StateSnapshot
+	_ = json.Unmarshal(addHookRec.Body.Bytes(), &snapHook)
+	if len(snapHook.ActiveRound.HookResults) != 1 {
+		t.Fatalf("expected 1 hook result, got %d", len(snapHook.ActiveRound.HookResults))
+	}
+	hasHookLine := false
+	for _, ln := range snapHook.ActiveRound.Ledger {
+		if ln.Kind == "hook" && ln.Amount == 300 {
+			hasHookLine = true
+		}
+	}
+	if !hasHookLine {
+		t.Fatalf("expected hook ledger entry amount=300 via HTTP API, got %+v", snapHook.ActiveRound.Ledger)
+	}
+
+	// Switch back to r1 via /api/damage/select-round
+	selRec := post("/api/damage/select-round", fmt.Sprintf(`{"roundId":%q}`, r1ID))
+	if selRec.Code != http.StatusOK {
+		t.Fatalf("select-round failed: %d %s", selRec.Code, selRec.Body.String())
+	}
+	var snapSel damage.StateSnapshot
+	_ = json.Unmarshal(selRec.Body.Bytes(), &snapSel)
+	if snapSel.ActiveRound == nil || snapSel.ActiveRound.ID != r1ID {
+		t.Fatalf("expected activeRound=%s after select-round, got %+v", r1ID, snapSel.ActiveRound)
+	}
+
+	// 2. Exit offline checkout endpoint returns 200 cleanly when not in offline checkout
+	exitRec := post("/api/account/exit-offline-checkout", `{}`)
+	if exitRec.Code != http.StatusOK {
+		t.Fatalf("exit-offline-checkout failed: %d %s", exitRec.Code, exitRec.Body.String())
+	}
+}

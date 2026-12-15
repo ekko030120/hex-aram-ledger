@@ -3,6 +3,7 @@ import {
   compareSemver,
   formatReleaseSizeMB,
   isNewerSemver,
+  isNoticeActive,
   normalizeSemver,
   resolveDesktopDownloadHref,
 } from '../releaseUtils';
@@ -60,5 +61,31 @@ describe('releaseUtils semver & download helpers', () => {
         baseUrl: 'https://hd.thewzy.com/',
       })
     ).toBe('https://hd.thewzy.com/downloads/HexAramAssistant.exe?v=1234567890ab');
+  });
+
+  it('validates optional release notice active state and expiry boundaries', () => {
+    const now = Date.parse('2026-12-16T00:00:00Z');
+    expect(isNoticeActive(null, now)).toBe(false);
+    expect(isNoticeActive({ id: '', level: 'important', title: 'x', body: 'y' }, now)).toBe(false);
+    expect(isNoticeActive({ id: 'n1', level: 'important', title: '', body: '' }, now)).toBe(false);
+    expect(
+      isNoticeActive(
+        { id: 'n2', level: 'important', title: '已过期', body: 'body', expiresAt: '2026-12-15T23:59:59Z' },
+        now
+      )
+    ).toBe(false);
+    expect(
+      isNoticeActive(
+        { id: 'n3', level: 'important', title: '坏日期', body: 'body', expiresAt: 'not-a-date' },
+        now
+      )
+    ).toBe(false);
+    expect(
+      isNoticeActive(
+        { id: 'n4', level: 'important', title: '有效通知', body: '内容', expiresAt: '2026-12-16T01:00:00Z' },
+        now
+      )
+    ).toBe(true);
+    expect(isNoticeActive({ id: 'n5', level: 'info', title: '无过期时间', body: '' }, now)).toBe(true);
   });
 });

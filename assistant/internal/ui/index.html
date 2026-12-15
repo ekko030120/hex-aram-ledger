@@ -2030,6 +2030,98 @@
       border: 1px dashed var(--border-strong);
       border-radius: 16px;
     }
+
+    /* Zero-footprint on-demand notice strip (hidden = 0px) */
+    .notice-strip {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 13px;
+      border-radius: 12px;
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      font-size: 12.5px;
+      color: var(--text);
+    }
+    .notice-strip.show { display: flex; }
+    .notice-strip-text {
+      min-width: 0;
+      flex: 1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .notice-close-btn {
+      flex-shrink: 0;
+      width: 24px;
+      height: 24px;
+      border-radius: 7px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-sec);
+      font-size: 14px;
+      line-height: 1;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .notice-close-btn:hover {
+      background: var(--bg-elevated);
+      border-color: var(--border);
+      color: var(--text);
+    }
+    .drawer-notice-card {
+      border-color: var(--accent-border);
+      background: var(--accent-soft);
+    }
+
+    /* Minimalist settlement-page round switcher (shown only when history.length >= 2) */
+    .round-switcher {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 2px;
+      border-radius: 9px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .rs-btn {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      border: 0;
+      background: transparent;
+      color: var(--text);
+      font-size: 14px;
+      font-weight: 700;
+      line-height: 1;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-family: inherit;
+    }
+    .rs-btn:hover:not(:disabled) { background: var(--bg-recess); color: var(--accent); }
+    .rs-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+    .rs-select {
+      height: 24px;
+      padding: 0 6px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 700;
+      font-family: inherit;
+      font-variant-numeric: tabular-nums;
+      cursor: pointer;
+      outline: none;
+    }
+    .rs-select:hover { background: var(--bg-recess); }
+    .rs-select option { background: var(--bg-solid); color: var(--text); }
   </style>
 </head>
 <body>
@@ -2072,6 +2164,21 @@
 
     <!-- Main Container -->
     <main class="main-wrap" id="mainWrap">
+      <!-- Zero-footprint On-Demand Important Notice Strip (0px when absent/expired/dismissed) -->
+      <div class="notice-strip" id="noticeImportantStrip" role="status">
+        <div class="notice-strip-text" id="noticeImportantText"></div>
+        <button type="button" class="notice-close-btn" id="noticeImportantCloseBtn" onclick="dismissCurrentNotice()" title="关闭通知" aria-label="关闭通知">×</button>
+      </div>
+
+      <!-- Offline Checkout Read-Only Strip (shown only when LOL exited with unarchived rounds) -->
+      <div class="overnight-strip" id="offlineCheckoutStrip" role="status">
+        <div id="offlineCheckoutText" style="min-width:0;flex:1;"></div>
+        <div class="btn-row">
+          <button type="button" class="btn btn-sm" onclick="exitOfflineCheckout()">退出离线结账</button>
+          <button type="button" class="btn btn-primary btn-sm" id="offlineArchiveExitBtn" onclick="archiveAndExitOfflineCheckout()">归档并退出</button>
+        </div>
+      </div>
+
       <!-- Post-Update Confirmation Strip -->
       <div class="updated-strip" id="justUpdatedStrip" role="status">
         <div id="justUpdatedText"></div>
@@ -2236,12 +2343,17 @@
         <div class="stage-header">
           <div class="stage-left">
             <h1 class="stage-title" id="settleTitle">本局伤害结算</h1>
+            <div class="round-switcher" id="settleRoundSwitcher" style="display:none;" aria-label="切换结算局次">
+              <button type="button" class="rs-btn" id="rsPrevBtn" onclick="stepActiveRound(-1)" title="上一局 (←)" aria-label="上一局">‹</button>
+              <select class="rs-select" id="rsSelect" onchange="onRoundSwitcherChange(this.value)" aria-label="选择局次"></select>
+              <button type="button" class="rs-btn" id="rsNextBtn" onclick="stepActiveRound(1)" title="下一局 (→)" aria-label="下一局">›</button>
+            </div>
             <span class="sub-tag" id="settleSubtitle">赛后自动抓取对英雄伤害并按系数计分</span>
           </div>
           <div class="btn-row">
             <button type="button" class="btn" id="settleJumpHooksBtn" onclick="openHooksFromSettlement()" title="直接在当前结算局原地补挂把挂或单局挂包，无需切回对局页">⚔️ 补挂把挂 / 挂包</button>
             <button type="button" class="btn" id="settleRecentBtn" onclick="openRecentMatchesModal()" style="display:none;">选近期战绩</button>
-            <button type="button" class="btn" onclick="openSettleModal()">录入 / 重开</button>
+            <button type="button" class="btn" id="settleManualBtn" onclick="openSettleModal()">录入 / 重开</button>
             <button type="button" class="btn" id="deleteRoundBtn" onclick="deleteActiveRound()" style="display:none;" title="从今晚账本中删除当前查看的这一局">删除本局</button>
             <button type="button" class="btn btn-primary" id="copyReportBtn" onclick="copyReport()">复制战绩</button>
           </div>
@@ -2273,7 +2385,7 @@
               <span class="sub-tag" id="ledgerRuleSummary"></span>
             </div>
             <div class="btn-row">
-              <button type="button" class="btn btn-sm" onclick="toggleLedgerRuleForm()">记账规则</button>
+              <button type="button" class="btn btn-sm" id="ledgerRuleBtn" onclick="toggleLedgerRuleForm()">记账规则</button>
               <button type="button" class="btn btn-primary btn-sm" id="copyNightLedgerBtn" onclick="copyNightLedger()">复制结清清单</button>
             </div>
           </div>
@@ -2349,6 +2461,9 @@
       <button type="button" class="btn btn-sm" onclick="toggleSideDrawer(false)">关闭</button>
     </div>
     <div class="side-body">
+      <!-- 0. Optional Info Notice Card (0px when absent/expired or level != info) -->
+      <div class="side-sec drawer-notice-card" id="drawerNoticeCard" style="display:none;"></div>
+
       <!-- 1. 3-Level Backdrop -->
       <div class="side-sec">
         <div class="side-sec-title">
@@ -2446,7 +2561,7 @@
           <span class="sub-tag" id="sideUpdateStatusTag">检测中</span>
         </div>
         <div style="font-size:12px;color:var(--text-sec);" id="sideUpdateSummary">
-          当前版本 v2.3.0 · 支持内置校验与一键热更新
+          当前版本 v2.5.0 · 支持内置校验与一键热更新
         </div>
         <div class="btn-row">
           <button type="button" class="btn btn-sm" id="sideCheckUpdateBtn" onclick="checkForUpdates(true)">检查更新</button>
@@ -2466,7 +2581,7 @@
       <div class="side-sec">
         <div class="side-sec-title">
           <span>客户端连接诊断</span>
-          <span class="sub-tag" id="verTag">v2.3.0</span>
+          <span class="sub-tag" id="verTag">v2.5.0</span>
         </div>
         <div class="diag-row"><span>本机客户端 (LCU)</span><strong id="diagLcu">检测中</strong></div>
         <div class="diag-row"><span>WebSocket 实时流</span><strong id="diagWs">待机</strong></div>
@@ -2612,6 +2727,12 @@
       },
       deleteRoundArmed: false,
       deleteRoundTimer: null,
+      lastActiveRoundId: '',
+      activeAccountId: '',
+      activeSummonerPuuid: '',
+      activeAccountMode: '',
+      offlineArchiveArmed: false,
+      offlineArchiveTimer: null,
       roundHookFormOpen: false,
       roundHookRoundId: '',
       roundHookDraft: {
@@ -2737,7 +2858,109 @@
     function netColor(v) {
       return v > 0 ? 'var(--accent)' : v < 0 ? 'var(--danger)' : 'var(--text)';
     }
+    function isReadOnlyCheckout() {
+      return Boolean(state.damage?.readOnly || state.sys?.account?.mode === 'offline_checkout');
+    }
+
+    function resetDeleteRoundArmed() {
+      state.deleteRoundArmed = false;
+      clearTimeout(state.deleteRoundTimer);
+      const delRoundBtn = document.getElementById('deleteRoundBtn');
+      if (delRoundBtn) {
+        delRoundBtn.textContent = '删除本局';
+        delRoundBtn.classList.remove('btn-danger');
+      }
+    }
+
+    function clearBackdropCache() {
+      state.lcuBackdropLoaded = false;
+      state.lcuBackdropNextTry = 0;
+      if (state.backdropObjectUrl) {
+        URL.revokeObjectURL(state.backdropObjectUrl);
+        state.backdropObjectUrl = null;
+      }
+      const art = document.getElementById('backdropArt');
+      if (art) art.style.backgroundImage = '';
+      const tag = document.getElementById('backdropSourceTag');
+      if (tag) tag.textContent = '自动读取本机原画';
+    }
+
+    function handleAccountContextChange(nextSys, nextDamage) {
+      const nextAccId = nextSys?.account?.accountId || nextDamage?.accountId || '';
+      const nextPuuid = nextSys?.summoner?.puuid || '';
+      const nextMode = nextSys?.account?.mode || '';
+      const accountSwitched = Boolean(
+        (state.activeAccountId && nextAccId && state.activeAccountId !== nextAccId) ||
+        (state.activeSummonerPuuid && nextPuuid && state.activeSummonerPuuid !== nextPuuid)
+      );
+      const modeChanged = Boolean(state.activeAccountMode && nextMode && state.activeAccountMode !== nextMode);
+
+      if (nextAccId) state.activeAccountId = nextAccId;
+      state.activeSummonerPuuid = nextPuuid;
+      if (nextMode) state.activeAccountMode = nextMode;
+
+      if (!accountSwitched && !modeChanged) return false;
+
+      if (accountSwitched) {
+        state.recentMatchesData = null;
+        state.archiveLoadedAt = 0;
+        state.archiveView = null;
+        state.swapSourceId = null;
+        state.editingPlayerId = null;
+        state.renamingPlayerId = null;
+        state.resetArmed = false;
+        clearTimeout(state.resetConfirmTimer);
+        state.tableSwitchArmed = false;
+        clearTimeout(state.tableSwitchTimer);
+        state.overnightResetArmed = false;
+        clearTimeout(state.overnightResetTimer);
+        state.offlineArchiveArmed = false;
+        clearTimeout(state.offlineArchiveTimer);
+        resetDeleteRoundArmed();
+        closeRoundHookForm();
+        closeHookForm();
+        clearBackdropCache();
+
+        const roomInput = document.getElementById('cloudRoomInput');
+        if (roomInput && document.activeElement !== roomInput) {
+          roomInput.value = nextSys?.roomCode || '';
+        }
+        const pinInput = document.getElementById('cloudPinInput');
+        if (pinInput && document.activeElement !== pinInput) {
+          pinInput.value = '';
+        }
+        const manualTa = document.getElementById('manualRosterInput');
+        if (manualTa && document.activeElement !== manualTa) {
+          manualTa.value = '';
+        }
+
+        // Sync knownRealRoundIds immediately so switching to another account with prior games
+        // never triggers a false "new game settled" toast or auto-switches tabs.
+        if (nextDamage && !nextDamage.isDemo) {
+          state.knownRealRoundIds = new Set((nextDamage.history || []).map(r => r.id));
+          state.hasSeenRealState = true;
+        }
+        if (document.getElementById('recentMatchesModal')?.classList.contains('open')) {
+          if (nextSys?.lcuStatus === 'connected') {
+            loadRecentMatchesList();
+          } else {
+            closeRecentMatchesModal();
+          }
+        }
+        if (state.tab === 2) {
+          loadArchive(false);
+        }
+      } else if (modeChanged && nextMode === 'offline_checkout') {
+        clearBackdropCache();
+        closeRoundHookForm();
+        closeHookForm();
+        resetDeleteRoundArmed();
+      }
+      return accountSwitched;
+    }
+
     function remarkBtnHtml(p) {
+      if (isReadOnlyCheckout()) return '';
       const gname = p.gameName || p.name || '';
       if (!gname && !p.puuid) return '';
       return `<button type="button" class="remark-btn" data-action="remark-open" data-puuid="${esc(p.puuid || '')}" data-gname="${esc(gname)}" data-name="${esc(p.name || '')}" title="给这个游戏账号写备注（同一个人的几个号写同一个备注，就算一个人）">✏️</button>`;
@@ -2955,6 +3178,21 @@
     function renderStartHelpers() {
       const sys = state.sys;
       const dmg = state.damage;
+      // Offline checkout read-only strip (when LOL exited with unarchived rounds)
+      const offlineStrip = document.getElementById('offlineCheckoutStrip');
+      if (offlineStrip) {
+        const isOfflineCo = Boolean(sys?.account?.mode === 'offline_checkout' || dmg?.readOnly);
+        offlineStrip.classList.toggle('show', isOfflineCo);
+        if (isOfflineCo) {
+          const who = sys?.account?.name ? `「${sys.account.name}」` : '当前账号';
+          const cnt = (dmg?.history || []).length;
+          setHTML(
+            document.getElementById('offlineCheckoutText'),
+            `<strong>离线结账（只读）· ${esc(who)}</strong><span style="color:var(--text-sec);margin-left:6px;">客户端已关闭，保留今晚 ${cnt} 局结账视图（可切局回看、复制战报与总榜）。登录任意新号后将瞬间切换，或点击右侧归档/退出。</span>`
+          );
+        }
+      }
+
       const demoStrip = document.getElementById('demoStrip');
       if (demoStrip) demoStrip.classList.toggle('show', Boolean(dmg?.isDemo));
       const modeStrip = document.getElementById('modeNoticeStrip');
@@ -3102,16 +3340,13 @@
         }
       } else {
         if (state.lcuBackdropLoaded) {
-          state.lcuBackdropLoaded = false;
-          state.lcuBackdropNextTry = 0;
-          if (state.backdropObjectUrl) {
-            URL.revokeObjectURL(state.backdropObjectUrl);
-            state.backdropObjectUrl = null;
-          }
-          document.getElementById('backdropArt').style.backgroundImage = '';
-          document.getElementById('backdropSourceTag').textContent = '自动读取本机原画';
+          clearBackdropCache();
         }
-        if (sys?.lcuStatus === 'elevation_required') {
+        if (sys?.account?.mode === 'offline_checkout') {
+          pill.classList.add('warn');
+          const who = sys.account?.name ? ` · ${sys.account.name}` : '';
+          txt.textContent = `离线结账${who}`;
+        } else if (sys?.lcuStatus === 'elevation_required') {
           pill.classList.add('warn');
           txt.textContent = (sys?.liveTelemetry?.active && typeof sys.liveTelemetry.gameTimeSec === 'number')
             ? `对局中 ${fmtDur(sys.liveTelemetry.gameTimeSec)} · 需管理员`
@@ -3144,10 +3379,16 @@
 
     async function probeLcuBackdrop() {
       state.lcuBackdropNextTry = Date.now() + 15000;
+      const expectedPuuid = state.sys?.summoner?.puuid || state.sys?.account?.accountId || '';
+      const q = expectedPuuid ? `?account=${encodeURIComponent(expectedPuuid)}` : '';
       try {
-        const res = await fetch('/api/lcu-asset/backdrop');
+        const res = await fetch('/api/lcu-asset/backdrop' + q, { cache: 'no-store' });
         if (res.status === 200) {
           const blob = await res.blob();
+          const currentPuuid = state.sys?.summoner?.puuid || state.sys?.account?.accountId || '';
+          if (state.sys?.lcuStatus !== 'connected' || (expectedPuuid && currentPuuid && expectedPuuid !== currentPuuid)) {
+            return;
+          }
           if (state.backdropObjectUrl) {
             URL.revokeObjectURL(state.backdropObjectUrl);
           }
@@ -3902,22 +4143,52 @@
       const copyBtn = document.getElementById('copyReportBtn');
       const delRoundBtn = document.getElementById('deleteRoundBtn');
       const jumpHooksBtn = document.getElementById('settleJumpHooksBtn');
+      const manualSettleBtn = document.getElementById('settleManualBtn');
+      const rsWrap = document.getElementById('settleRoundSwitcher');
+      const rsPrev = document.getElementById('rsPrevBtn');
+      const rsNext = document.getElementById('rsNextBtn');
+      const rsSelect = document.getElementById('rsSelect');
+      const readOnly = isReadOnlyCheckout();
 
       const r = dmg?.activeRound || null;
-      if (state.roundHookFormOpen && (!r || r.isRemake || (state.roundHookRoundId && state.roundHookRoundId !== r.id))) {
+      const hist = dmg?.history || [];
+      const curRoundId = r?.id || '';
+      if (state.lastActiveRoundId !== curRoundId) {
+        state.lastActiveRoundId = curRoundId;
+        resetDeleteRoundArmed();
+      }
+      if (state.roundHookFormOpen && (readOnly || !r || r.isRemake || (state.roundHookRoundId && state.roundHookRoundId !== r.id))) {
         closeRoundHookForm();
       }
+      if (rsWrap && rsSelect && rsPrev && rsNext) {
+        if (r && hist.length >= 2) {
+          rsWrap.style.display = 'inline-flex';
+          const idx = hist.findIndex(x => x.id === r.id);
+          const total = hist.length;
+          const optsHtml = hist.map((item, i) => {
+            const num = item.roundNumber || (i + 1);
+            const suffix = item.isRemake ? ' (重开)' : '';
+            return `<option value="${esc(item.id)}" ${item.id === r.id ? 'selected' : ''}>第 ${num} / ${total} 局${suffix}</option>`;
+          }).join('');
+          setHTML(rsSelect, optsHtml);
+          if (rsSelect.value !== r.id) rsSelect.value = r.id;
+          rsPrev.disabled = idx <= 0;
+          rsNext.disabled = idx < 0 || idx >= total - 1;
+        } else {
+          rsWrap.style.display = 'none';
+        }
+      }
       if (delRoundBtn) {
-        delRoundBtn.style.display = r ? 'inline-flex' : 'none';
-        if (!r && state.deleteRoundArmed) {
-          state.deleteRoundArmed = false;
-          clearTimeout(state.deleteRoundTimer);
-          delRoundBtn.textContent = '删除本局';
-          delRoundBtn.classList.remove('btn-danger');
+        delRoundBtn.style.display = (r && !readOnly) ? 'inline-flex' : 'none';
+        if ((!r || readOnly) && state.deleteRoundArmed) {
+          resetDeleteRoundArmed();
         }
       }
       if (jumpHooksBtn) {
-        jumpHooksBtn.disabled = !r || Boolean(r.isRemake);
+        jumpHooksBtn.disabled = readOnly || !r || Boolean(r.isRemake);
+      }
+      if (manualSettleBtn) {
+        manualSettleBtn.disabled = readOnly;
       }
 
       if (!r) {
@@ -3968,7 +4239,7 @@
       const autoNote = (r.pickedMode && r.pickedMode !== r.mode)
         ? `<span class="sub-tag">选的是「${esc(modeDisplayLabel(r.pickedMode))}」，本局只有 ${roundCount} 人，自动按各自为战算</span>`
         : '';
-      const settleModeBarHtml = `
+      const settleModeBarHtml = readOnly ? '' : `
         <div class="settle-mode-bar ${modeMismatch ? 'mismatch' : ''}">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             <strong>本局结算方式：</strong>
@@ -3997,7 +4268,9 @@
       const excludedPlayersList = r.excludedPlayers || [];
       let excludedBarHtml = '';
       if (excludedPlayersList.length > 0) {
-        excludedBarHtml = `
+        excludedBarHtml = readOnly
+          ? `<div class="excluded-round-bar"><span style="color:var(--warn);">已排除路人：${esc(excludedPlayersList.map(ep => ep.name).join('、'))}</span></div>`
+          : `
           <div class="excluded-round-bar">
             <strong style="color:var(--warn);">已排除路人（不计本局排行，可一键恢复）：</strong>
             ${excludedPlayersList.map(ep => `
@@ -4050,7 +4323,7 @@
                     </div>
                     <div style="display:flex;align-items:center;gap:6px;">
                       ${winBadge}
-                      ${hk.hookId ? `<button type="button" class="mini-icon-btn danger-soft" data-action="round-hook-delete" data-rid="${esc(r.id)}" data-hid="${esc(hk.hookId)}" title="从本局移除该条把挂">删除</button>` : ''}
+                      ${(hk.hookId && !readOnly) ? `<button type="button" class="mini-icon-btn danger-soft" data-action="round-hook-delete" data-rid="${esc(r.id)}" data-hid="${esc(hk.hookId)}" title="从本局移除该条把挂">删除</button>` : ''}
                     </div>
                   </div>
                   <div class="hook-formula" style="color:var(--text);font-weight:600;">${esc(hk.formulaText)}</div>
@@ -4100,7 +4373,7 @@
           </div>
         `;
 
-        const canKickStranger = r.soloRanking.length > 2;
+        const canKickStranger = !readOnly && r.soloRanking.length > 2;
         const soloCardsHtml = r.soloRanking.map(sr => {
           const p = sr.player;
           const banHtml = (p.bannedAugments || []).map(b =>
@@ -4192,7 +4465,7 @@
       `;
 
       const totalSettledPlayers = (r.groups || []).reduce((acc, g) => acc + (g.players || []).length, 0);
-      const canKickTeamStranger = r.mode !== 'custom10' && totalSettledPlayers > 2;
+      const canKickTeamStranger = !readOnly && r.mode !== 'custom10' && totalSettledPlayers > 2;
 
       const cardsHtml = (r.groups || []).map((g, idx) => {
         const playersHtml = (g.players || []).map(p => {
@@ -4295,6 +4568,13 @@
     function renderTabLeaderboard() {
       const dmg = state.damage;
       if (!dmg) return;
+      const readOnly = isReadOnlyCheckout();
+      const lrBtn = document.getElementById('ledgerRuleBtn');
+      if (lrBtn) lrBtn.disabled = readOnly;
+      const rtBtn = document.getElementById('resetTonightBtn');
+      if (rtBtn && !state.resetArmed) {
+        rtBtn.textContent = readOnly ? '归档并退出离线结账' : '结束今晚 · 存档';
+      }
       const lb = dmg.leaderboard || { validRounds: 0, remakeRounds: 0, entries: [] };
 
       const remakeNote = lb.remakeRounds > 0 ? `（另含 ${lb.remakeRounds} 局重开已剔除）` : '全部有效对局已实时统计';
@@ -4572,7 +4852,7 @@
                 <strong>${esc(n.date)}${esc(labelPart)}</strong>
                 <span class="sub-tag">${n.rounds} 局${n.remakes ? ` · 重开 ${n.remakes} 局` : ''} · 单位 ${esc(nUnit)}</span>
               </div>
-              <button type="button" class="mini-icon-btn danger-soft ${armed ? 'armed' : ''}" data-action="archive-delete" data-date="${esc(key)}" title="删除这一桌存档（再点一次确认）">${armed ? '再点一次确认删除' : '删除'}</button>
+              ${isReadOnlyCheckout() ? '' : `<button type="button" class="mini-icon-btn danger-soft ${armed ? 'armed' : ''}" data-action="archive-delete" data-date="${esc(key)}" title="删除这一桌存档（再点一次确认）">${armed ? '再点一次确认删除' : '删除'}</button>`}
             </div>
             <div style="display:flex;flex-wrap:wrap;gap:6px;">${people}</div>
             <div class="sub-tag">结清：${settle || '持平，不用结'}</div>
@@ -4633,7 +4913,7 @@
     function renderSideDiagnostics() {
       const sys = state.sys;
       if (!sys) return;
-      document.getElementById('verTag').textContent = 'v' + (sys.version || '2.3.0');
+      document.getElementById('verTag').textContent = 'v' + (sys.version || '2.5.0');
       const autoSoloChk = document.getElementById('autoRecordSoloChk');
       if (autoSoloChk) autoSoloChk.checked = Boolean(sys.autoRecordSolo);
       const crewDiagEl = document.getElementById('diagCrew');
@@ -5866,10 +6146,11 @@
         loadArchive(false);
         switchTab(2);
         const tblName = tbl.tableNumber > 0 ? `第 ${tbl.tableNumber} 桌` : '该疑似车友组';
-        const parts = [`已导入${tblName}共 ${res.importedCount || 0} 局`];
+        const parts = [`已导入${tblName}共 ${res.importedCount || 0} 局到本地账本`];
         if (res.skippedImported) parts.push(`跳过已导入 ${res.skippedImported} 局`);
         if (res.skippedArchived) parts.push(`跳过已存档 ${res.skippedArchived} 局`);
         if (res.failedCount) parts.push(`失败 ${res.failedCount} 局`);
+        if (state.sys?.cloudStatus === 'connected') parts.push('未推送云端房');
         showToast(parts.join(' · '));
       } catch (e) {
         showToast(e.message);
@@ -5893,9 +6174,10 @@
         if (state.damage?.activeRound) {
           switchTab(1);
         }
+        const localSuffix = state.sys?.cloudStatus === 'connected' ? '（仅本地账本，未推送云端房）' : '';
         showToast(res.matchOutcome === 'remake'
           ? '已导入该局（提前重开作废局）'
-          : `已导入「${res.queueName || '海克斯大乱斗'}」（${res.playerCount || 0}人），按「${modeDisplayLabel(state.damage?.activeRound?.mode)}」结算`);
+          : `已导入「${res.queueName || '海克斯大乱斗'}」（${res.playerCount || 0}人），按「${modeDisplayLabel(state.damage?.activeRound?.mode)}」结算${localSuffix}`);
       } catch (e) {
         showToast(e.message);
       } finally {
@@ -5903,11 +6185,81 @@
       }
     }
 
-    async function inspectRound(roundId) {
+    async function selectSettlementRound(roundId, switchToSettle = false) {
+      if (!roundId) return;
+      resetDeleteRoundArmed();
+      closeRoundHookForm();
       try {
         state.damage = await postJSON('/api/damage/select-round', { roundId });
-        switchTab(1);
+        state.lastActiveRoundId = state.damage?.activeRound?.id || roundId;
+        if (switchToSettle) switchTab(1);
         renderAll();
+      } catch (e) { showToast(e.message); }
+    }
+
+    async function inspectRound(roundId) {
+      await selectSettlementRound(roundId, true);
+    }
+
+    function onRoundSwitcherChange(roundId) {
+      if (!roundId || roundId === state.damage?.activeRound?.id) return;
+      selectSettlementRound(roundId, false);
+    }
+
+    function stepActiveRound(delta) {
+      const hist = state.damage?.history || [];
+      if (hist.length < 2) return;
+      const curId = state.damage?.activeRound?.id || '';
+      const idx = hist.findIndex(r => r.id === curId);
+      if (idx < 0) return;
+      const nextIdx = idx + delta;
+      if (nextIdx < 0 || nextIdx >= hist.length) return;
+      selectSettlementRound(hist[nextIdx].id, false);
+    }
+
+    async function exitOfflineCheckout() {
+      try {
+        const res = await postJSON('/api/account/exit-offline-checkout', {});
+        if (res.status) state.sys = res.status;
+        if (res.damage) {
+          handleAccountContextChange(res.status || state.sys, res.damage);
+          state.damage = res.damage;
+          syncKnownRoundFromDamage(res.damage);
+        }
+        renderAll();
+        showToast('已退出离线结账，切换至干净离线手动工作区');
+      } catch (e) { showToast(e.message); }
+    }
+
+    async function archiveAndExitOfflineCheckout() {
+      const btn = document.getElementById('offlineArchiveExitBtn');
+      if (!state.offlineArchiveArmed) {
+        state.offlineArchiveArmed = true;
+        if (btn) {
+          btn.textContent = '再点一次：归档并退出';
+          btn.classList.replace('btn-primary', 'btn-danger');
+        }
+        clearTimeout(state.offlineArchiveTimer);
+        state.offlineArchiveTimer = setTimeout(() => {
+          state.offlineArchiveArmed = false;
+          if (btn) {
+            btn.textContent = '归档并退出';
+            btn.classList.replace('btn-danger', 'btn-primary');
+          }
+        }, 3200);
+        return;
+      }
+      state.offlineArchiveArmed = false;
+      clearTimeout(state.offlineArchiveTimer);
+      if (btn) {
+        btn.textContent = '归档并退出';
+        btn.classList.replace('btn-danger', 'btn-primary');
+      }
+      try {
+        const nextDmg = await postJSON('/api/damage/reset-tonight', {});
+        state.damage = nextDmg;
+        await refreshData({ force: true, damage: true });
+        showToast('已归档该账号今晚账本，并切换至离线手动工作区');
       } catch (e) { showToast(e.message); }
     }
 
@@ -5932,12 +6284,18 @@
       state.resetArmed = false;
       clearTimeout(state.resetConfirmTimer);
       if (btn) {
-        btn.textContent = '结束今晚 · 存档';
+        btn.textContent = isReadOnlyCheckout() ? '归档并退出离线结账' : '结束今晚 · 存档';
         btn.classList.remove('btn-danger');
       }
       try {
+        const wasOfflineCo = isReadOnlyCheckout();
         state.damage = await postJSON('/api/damage/reset-tonight', {});
         syncKnownRoundFromDamage(state.damage);
+        if (wasOfflineCo) {
+          await refreshData({ force: true, damage: true });
+          showToast('已归档该账号今晚账本，并切换至离线手动工作区');
+          return;
+        }
         renderAll();
         loadArchive(false);
         showToast('今晚已存进「按日期」，开始新的一晚');
@@ -6161,9 +6519,89 @@
       }, 350);
     }
 
+    function loadDismissedNoticeIds() {
+      try {
+        const raw = localStorage.getItem('hex_dismissed_notice_ids');
+        if (!raw) return new Set();
+        const arr = JSON.parse(raw);
+        return Array.isArray(arr) ? new Set(arr.map(x => String(x || '').trim()).filter(Boolean)) : new Set();
+      } catch {
+        return new Set();
+      }
+    }
+
+    function saveDismissedNoticeId(id) {
+      const key = String(id || '').trim();
+      if (!key) return;
+      const set = loadDismissedNoticeIds();
+      set.add(key);
+      try {
+        localStorage.setItem('hex_dismissed_notice_ids', JSON.stringify(Array.from(set).slice(-32)));
+      } catch {}
+    }
+
+    function getActiveNotice(u) {
+      const n = u?.notice;
+      if (!n || typeof n !== 'object') return null;
+      const id = String(n.id || '').trim();
+      const title = String(n.title || '').trim();
+      const body = String(n.body || '').trim();
+      if (!id || (!title && !body)) return null;
+      const expiresAt = String(n.expiresAt || '').trim();
+      if (expiresAt) {
+        const ts = Date.parse(expiresAt);
+        if (!Number.isFinite(ts) || ts <= Date.now()) return null;
+      }
+      const level = String(n.level || 'info').toLowerCase() === 'important' ? 'important' : 'info';
+      return { id, level, title, body, expiresAt };
+    }
+
+    function dismissCurrentNotice() {
+      const n = getActiveNotice(state.sys?.update);
+      if (n) saveDismissedNoticeId(n.id);
+      renderNoticeUI();
+    }
+
+    function renderNoticeUI() {
+      const strip = document.getElementById('noticeImportantStrip');
+      const stripText = document.getElementById('noticeImportantText');
+      const drawerCard = document.getElementById('drawerNoticeCard');
+      const n = getActiveNotice(state.sys?.update);
+
+      if (!n) {
+        if (strip) strip.classList.remove('show');
+        if (drawerCard) drawerCard.style.display = 'none';
+        return;
+      }
+
+      if (n.level === 'important') {
+        const dismissed = loadDismissedNoticeIds().has(n.id);
+        if (strip) strip.classList.toggle('show', !dismissed);
+        if (stripText && !dismissed) {
+          const titlePart = n.title ? `<strong>${esc(n.title)}</strong>` : '';
+          const bodyPart = n.body ? `<span style="color:var(--text-sec);margin-left:${n.title ? '8px' : '0'};">${esc(n.body)}</span>` : '';
+          setHTML(stripText, `${titlePart}${bodyPart}`);
+        }
+        if (drawerCard) drawerCard.style.display = 'none';
+      } else {
+        if (strip) strip.classList.remove('show');
+        if (drawerCard) {
+          drawerCard.style.display = 'flex';
+          setHTML(drawerCard, `
+            <div class="side-sec-title">
+              <span>${esc(n.title || '公告通知')}</span>
+              <span class="sub-tag" style="color:var(--accent);">通知</span>
+            </div>
+            ${n.body ? `<div style="font-size:12px;color:var(--text-sec);line-height:1.55;">${esc(n.body)}</div>` : ''}
+          `);
+        }
+      }
+    }
+
     function renderUpdateUI() {
       const sys = state.sys;
       const u = sys?.update;
+      renderNoticeUI();
       if (!sys || !u) return;
 
       if (!state.bootPid && sys.pid) state.bootPid = sys.pid;
@@ -6278,7 +6716,7 @@
         }
       }
       if (sideSum) {
-        const curV = u.currentVersion || sys.version || '2.3.0';
+        const curV = u.currentVersion || sys.version || '2.5.0';
         const checked = u.checkedAt ? ` · 上次检查 ${u.checkedAt}` : '';
         if (u.updateAvailable && u.latestVersion) {
           sideSum.textContent = `当前 v${curV} → 最新 v${u.latestVersion}${u.downloadSize ? ' (' + fmtMB(u.downloadSize) + ')' : ''}${checked}`;
@@ -6418,7 +6856,7 @@
         } else if (res.phase === 'error') {
           showToast('检查更新失败：' + (res.error || '网络异常'));
         } else {
-          showToast(`当前 v${res.currentVersion || state.sys?.version || '2.3.0'} 已是最新版本`);
+          showToast(`当前 v${res.currentVersion || state.sys?.version || '2.5.0'} 已是最新版本`);
         }
       } catch (e) {
         showToast('检查更新失败：' + e.message);
@@ -6487,6 +6925,7 @@
         ]);
         let changed = Boolean(opts.force);
 
+        let accountSwitchedNow = false;
         if (nextSys && mySeq > live.appliedSysSeq) {
           live.appliedSysSeq = mySeq;
           live.lastOkAt = Date.now();
@@ -6497,6 +6936,9 @@
             live.lastSysKey = sysKey;
             state.sys = nextSys;
             changed = true;
+            if (handleAccountContextChange(nextSys, nextDamage)) {
+              accountSwitchedNow = true;
+            }
             const modalOpen = document.getElementById('recentMatchesModal')?.classList.contains('open');
             const hasPending = (state.recentMatchesData?.pendingMatches || []).length > 0;
             const nextWarming = Boolean(nextSys?.crewStats?.warming);
@@ -6508,9 +6950,12 @@
         }
 
         if (nextDamage && isSameOrNewerDamage(nextDamage, state.damage)) {
+          if (handleAccountContextChange(state.sys, nextDamage)) {
+            accountSwitchedNow = true;
+          }
           const hist = nextDamage.history || [];
           const latest = hist.length > 0 ? hist[hist.length - 1] : null;
-          if (!state.initialLoaded) {
+          if (!state.initialLoaded || accountSwitchedNow) {
             state.initialLoaded = true;
             if (!nextDamage.isDemo) {
               state.hasSeenRealState = true;
@@ -6642,6 +7087,24 @@
     });
 
     document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') {
+        if (ev.ctrlKey || ev.altKey || ev.metaKey || ev.shiftKey) return;
+        const activeEl = document.activeElement;
+        const tag = activeEl ? (activeEl.tagName || '').toUpperCase() : '';
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || activeEl?.isContentEditable) return;
+        const anyOverlayOpen =
+          state.sideDrawerOpen ||
+          document.getElementById('remarkModal')?.classList.contains('open') ||
+          document.getElementById('updateModal')?.classList.contains('open') ||
+          document.getElementById('recentMatchesModal')?.classList.contains('open') ||
+          document.getElementById('settleModal')?.classList.contains('open') ||
+          document.getElementById('factorDrawer')?.classList.contains('open');
+        if (state.tab === 1 && !anyOverlayOpen && (state.damage?.history || []).length >= 2) {
+          ev.preventDefault();
+          stepActiveRound(ev.key === 'ArrowLeft' ? -1 : 1);
+        }
+        return;
+      }
       if (ev.key !== 'Escape') return;
       if (document.getElementById('remarkModal').classList.contains('open')) {
         closeRemarkModal();

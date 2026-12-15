@@ -55,32 +55,76 @@ var officialTrustedHosts = map[string]bool{
 	"gh-proxy.com":                         true,
 }
 
+// ReleaseNotice represents an optional, on-demand announcement returned by /api/release.
+// When absent or expired, clients occupy 0 pixels.
+type ReleaseNotice struct {
+	ID        string `json:"id"`
+	Level     string `json:"level"` // "info" | "important"
+	Title     string `json:"title"`
+	Body      string `json:"body"`
+	ExpiresAt string `json:"expiresAt,omitempty"`
+}
+
+func normalizeReleaseNotice(raw *ReleaseNotice, now time.Time) *ReleaseNotice {
+	if raw == nil {
+		return nil
+	}
+	id := strings.TrimSpace(raw.ID)
+	level := strings.ToLower(strings.TrimSpace(raw.Level))
+	title := strings.TrimSpace(raw.Title)
+	body := strings.TrimSpace(raw.Body)
+	expires := strings.TrimSpace(raw.ExpiresAt)
+	if id == "" || (title == "" && body == "") {
+		return nil
+	}
+	if level != "info" && level != "important" {
+		level = "info"
+	}
+	if expires != "" {
+		parsed, err := time.Parse(time.RFC3339, expires)
+		if err != nil {
+			parsed, err = time.Parse(time.RFC3339Nano, expires)
+		}
+		if err != nil || !parsed.After(now) {
+			return nil
+		}
+	}
+	return &ReleaseNotice{
+		ID:        id,
+		Level:     level,
+		Title:     title,
+		Body:      body,
+		ExpiresAt: expires,
+	}
+}
+
 // UpdateSnapshot is serialized to JSON for /api/status and /api/update/status.
 type UpdateSnapshot struct {
-	CurrentVersion   string   `json:"currentVersion"`
-	Phase            string   `json:"phase"`
-	UpdateAvailable  bool     `json:"updateAvailable"`
-	LatestVersion    string   `json:"latestVersion,omitempty"`
-	Highlights       string   `json:"highlights,omitempty"`
-	Notes            []string `json:"notes,omitempty"`
-	PublishedAt      string   `json:"publishedAt,omitempty"`
-	DownloadSize     int64    `json:"downloadSize,omitempty"`
-	SHA256           string   `json:"sha256,omitempty"`
-	DownloadURL      string   `json:"downloadUrl,omitempty"`
-	ReleasePageURL   string   `json:"releasePageUrl,omitempty"`
-	Source           string   `json:"source,omitempty"`
-	CheckedAt        string   `json:"checkedAt,omitempty"`
-	DownloadedBytes  int64    `json:"downloadedBytes,omitempty"`
-	TotalBytes       int64    `json:"totalBytes,omitempty"`
-	Percent          int      `json:"percent,omitempty"`
-	Error            string   `json:"error,omitempty"`
-	CanSelfUpdate    bool     `json:"canSelfUpdate"`
-	SelfUpdateHint   string   `json:"selfUpdateHint,omitempty"`
-	AutoCheck        bool     `json:"autoCheck"`
-	AutoInstall      bool     `json:"autoInstall"`
-	SkippedVersion   string   `json:"skippedVersion,omitempty"`
-	JustUpdatedFrom  string   `json:"justUpdatedFrom,omitempty"`
-	JustUpdatedNotes []string `json:"justUpdatedNotes,omitempty"`
+	CurrentVersion   string         `json:"currentVersion"`
+	Phase            string         `json:"phase"`
+	UpdateAvailable  bool           `json:"updateAvailable"`
+	LatestVersion    string         `json:"latestVersion,omitempty"`
+	Highlights       string         `json:"highlights,omitempty"`
+	Notes            []string       `json:"notes,omitempty"`
+	PublishedAt      string         `json:"publishedAt,omitempty"`
+	DownloadSize     int64          `json:"downloadSize,omitempty"`
+	SHA256           string         `json:"sha256,omitempty"`
+	DownloadURL      string         `json:"downloadUrl,omitempty"`
+	ReleasePageURL   string         `json:"releasePageUrl,omitempty"`
+	Source           string         `json:"source,omitempty"`
+	CheckedAt        string         `json:"checkedAt,omitempty"`
+	DownloadedBytes  int64          `json:"downloadedBytes,omitempty"`
+	TotalBytes       int64          `json:"totalBytes,omitempty"`
+	Percent          int            `json:"percent,omitempty"`
+	Error            string         `json:"error,omitempty"`
+	CanSelfUpdate    bool           `json:"canSelfUpdate"`
+	SelfUpdateHint   string         `json:"selfUpdateHint,omitempty"`
+	AutoCheck        bool           `json:"autoCheck"`
+	AutoInstall      bool           `json:"autoInstall"`
+	SkippedVersion   string         `json:"skippedVersion,omitempty"`
+	JustUpdatedFrom  string         `json:"justUpdatedFrom,omitempty"`
+	JustUpdatedNotes []string       `json:"justUpdatedNotes,omitempty"`
+	Notice           *ReleaseNotice `json:"notice,omitempty"`
 }
 
 // Options configures a Manager instance.
@@ -114,6 +158,7 @@ type releaseCandidate struct {
 	downloadURLs   []string
 	releasePageURL string
 	source         string
+	notice         *ReleaseNotice
 }
 
 // Manager coordinates version discovery, download verification, atomic binary replacement, and relaunch.
@@ -452,6 +497,7 @@ func (m *Manager) snapshotLocked() UpdateSnapshot {
 		}
 		snap.ReleasePageURL = m.candidate.releasePageURL
 		snap.Source = m.candidate.source
+		snap.Notice = normalizeReleaseNotice(m.candidate.notice, time.Now())
 	}
 	return snap
 }
@@ -606,7 +652,8 @@ func (m *Manager) fetchOfficialRelease(ctx context.Context, base string) (*relea
 	}
 
 	var body struct {
-		OK      bool `json:"ok"`
+		OK      bool           `json:"ok"`
+		Notice  *ReleaseNotice `json:"notice,omitempty"`
 		Desktop struct {
 			Available      bool     `json:"available"`
 			Version        string   `json:"version"`
@@ -683,6 +730,7 @@ func (m *Manager) fetchOfficialRelease(ctx context.Context, base string) (*relea
 		downloadURLs:   urls,
 		releasePageURL: strings.TrimSpace(d.ReleasePageURL),
 		source:         "official",
+		notice:         normalizeReleaseNotice(body.Notice, time.Now()),
 	}, nil
 }
 

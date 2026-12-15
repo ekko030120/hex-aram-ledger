@@ -716,13 +716,13 @@ func TestV241_B2_StartupPhaseBeforeLobbyColdStartFailClosedAndStaleDiskRosterGua
 	})
 
 	eng := New(Options{ConfigDir: cfgDir, CloudClient: cloud.NewClient()})
+	// Hydrate puuid-me via LCU summoner event so v2.5.0's per-PUUID storage switches from
+	// clean cold-start _manual workspace and migrates puuid-me's legacy LCU roster (still unconfirmed).
+	eng.handleCurrentSummonerEvent(context.Background(), nil, json.RawMessage(`{"puuid":"puuid-me","gameName":"眼泪成诗","tagLine":"45213"}`))
 	eng.mu.Lock()
 	eng.cloudStatus = "connected"
 	eng.cfg.ServerURL = cloudSrv.URL
 	eng.cfg.RoomCode = "ROOM22"
-	eng.localPUUID = "puuid-me"
-	eng.localGameName = "眼泪成诗"
-	eng.localTagLine = "45213"
 	eng.mu.Unlock()
 
 	// 1. Stale disk LCU roster MUST NOT auto-push assistant-setup before first live LCU confirmation!

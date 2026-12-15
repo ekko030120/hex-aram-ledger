@@ -1,7 +1,8 @@
-import { DesktopReleaseInfo, DownloadArtifactInfo } from './types';
+import { DesktopReleaseInfo, DownloadArtifactInfo, ReleaseNotice } from './types';
 
 const SEMVER_REGEX = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
 const DISMISSED_DESKTOP_VER_KEY = 'hex_aram_dismissed_desktop_release_v1';
+const DISMISSED_NOTICE_IDS_KEY = 'hex_aram_dismissed_notice_ids_v1';
 
 export function normalizeSemver(raw?: string | null): string {
   if (typeof raw !== 'string') return '';
@@ -115,4 +116,50 @@ export function saveDismissedDesktopVersion(version: string): void {
   } catch {
     // ignore storage errors
   }
+}
+
+export function isNoticeActive(
+  notice?: ReleaseNotice | null,
+  nowMs: number = Date.now()
+): notice is ReleaseNotice {
+  if (!notice || typeof notice !== 'object') return false;
+  const id = typeof notice.id === 'string' ? notice.id.trim() : '';
+  const title = typeof notice.title === 'string' ? notice.title.trim() : '';
+  const body = typeof notice.body === 'string' ? notice.body.trim() : '';
+  if (!id || (!title && !body)) return false;
+  if (notice.expiresAt) {
+    const parsed = Date.parse(notice.expiresAt);
+    if (!Number.isFinite(parsed) || parsed <= nowMs) return false;
+  }
+  return true;
+}
+
+export function loadDismissedNoticeIds(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(DISMISSED_NOTICE_IDS_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map((item) => (typeof item === 'string' ? item.trim() : ''))
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+export function saveDismissedNoticeId(id: string): string[] {
+  const clean = id.trim();
+  const prev = loadDismissedNoticeIds();
+  if (!clean) return prev;
+  const next = prev.includes(clean) ? prev : [...prev, clean].slice(-32);
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(DISMISSED_NOTICE_IDS_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return next;
 }

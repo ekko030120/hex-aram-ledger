@@ -745,6 +745,8 @@ func TestPullLatestMatchImportsPreSeededHistoryAndClearsLiveTelemetryOn2999Exit(
 	eng.mu.Lock()
 	eng.lcuClient = lcuClient
 	eng.lcuStatus = lcu.StatusConnected
+	eng.localPUUID = "p-1"
+	eng.localGameName = "眼泪成诗"
 	eng.phase = "InProgress"
 	eng.cloudStatus = "connected"
 	eng.cfg.ServerURL = cloudSrv.URL

@@ -107,7 +107,7 @@
       const text = Number.isInteger(r) ? String(r) : r.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
       return '<span class="pill">×' + text + '</span>';
     }
-    const MODE_LABELS = { '2+2+1': '2+2+1', '2+2': '2+2', solo: '个人赛', custom10: '十人自定义' };
+    const MODE_LABELS = { '2+2+1': '212', '2+2': '2+2', solo: '各自为战', custom10: '十人自定义' };
     function buildSetupHtml(dmg) {
       if (!dmg || dmg.placeholder || !Array.isArray(dmg.players) || dmg.players.length === 0) return '';
       const activePlayers = dmg.players.filter(p => !p.excluded);
@@ -117,10 +117,11 @@
       }
       const byId = {};
       dmg.players.forEach(p => { byId[p.id] = p; });
-      const title = (dmg.isDemo ? '示例数据 · ' : '当前模式 ') + (MODE_LABELS[dmg.mode] || dmg.mode) +
-        (dmg.mode === 'solo' ? '' : (dmg.groupsLocked ? ' · 已抽签锁定' : ' · 尚未抽签'));
+      const playMode = dmg.effectiveMode || dmg.mode || '2+2+1';
+      const title = (dmg.isDemo ? '示例数据 · ' : '当前模式 ') + (MODE_LABELS[playMode] || playMode) +
+        (playMode === 'solo' ? '' : (dmg.groupsLocked ? ' · 已抽签锁定' : ' · 尚未抽签'));
       let rows = '';
-      if (dmg.mode === 'solo') {
+      if (playMode === 'solo') {
         rows = dmg.players.filter(p => !p.excluded).map((p, i) =>
           '<tr><td>#' + (i + 1) + '</td><td>' + esc(p.name) + '</td></tr>').join('');
       } else {
@@ -146,7 +147,12 @@
         const body = document.getElementById('hBody');
 
         const isPostGame = ['WaitingForStats', 'PreEndOfGame', 'EndOfGame'].includes(d.phase || '');
-        if (!isPostGame && d.liveTelemetry && d.liveTelemetry.active && d.liveTelemetry.players && d.liveTelemetry.players.length) {
+        if (d.account && d.account.mode === 'offline_checkout') {
+          badge.textContent = '离线结账';
+          const who = d.account.name ? ('「' + esc(d.account.name) + '」') : '当前账号';
+          body.innerHTML = '<div style="padding:4px 0 6px;color:#E3B35B;font-weight:700;">客户端已关闭 · 离线结账</div>' +
+            '<div style="color:#BDB9AE;line-height:1.5;">主面板保留' + who + '只读结账视图，重新登录新号后将自动切换。</div>';
+        } else if (!isPostGame && d.liveTelemetry && d.liveTelemetry.active && d.liveTelemetry.players && d.liveTelemetry.players.length) {
           const t = d.liveTelemetry;
           const is10p = t.players.length > 5;
           const soloLocalTag = d.liveTelemetryCloudPaused ? ' · 仅本机' : '';
@@ -179,7 +185,7 @@
         } else if (dmg && dmg.activeRound && !dmg.activeRound.isRemake && ((dmg.activeRound.soloRanking && dmg.activeRound.soloRanking.length) || (dmg.activeRound.groups && dmg.activeRound.groups.length))) {
           const r = dmg.activeRound;
           const isSolo = r.mode === 'solo' && r.soloRanking && r.soloRanking.length;
-          badge.textContent = isSolo ? ('第 ' + r.roundNumber + ' 局 · 个人排行') : ('第 ' + r.roundNumber + ' 局结算');
+          badge.textContent = isSolo ? ('第 ' + r.roundNumber + ' 局 · 各自为战') : ('第 ' + r.roundNumber + ' 局结算');
           let html = '';
           if (isSolo) {
             html = '<table><thead><tr><th>个人排行</th><th class="num">原始伤害</th><th class="num">最终计分</th></tr></thead><tbody>' +

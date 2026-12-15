@@ -1722,4 +1722,96 @@ describe('Multi-device real-time sync server (HTTP + SSE + persistence + PIN + i
     expect(afterPinSnap.ok && afterPinSnap.snapshot.assistantClient?.isLegacy).toBe(true);
     expect(afterPinSnap.ok && afterPinSnap.snapshot.assistantClient?.outdated).toBe(true);
   });
+
+  it('serves optional /api/release notice cleanly and suppresses absent, malformed, or expired notices', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hex-notice-test-'));
+    const downloadsDir = path.join(tmpDir, 'downloads');
+    fs.mkdirSync(downloadsDir, { recursive: true });
+    fs.writeFileSync(path.join(downloadsDir, 'HexAramAssistant.exe'), Buffer.from('MZ-fake-v250'));
+
+    const writeManifest = (obj: Record<string, unknown>) => {
+      fs.writeFileSync(path.join(downloadsDir, 'release.json'), JSON.stringify(obj), 'utf8');
+    };
+
+    const inst = createSyncServer({
+      dataDir: path.join(tmpDir, 'data'),
+      downloadsDir,
+      deployMode: 'cloud',
+      publicOrigin: 'https://hd.thewzy.com',
+      rateLimits: { disabled: true },
+    });
+    const baseUrl = await new Promise<string>((resolve) => {
+      inst.server.listen(0, '127.0.0.1', () => {
+        const addr = inst.server.address() as { port: number };
+        resolve(`http://127.0.0.1:${addr.port}`);
+      });
+    });
+
+    try {
+      // 1. Default release.json without notice -> notice omitted (0-pixel default)
+      writeManifest({ version: '2.5.0', filename: 'HexAramAssistant.exe', notes: ['v2.5.0'] });
+      const r1 = await (await fetch(`${baseUrl}/api/release`)).json() as Record<string, unknown>;
+      expect(r1.ok).toBe(true);
+      expect('notice' in r1).toBe(false);
+
+      // 2. Active info notice -> returned cleanly
+      writeManifest({
+        version: '2.5.0',
+        filename: 'HexAramAssistant.exe',
+        notice: {
+          id: 'n-info-1',
+          level: 'info',
+          title: '新功能提示',
+          body: '仅在管理抽屉与版本弹窗内显示',
+          expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+        },
+      });
+      const r2 = await (await fetch(`${baseUrl}/api/release`)).json() as { notice?: Record<string, unknown> };
+      expect(r2.notice?.id).toBe('n-info-1');
+      expect(r2.notice?.level).toBe('info');
+
+      // 3. Active important notice -> returned cleanly
+      writeManifest({
+        version: '2.5.0',
+        filename: 'HexAramAssistant.exe',
+        notice: {
+          id: 'n-imp-1',
+          level: 'important',
+          title: '服务维护通知',
+          body: '今晚凌晨维护 3 分钟',
+          expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+        },
+      });
+      const r3 = await (await fetch(`${baseUrl}/api/release`)).json() as { notice?: Record<string, unknown> };
+      expect(r3.notice?.id).toBe('n-imp-1');
+      expect(r3.notice?.level).toBe('important');
+
+      // 4. Expired notice -> suppressed completely
+      writeManifest({
+        version: '2.5.0',
+        filename: 'HexAramAssistant.exe',
+        notice: {
+          id: 'n-exp-1',
+          level: 'important',
+          title: '过期公告',
+          body: '不应该返回',
+          expiresAt: new Date(Date.now() - 60_000).toISOString(),
+        },
+      });
+      const r4 = await (await fetch(`${baseUrl}/api/release`)).json() as Record<string, unknown>;
+      expect('notice' in r4).toBe(false);
+
+      // 5. Malformed notice (missing id) -> suppressed completely
+      writeManifest({
+        version: '2.5.0',
+        filename: 'HexAramAssistant.exe',
+        notice: { id: '   ', level: 'important', title: '无 ID', body: '忽略' },
+      });
+      const r5 = await (await fetch(`${baseUrl}/api/release`)).json() as Record<string, unknown>;
+      expect('notice' in r5).toBe(false);
+    } finally {
+      await inst.closeAll();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

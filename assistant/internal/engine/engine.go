@@ -24,7 +24,7 @@ import (
 )
 
 // AppVersion is the semantic version of this binary (overridable via -ldflags -X).
-var AppVersion = "2.4.1"
+var AppVersion = "2.5.0"
 
 // SavedConfig persists non-sensitive assistant settings under %LOCALAPPDATA%\HexAramAssistant.
 type SavedConfig struct {
@@ -81,6 +81,7 @@ type Snapshot struct {
 	// SetupSync reports whether the current mode / groups are mirrored to the cloud room.
 	StatusSeq uint64         `json:"statusSeq"`
 	Summoner  *LocalSummoner `json:"summoner,omitempty"`
+	Account   AccountContext `json:"account"`
 	SetupSync string         `json:"setupSync,omitempty"`
 	// ModeNotice explains that the running game / current lobby is not ARAM and is ignored.
 	ModeNotice string `json:"modeNotice,omitempty"`
@@ -98,6 +99,7 @@ type Snapshot struct {
 
 // LocalSummoner is the account currently logged into the League client on this PC.
 type LocalSummoner struct {
+	PUUID         string `json:"puuid,omitempty"`
 	Name          string `json:"name"`
 	TagLine       string `json:"tagLine,omitempty"`
 	ProfileIconID int    `json:"profileIconId,omitempty"`
@@ -225,6 +227,16 @@ type Engine struct {
 	localProfileIconID    int
 	localLevel            int
 
+	// Per-PUUID account isolation & three-state workspace context
+	migrationMu        sync.Mutex
+	accountMode        string
+	activeAccountID    string
+	accountPUUID       string
+	accountName        string
+	accountTagLine     string
+	lastSummonerCheck  time.Time
+	pendingSessionBind *AccountCloudBinding
+
 	ui        uiHub
 	statusSeq uint64
 	setup     setupSyncState
@@ -280,14 +292,18 @@ func New(opts Options) *Engine {
 	cfg := SavedConfig{
 		ServerURL: protocol.DefaultCloudServer,
 	}
+	legacySrv := ""
+	legacyRoom := ""
+	legacyPin := ""
 	if raw, err := os.ReadFile(cfgPath); err == nil {
 		var loaded SavedConfig
 		if json.Unmarshal(raw, &loaded) == nil {
 			if loaded.ServerURL != "" {
 				cfg.ServerURL = protocol.NormalizeServerURL(loaded.ServerURL)
+				legacySrv = cfg.ServerURL
 			}
-			cfg.RoomCode = protocol.NormalizeRoomCode(loaded.RoomCode)
-			cfg.Pin = strings.TrimSpace(loaded.Pin)
+			legacyRoom = protocol.NormalizeRoomCode(loaded.RoomCode)
+			legacyPin = strings.TrimSpace(loaded.Pin)
 			cfg.IncludeAllTeams = loaded.IncludeAllTeams
 			cfg.AutoOpenHUD = loaded.AutoOpenHUD
 			cfg.AutoRecordSolo = loaded.AutoRecordSolo
@@ -300,16 +316,6 @@ func New(opts Options) *Engine {
 	autoCheck := true
 	if cfg.AutoCheckUpdate != nil {
 		autoCheck = *cfg.AutoCheckUpdate
-	}
-
-	if strings.TrimSpace(opts.InitialServer) != "" {
-		cfg.ServerURL = protocol.NormalizeServerURL(opts.InitialServer)
-	}
-	if code := protocol.NormalizeRoomCode(opts.InitialRoom); code != "" {
-		cfg.RoomCode = code
-	}
-	if strings.TrimSpace(opts.InitialPin) != "" {
-		cfg.Pin = strings.TrimSpace(opts.InitialPin)
 	}
 
 	cc := opts.CloudClient
@@ -333,7 +339,6 @@ func New(opts Options) *Engine {
 		configPath:           cfgPath,
 		dataDir:              cfgDir,
 		disableAutoUpdate:    opts.DisableAutoUpdate,
-		damage:               damage.NewEngine(filepath.Join(cfgDir, "damage_session.json")),
 		cloudClient:          cc,
 		liveClient:           lc,
 		champs:               lcu.NewChampionLookup(),
@@ -345,6 +350,8 @@ func New(opts Options) *Engine {
 		isElevated:           lcu.IsCurrentProcessElevated(),
 		phase:                "None",
 		protoRegistered:      protoReg,
+		accountMode:          AccountModeManual,
+		activeAccountID:      ManualAccountID,
 		seenGameIDs:          make(map[string]bool),
 		capturedGameIDs:      make(map[string]bool),
 		inFlightEog:          make(map[string]bool),
@@ -358,6 +365,29 @@ func New(opts Options) *Engine {
 		mhRetryDelay:         2 * time.Second,
 		backfillRetryDelay:   350 * time.Millisecond,
 		coplayTailDelay:      80 * time.Millisecond,
+	}
+	e.prepareLegacyStorageOnStart(legacySrv, legacyRoom, legacyPin)
+	e.damage = damage.NewEngineWithOptions(damage.EngineOptions{
+		StoragePath:     e.accountSessionPath(ManualAccountID),
+		RemarksPath:     e.remarksFilePath(),
+		AccountID:       ManualAccountID,
+		LCUEmptyDefault: false,
+	})
+	if mb, ok := e.readAccountCloudBinding(ManualAccountID); ok && mb.RoomCode != "" {
+		e.cfg.RoomCode = mb.RoomCode
+		e.cfg.Pin = mb.Pin
+		if mb.ServerURL != "" {
+			e.cfg.ServerURL = mb.ServerURL
+		}
+	}
+	if strings.TrimSpace(opts.InitialServer) != "" {
+		e.cfg.ServerURL = protocol.NormalizeServerURL(opts.InitialServer)
+	}
+	if code := protocol.NormalizeRoomCode(opts.InitialRoom); code != "" {
+		e.cfg.RoomCode = code
+	}
+	if strings.TrimSpace(opts.InitialPin) != "" {
+		e.cfg.Pin = strings.TrimSpace(opts.InitialPin)
 	}
 	e.upd = updater.New(updater.Options{
 		CurrentVersion:  AppVersion,
@@ -435,12 +465,16 @@ func (e *Engine) saveConfigLocked() {
 	if e.configPath == "" {
 		return
 	}
-	_ = os.MkdirAll(filepath.Dir(e.configPath), 0o755)
-	raw, err := json.MarshalIndent(e.cfg, "", "  ")
+	// Per-account cloud room bindings live in accounts/<accountId>/cloud_binding.json;
+	// root config.json persists only machine-wide preferences.
+	globalCfg := e.cfg
+	globalCfg.RoomCode = ""
+	globalCfg.Pin = ""
+	raw, err := json.MarshalIndent(globalCfg, "", "  ")
 	if err != nil {
 		return
 	}
-	_ = os.WriteFile(e.configPath, raw, 0o600)
+	_ = damage.AtomicWriteFile(e.configPath, raw, 0o600)
 }
 
 // RefreshHUD triggers an immediate native HUD redraw after damage-engine updates.
@@ -580,11 +614,15 @@ func (e *Engine) syncHUD() {
 		}
 		hudIngest = &cp
 	}
+	hudMode := string(playedMode(dsnap))
+	if ar := dsnap.ActiveRound; ar != nil && ar.Mode != "" {
+		hudMode = string(ar.Mode)
+	}
 	st := hud.HUDState{
 		RoomCode:        e.cfg.RoomCode,
 		LCUStatus:       string(e.lcuStatus),
 		Phase:           e.phase,
-		MatchMode:       string(dsnap.Mode),
+		MatchMode:       hudMode,
 		LiveCloudPaused: liveCloudPaused,
 		WinnerSummary:   winnerSummary,
 		BannedAlert:     bannedAlert,
@@ -592,13 +630,25 @@ func (e *Engine) syncHUD() {
 		LastIngest:      hudIngest,
 		SoloRows:        soloRows,
 	}
-	st.SetupTitle, st.SetupGroups = hudSetupLines(dsnap)
-	if label := e.gameSkipLabelLocked(); label != "" {
-		st.SetupTitle = "本局是" + label + " · 不是大乱斗"
-		st.SetupGroups = "不计入结算，也不推送到网页"
-	}
-	if e.lcuStatus == lcu.StatusConnected {
-		st.StatusDetail = fmt.Sprintf("已连上本机 LOL 客户端 (端口 %d)", e.lcuPort)
+	if e.accountMode == AccountModeOfflineCheckout {
+		// On LOL disconnect, immediately clear in-game HUD while main window keeps read-only checkout view.
+		st.WinnerSummary = ""
+		st.BannedAlert = ""
+		st.Live = nil
+		st.LastIngest = nil
+		st.SoloRows = nil
+		st.SetupTitle = "离线结账 · 仅主面板只读展示"
+		st.SetupGroups = "重新登录客户端后将自动切换对应账号账本"
+		st.StatusDetail = "英雄联盟客户端已关闭（离线结账）"
+	} else {
+		st.SetupTitle, st.SetupGroups = hudSetupLines(dsnap)
+		if label := e.gameSkipLabelLocked(); label != "" {
+			st.SetupTitle = "本局是" + label + " · 不是大乱斗"
+			st.SetupGroups = "不计入结算，也不推送到网页"
+		}
+		if e.lcuStatus == lcu.StatusConnected {
+			st.StatusDetail = fmt.Sprintf("已连上本机 LOL 客户端 (端口 %d)", e.lcuPort)
+		}
 	}
 	e.mu.RUnlock()
 	e.hudCtrl.Update(st)
@@ -631,6 +681,7 @@ func (e *Engine) Snapshot() Snapshot {
 	var summoner *LocalSummoner
 	if e.lcuStatus == lcu.StatusConnected && strings.TrimSpace(e.localGameName) != "" {
 		summoner = &LocalSummoner{
+			PUUID:         e.localPUUID,
 			Name:          e.localGameName,
 			TagLine:       e.localTagLine,
 			ProfileIconID: e.localProfileIconID,
@@ -673,6 +724,7 @@ func (e *Engine) Snapshot() Snapshot {
 		Logs:                          logsCopy,
 		StatusSeq:                     seq,
 		Summoner:                      summoner,
+		Account:                       e.accountContextLocked(),
 		SetupSync:                     setupSyncLabel(setupView, e.cfg.RoomCode, e.cloudStatus == "connected"),
 		ModeNotice:                    e.modeNoticeLocked(),
 		Update:                        e.upd.Snapshot(),
@@ -743,22 +795,49 @@ func (e *Engine) BindRoom(ctx context.Context, serverURL, roomInput, pin string,
 	curSrv := e.cfg.ServerURL
 	curCode := e.cfg.RoomCode
 	curPin := e.cfg.Pin
+	targetAccountID := e.activeAccountID
+	if targetAccountID == "" {
+		targetAccountID = ManualAccountID
+	}
 	e.saveConfigLocked()
 	e.mu.Unlock()
 
+	e.saveAccountCloudBinding(targetAccountID, AccountCloudBinding{
+		ServerURL: curSrv,
+		RoomCode:  curCode,
+		Pin:       curPin,
+	})
+	if targetAccountID == ManualAccountID {
+		e.mu.Lock()
+		if curCode != "" {
+			e.pendingSessionBind = &AccountCloudBinding{
+				ServerURL: curSrv,
+				RoomCode:  curCode,
+				Pin:       curPin,
+			}
+		} else {
+			e.pendingSessionBind = nil
+		}
+		e.mu.Unlock()
+	}
+
 	if curCode == "" {
 		e.mu.Lock()
-		e.cloudStatus = "unbound"
-		e.cloudError = ""
-		e.roomName = ""
-		e.hasPin = false
-		e.cloudTelemetryActive = false
-		e.liveTelemetrySeq++
-		cancelChamp := e.cancelChampPush
-		e.cancelChampPush = nil
-		e.mu.Unlock()
-		if cancelChamp != nil {
-			cancelChamp()
+		if e.activeAccountID == targetAccountID || (e.activeAccountID == "" && targetAccountID == ManualAccountID) {
+			e.cloudStatus = "unbound"
+			e.cloudError = ""
+			e.roomName = ""
+			e.hasPin = false
+			e.cloudTelemetryActive = false
+			e.liveTelemetrySeq++
+			cancelChamp := e.cancelChampPush
+			e.cancelChampPush = nil
+			e.mu.Unlock()
+			if cancelChamp != nil {
+				cancelChamp()
+			}
+		} else {
+			e.mu.Unlock()
 		}
 		e.syncHUD()
 		return nil
@@ -767,9 +846,11 @@ func (e *Engine) BindRoom(ctx context.Context, serverURL, roomInput, pin string,
 	summary, err := e.cloudClient.VerifyRoom(ctx, curSrv, curCode, curPin)
 	if err != nil {
 		e.mu.Lock()
-		e.cloudStatus = "error"
-		e.cloudError = err.Error()
-		e.telemetryPausedReason = err.Error()
+		if e.activeAccountID == targetAccountID || (e.activeAccountID == "" && targetAccountID == ManualAccountID) {
+			e.cloudStatus = "error"
+			e.cloudError = err.Error()
+			e.telemetryPausedReason = err.Error()
+		}
 		e.mu.Unlock()
 		e.addLog("error", fmt.Sprintf("绑定房间 %s 失败: %v", curCode, err))
 		e.syncHUD()
@@ -777,16 +858,30 @@ func (e *Engine) BindRoom(ctx context.Context, serverURL, roomInput, pin string,
 	}
 
 	e.mu.Lock()
-	e.cloudStatus = "connected"
-	e.cloudError = ""
-	e.telemetryPausedReason = ""
-	e.roomName = summary.Room.Name
-	e.hasPin = summary.HasPin
-	if !summary.HasPin && e.cfg.Pin != "" {
-		e.cfg.Pin = ""
-		e.saveConfigLocked()
+	stillSameAccount := e.activeAccountID == targetAccountID || (e.activeAccountID == "" && targetAccountID == ManualAccountID)
+	clearedPin := false
+	if stillSameAccount {
+		e.cloudStatus = "connected"
+		e.cloudError = ""
+		e.telemetryPausedReason = ""
+		e.roomName = summary.Room.Name
+		e.hasPin = summary.HasPin
+		if !summary.HasPin && e.cfg.Pin != "" {
+			e.cfg.Pin = ""
+			clearedPin = true
+		}
 	}
 	e.mu.Unlock()
+	if clearedPin {
+		e.saveAccountCloudBinding(targetAccountID, AccountCloudBinding{
+			ServerURL: curSrv,
+			RoomCode:  curCode,
+			Pin:       "",
+		})
+	}
+	if !stillSameAccount {
+		return nil
+	}
 	e.addLog("ok", fmt.Sprintf("已绑定云端房间 %s「%s」(%s)", curCode, summary.Room.Name, curSrv))
 	e.syncHUD()
 	e.resetSetupSyncForRebind()
@@ -1182,8 +1277,10 @@ func (e *Engine) pullMatchByIDWithMode(ctx context.Context, gameID string, modeO
 	if date, ok := e.damage.ArchivedGameDate(p.GameID); ok {
 		return nil, fmt.Errorf("这局已经存进「按日期」里 %s 那晚，不会重复计算", date)
 	}
-	e.addLog("info", fmt.Sprintf("手动导入历史战绩：%s (gameId=%s · %d人)", p.QueueName, p.GameID, len(p.Players)))
-	e.deliverMatchIngestFullWithMode(ctx, client, p, true, lcu.ExtractGameCreationMs(detail), modeOverride)
+	e.addLog("info", fmt.Sprintf("手动导入历史战绩（仅写入本地账本）：%s (gameId=%s · %d人)", p.QueueName, p.GameID, len(p.Players)))
+	if err := e.deliverMatchIngestFullWithOptions(ctx, client, p, true, lcu.ExtractGameCreationMs(detail), modeOverride, false); err != nil {
+		return nil, err
+	}
 	cp := p
 	return &cp, nil
 }
@@ -1290,7 +1387,9 @@ func (e *Engine) PullLatestMatch(ctx context.Context) (*cloud.MatchIngestPayload
 		return nil, fmt.Errorf("最近这局已经存进「按日期」里 %s 那晚（结束今晚时存的），不会重复计算", date)
 	}
 	e.addLog("info", fmt.Sprintf("手动拉取客户端最近战绩：%s (gameId=%s · %d人)", payload.QueueName, payload.GameID, len(payload.Players)))
-	e.deliverMatchIngestFull(ctx, client, *payload, true, createdAtMs)
+	if err := e.deliverMatchIngestFullWithOptions(ctx, client, *payload, true, createdAtMs, "", true); err != nil {
+		return nil, err
+	}
 	cp := *payload
 	return &cp, nil
 }
@@ -1595,6 +1694,9 @@ func (e *Engine) runConnectedLCUSession(ctx context.Context, creds lcu.Credentia
 
 func (e *Engine) resetLCUSessionState() {
 	e.mu.Lock()
+	prevAccountMode := e.accountMode
+	prevAccountID := e.activeAccountID
+	prevAccountName := e.accountName
 	e.lcuClient = nil
 	e.wsConnected = false
 	e.localPUUID = ""
@@ -1603,6 +1705,7 @@ func (e *Engine) resetLCUSessionState() {
 	e.localTagLine = ""
 	e.localProfileIconID = 0
 	e.localLevel = 0
+	e.lastSummonerCheck = time.Time{}
 	e.lobbySkipLabel = ""
 	e.sessionSkipLabel = ""
 	e.sessionModeKnown = false
@@ -1613,6 +1716,13 @@ func (e *Engine) resetLCUSessionState() {
 	e.floors = nil
 	e.phase = "None"
 	e.lastChampSelectSig = ""
+	e.liveTelemetry = nil
+	e.lastIngest = nil
+	e.lastIngestAt = ""
+	e.lastIngestPushed = false
+	e.seenGameIDs = make(map[string]bool)
+	e.capturedGameIDs = make(map[string]bool)
+	e.lastActiveGameID = ""
 	e.gameIDQueriedForMatch = false
 	e.postGameSettled = false
 	e.inFlightEog = make(map[string]bool)
@@ -1627,6 +1737,28 @@ func (e *Engine) resetLCUSessionState() {
 		cancelChamp()
 	}
 	e.resetCrewState()
+	e.damage.ClearLiveLobby()
+
+	if prevAccountMode == AccountModeAccount && prevAccountID != "" && prevAccountID != ManualAccountID {
+		dsnap := e.damage.Snapshot()
+		if !dsnap.IsDemo && len(dsnap.History) > 0 {
+			e.mu.Lock()
+			e.accountMode = AccountModeOfflineCheckout
+			e.cloudStatus = "unbound"
+			e.cloudError = ""
+			e.telemetryPausedReason = ""
+			e.cloudTelemetryActive = false
+			e.mu.Unlock()
+			e.damage.SetReadOnly(true)
+			disp := prevAccountName
+			if disp == "" {
+				disp = prevAccountID
+			}
+			e.addLog("info", fmt.Sprintf("客户端已关闭：保留「%s」今晚 %d 局只读离线结账视图，重新登录新号后将自动切换", disp, len(dsnap.History)))
+		} else {
+			e.switchToManualWorkspace()
+		}
+	}
 }
 
 func (e *Engine) ensureSummonerHydrated(ctx context.Context, client *lcu.Client, seedHistory bool) {
@@ -1635,9 +1767,6 @@ func (e *Engine) ensureSummonerHydrated(ctx context.Context, client *lcu.Client,
 	}
 	e.mu.RLock()
 	hasPUUID := e.localPUUID != ""
-	champsDone := e.championsHydrated
-	itemsDone := e.itemsHydrated
-	seededDone := e.seenSeeded
 	e.mu.RUnlock()
 
 	acquiredNow := false
@@ -1652,41 +1781,36 @@ func (e *Engine) ensureSummonerHydrated(ctx context.Context, client *lcu.Client,
 			SummonerLevel json.Number `json:"summonerLevel"`
 		}
 		if err := client.GetJSON(ctx, "/lol-summoner/v1/current-summoner", &cur); err == nil {
-			puuid := lcu.CleanPUUID(cur.PUUID)
-			sid := lcu.SafeInt64(cur.SummonerID)
 			name := strings.TrimSpace(cur.GameName)
 			if name == "" {
 				name = strings.TrimSpace(cur.DisplayName)
 			}
-			if puuid != "" || sid > 0 {
-				e.mu.Lock()
-				if e.localPUUID == "" && puuid != "" {
-					acquiredNow = true
-				}
-				if puuid != "" {
-					e.localPUUID = puuid
-				}
-				if sid > 0 {
-					e.localSummonerID = sid
-				}
-				if name != "" {
-					e.localGameName = name
-				}
-				e.localTagLine = strings.TrimSpace(cur.TagLine)
-				e.localProfileIconID = int(lcu.SafeInt64(cur.ProfileIconID))
-				e.localLevel = int(lcu.SafeInt64(cur.SummonerLevel))
-				e.mu.Unlock()
-				if acquiredNow {
-					if name != "" {
-						e.addLog("info", fmt.Sprintf("当前登录召唤师: %s", name))
-					}
-					e.syncHUD()
-				}
-			}
+			switched, firstAcq := e.applyCurrentSummoner(ctx, client, summonerInfo{
+				PUUID:         cur.PUUID,
+				SummonerID:    lcu.SafeInt64(cur.SummonerID),
+				Name:          name,
+				TagLine:       strings.TrimSpace(cur.TagLine),
+				ProfileIconID: int(lcu.SafeInt64(cur.ProfileIconID)),
+				Level:         int(lcu.SafeInt64(cur.SummonerLevel)),
+			})
+			acquiredNow = switched || firstAcq
 		}
 	}
 
-	if !champsDone || acquiredNow {
+	e.hydrateDictionariesAndHistory(ctx, client, seedHistory, acquiredNow)
+}
+
+func (e *Engine) hydrateDictionariesAndHistory(ctx context.Context, client *lcu.Client, seedHistory bool, forceReseed bool) {
+	if client == nil {
+		return
+	}
+	e.mu.RLock()
+	champsDone := e.championsHydrated
+	itemsDone := e.itemsHydrated
+	seededDone := e.seenSeeded
+	e.mu.RUnlock()
+
+	if !champsDone || forceReseed {
 		if count := e.champs.HydrateFromLCU(ctx, client); count > 0 {
 			e.mu.Lock()
 			firstChamps := !e.championsHydrated
@@ -1698,7 +1822,7 @@ func (e *Engine) ensureSummonerHydrated(ctx context.Context, client *lcu.Client,
 		}
 	}
 
-	if !itemsDone || acquiredNow {
+	if !itemsDone || forceReseed {
 		if count := e.items.HydrateFromLCU(ctx, client); count > 0 {
 			e.mu.Lock()
 			e.itemsHydrated = true
@@ -1706,7 +1830,7 @@ func (e *Engine) ensureSummonerHydrated(ctx context.Context, client *lcu.Client,
 		}
 	}
 
-	if seedHistory && (!seededDone || acquiredNow) {
+	if seedHistory && (!seededDone || forceReseed) {
 		if e.seedSeenMatches(ctx, client) {
 			e.mu.Lock()
 			e.seenSeeded = true
@@ -1738,82 +1862,24 @@ func (e *Engine) handleCurrentSummonerEvent(ctx context.Context, client *lcu.Cli
 		name = strings.TrimSpace(cur.DisplayName)
 	}
 
-	e.mu.Lock()
-	accountSwitched := e.localPUUID != "" && puuid != "" && e.localPUUID != puuid
-	firstAcquire := e.localPUUID == "" || accountSwitched
-	if accountSwitched {
-		e.summonerProfileCache = make(map[string]cachedProfile)
-		e.assetCache = make(map[string]cachedAsset)
-		e.seenGameIDs = make(map[string]bool)
-		e.capturedGameIDs = make(map[string]bool)
-		e.seenSeeded = false
-		e.lastIngest = nil
-		e.lastIngestAt = ""
-		e.lastIngestPushed = false
-		e.floors = nil
-		e.lobbySkipLabel = ""
-		e.sessionSkipLabel = ""
-		e.sessionModeKnown = false
-		e.sessionModeGID = ""
-		e.sessionFetchTried = ""
-		e.localGameName = name
-		e.localTagLine = strings.TrimSpace(cur.TagLine)
-		e.localProfileIconID = int(lcu.SafeInt64(cur.ProfileIconID))
-		e.localLevel = int(lcu.SafeInt64(cur.SummonerLevel))
-	} else {
-		if name != "" {
-			e.localGameName = name
-		}
-		if tl := strings.TrimSpace(cur.TagLine); tl != "" {
-			e.localTagLine = tl
-		}
-		if icon := int(lcu.SafeInt64(cur.ProfileIconID)); icon > 0 {
-			e.localProfileIconID = icon
-		}
-		if lv := int(lcu.SafeInt64(cur.SummonerLevel)); lv > 0 {
-			e.localLevel = lv
-		}
-	}
-	if puuid != "" {
-		e.localPUUID = puuid
-	}
-	if sid > 0 {
-		e.localSummonerID = sid
-	}
-	curPhase := e.phase
-	e.mu.Unlock()
-	if accountSwitched {
-		e.resetCrewState()
-		e.damage.ClearLiveLobby()
-		e.syncHUD()
-	} else {
-		e.notifyUI()
-	}
+	accountSwitched, firstAcquire := e.applyCurrentSummoner(ctx, client, summonerInfo{
+		PUUID:         puuid,
+		SummonerID:    sid,
+		Name:          name,
+		TagLine:       strings.TrimSpace(cur.TagLine),
+		ProfileIconID: int(lcu.SafeInt64(cur.ProfileIconID)),
+		Level:         int(lcu.SafeInt64(cur.SummonerLevel)),
+	})
 
-	if firstAcquire {
-		if name != "" {
-			e.addLog("info", fmt.Sprintf("检测到登录召唤师: %s", name))
-		}
+	if firstAcquire || accountSwitched {
+		e.mu.RLock()
+		curPhase := e.phase
+		e.mu.RUnlock()
 		if client != nil {
 			seedHist := !isPostGamePhase(curPhase)
 			hCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 			defer cancel()
-			if count := e.champs.HydrateFromLCU(hCtx, client); count > 0 {
-				e.mu.Lock()
-				e.championsHydrated = true
-				e.mu.Unlock()
-				e.addLog("info", fmt.Sprintf("已加载客户端本地英雄名映射 (%d 名英雄)", count))
-			}
-			if count := e.items.HydrateFromLCU(hCtx, client); count > 0 {
-				e.mu.Lock()
-				e.itemsHydrated = true
-				e.mu.Unlock()
-			}
-			if seedHist && e.seedSeenMatches(hCtx, client) {
-				e.mu.Lock()
-				e.seenSeeded = true
-				e.mu.Unlock()
-			}
+			e.hydrateDictionariesAndHistory(hCtx, client, seedHist, true)
 			e.pollLobby(hCtx, client)
 		}
 	}
@@ -2089,9 +2155,15 @@ func (e *Engine) captureLobby(ctx context.Context, client *lcu.Client, lobby map
 	}
 }
 
-// FetchLCUBackdrop fetches the current summoner's profile splash art (read-only, cached).
+// FetchLCUBackdrop fetches the current summoner's profile splash art (read-only, per-account cached).
 func (e *Engine) FetchLCUBackdrop(ctx context.Context) ([]byte, string, error) {
-	return e.fetchCachedAsset(ctx, "backdrop", 5*time.Minute, func(c *lcu.Client) ([]byte, string, error) {
+	e.mu.RLock()
+	key := "backdrop"
+	if e.localPUUID != "" {
+		key = "backdrop:" + e.localPUUID
+	}
+	e.mu.RUnlock()
+	return e.fetchCachedAsset(ctx, key, 5*time.Minute, func(c *lcu.Client) ([]byte, string, error) {
 		return c.FetchCurrentBackdrop(ctx)
 	})
 }
@@ -2151,12 +2223,16 @@ func (e *Engine) handlePhaseQuery(ctx context.Context, client *lcu.Client, lastP
 	if err := client.GetJSON(qCtx, "/lol-gameflow/v1/gameflow-phase", &phase); err != nil {
 		return lcu.IsFatalConnectionError(err)
 	}
-	// Lazily hydrate current summoner if assistant launched before LoL/WeGame login completed
+	// Lazily hydrate current summoner if assistant launched before LoL/WeGame login completed,
+	// and periodically re-verify on Lobby/None to catch silent account switches even if a WS event dropped.
 	e.mu.RLock()
 	needHydrate := e.localPUUID == ""
+	needRecheck := !needHydrate && (phase == "None" || phase == "Lobby") && time.Since(e.lastSummonerCheck) >= 10*time.Second
 	e.mu.RUnlock()
 	if needHydrate {
 		e.ensureSummonerHydrated(qCtx, client, !isPostGamePhase(phase))
+	} else if needRecheck {
+		e.verifyCurrentSummoner(qCtx, client, true)
 	}
 	e.onPhaseTransition(ctx, client, phase, lastPhase)
 	return false
@@ -2244,6 +2320,14 @@ func (e *Engine) onPhaseTransition(ctx context.Context, client *lcu.Client, phas
 			}()
 		}
 	case "None", "Lobby", "Matchmaking":
+		if (phase == "None" || phase == "Lobby") && prev != phase && client != nil {
+			e.mu.RLock()
+			shouldRecheck := time.Since(e.lastSummonerCheck) >= 2*time.Second
+			e.mu.RUnlock()
+			if shouldRecheck {
+				e.verifyCurrentSummoner(ctx, client, true)
+			}
+		}
 		if phase == "Matchmaking" {
 			e.latchLobbyForMatch(prev == "Lobby" || prev != "Matchmaking")
 		}
@@ -3281,18 +3365,22 @@ func (e *Engine) recordCoplayFromIngest(payload cloud.MatchIngestPayload, create
 }
 
 func (e *Engine) deliverMatchIngestFull(ctx context.Context, client *lcu.Client, payload cloud.MatchIngestPayload, allowAlreadySeen bool, createdAtMs int64) {
-	e.deliverMatchIngestFullWithMode(ctx, client, payload, allowAlreadySeen, createdAtMs, "")
+	_ = e.deliverMatchIngestFullWithOptions(ctx, client, payload, allowAlreadySeen, createdAtMs, "", true)
 }
 
 func (e *Engine) deliverMatchIngestFullWithMode(ctx context.Context, client *lcu.Client, payload cloud.MatchIngestPayload, allowAlreadySeen bool, createdAtMs int64, modeOverride damage.Mode) {
+	_ = e.deliverMatchIngestFullWithOptions(ctx, client, payload, allowAlreadySeen, createdAtMs, modeOverride, true)
+}
+
+func (e *Engine) deliverMatchIngestFullWithOptions(ctx context.Context, client *lcu.Client, payload cloud.MatchIngestPayload, allowAlreadySeen bool, createdAtMs int64, modeOverride damage.Mode, pushToCloud bool) error {
 	if len(payload.Players) == 0 && payload.MatchOutcome != "remake" {
-		return
+		return fmt.Errorf("战绩中没有玩家数据")
 	}
 	if payload.GameID != "" {
 		e.mu.Lock()
 		if !allowAlreadySeen && (e.seenGameIDs[payload.GameID] || e.capturedGameIDs[payload.GameID]) {
 			e.mu.Unlock()
-			return
+			return nil
 		}
 		e.capturedGameIDs[payload.GameID] = true
 		e.mu.Unlock()
@@ -3338,7 +3426,7 @@ func (e *Engine) deliverMatchIngestFullWithMode(ctx context.Context, client *lcu
 	if !isManualImport && payloadCopy.MatchOutcome == "remake" && localPUUID != "" {
 		if len(payloadCopy.Players) < 2 {
 			e.addLog("info", fmt.Sprintf("检测到单人自定义中止局 (gameId=%s)，未计入今晚总榜", payloadCopy.GameID))
-			return
+			return nil
 		}
 		ds := e.damage.Snapshot()
 		isManualRoster := ds.RosterSource == "manual" && !ds.Placeholder && len(ds.Players) >= 2
@@ -3352,7 +3440,7 @@ func (e *Engine) deliverMatchIngestFullWithMode(ctx context.Context, client *lcu
 				e.crew.mu.Unlock()
 				e.addLog("info", fmt.Sprintf("单排防污染门禁已拦截单排重开局 (%s · %s)：不写入车队历史与最近战绩", payloadCopy.GameID, eval.Reason))
 				e.syncHUD()
-				return
+				return nil
 			}
 		} else if eval.Kind == CrewVerdictConfirmed || eval.Kind == CrewVerdictCustom {
 			if !isManualRoster {
@@ -3392,7 +3480,7 @@ func (e *Engine) deliverMatchIngestFullWithMode(ctx context.Context, client *lcu
 					e.crew.mu.Unlock()
 					e.addLog("info", fmt.Sprintf("单排防污染门禁已拦截本局 (%s · %s)：不计入总榜也不推云端", payloadCopy.GameID, eval.Reason))
 					e.syncHUD()
-					return
+					return nil
 				}
 				if autoSolo {
 					ingestOpts.KeepLiveRoster = true
@@ -3416,7 +3504,7 @@ func (e *Engine) deliverMatchIngestFullWithMode(ctx context.Context, client *lcu
 					e.crew.mu.Unlock()
 					e.addLog("warn", fmt.Sprintf("检测到疑似车友（%s · 连同 2 场）：等待顶部确认条确认后再入账", strings.Join(eval.SuspectedNames, "、")))
 					e.syncHUD()
-					return
+					return nil
 				}
 			case CrewVerdictConfirmed, CrewVerdictCustom:
 				if !isManualRoster {
@@ -3432,14 +3520,23 @@ func (e *Engine) deliverMatchIngestFullWithMode(ctx context.Context, client *lcu
 		}
 	}
 
+	// Settle into the local authoritative damage-match engine FIRST (including Remake void handling).
+	// Any local settlement error MUST abort immediately so invalid/archived matches never overwrite
+	// lastIngest or push to the bound cloud room.
+	rr, dErr := e.damage.ApplyMatchIngestWithOptions(payloadCopy, ingestOpts)
+	if dErr != nil {
+		e.addLog("warn", fmt.Sprintf("本局没有记进今晚：%v", dErr))
+		e.syncHUD()
+		return dErr
+	}
+
 	e.mu.Lock()
 	e.lastIngest = &payloadCopy
 	e.lastIngestAt = time.Now().Format("15:04:05")
 	e.lastIngestPushed = false
 	e.mu.Unlock()
 
-	// Settle into the local authoritative damage-match engine (including Remake void handling)
-	if rr, dErr := e.damage.ApplyMatchIngestWithOptions(payloadCopy, ingestOpts); dErr == nil && rr != nil {
+	if rr != nil {
 		if rr.IsRemake {
 			e.addLog("warn", "检测到客户端提前重开，已自动作废本局（不计场次与胜场，个人系数原样保留）")
 		} else {
@@ -3455,19 +3552,22 @@ func (e *Engine) deliverMatchIngestFullWithMode(ctx context.Context, client *lcu
 			e.lastIngest = &stored
 			e.mu.Unlock()
 		}
-	} else if dErr != nil {
-		e.addLog("warn", fmt.Sprintf("本局没有记进今晚：%v", dErr))
 	}
 	// Refresh HUD AFTER damage settlement so 2+2+1 winner & banned augment alerts appear immediately
 	e.syncHUD()
 
 	if payload.MatchOutcome == "remake" {
-		return
+		return nil
+	}
+
+	if !pushToCloud {
+		e.addLog("info", fmt.Sprintf("已导入历史战绩到本地账本（%s · %d人，未自动推送至云端房；如需同步可点「补推最近战绩」）", payload.QueueName, len(payload.Players)))
+		return nil
 	}
 
 	if !protocol.IsValidRoomCode(code) {
 		e.addLog("info", fmt.Sprintf("本局精准伤害（%d人）已自动录入本地结算台", len(payload.Players)))
-		return
+		return nil
 	}
 
 	pushPayload := payload
@@ -3477,7 +3577,7 @@ func (e *Engine) deliverMatchIngestFullWithMode(ctx context.Context, client *lcu
 	resp, err := e.cloudClient.PushMatchIngest(pCtx, srv, code, pin, pushPayload)
 	if err != nil {
 		e.addLog("error", fmt.Sprintf("云端战绩同步失败（可点「重推最近战绩」重试）: %v", err))
-		return
+		return nil
 	}
 
 	e.mu.Lock()
@@ -3491,4 +3591,5 @@ func (e *Engine) deliverMatchIngestFullWithMode(ctx context.Context, client *lcu
 	e.mu.Unlock()
 	e.addLog("ok", fmt.Sprintf("赛后精准战绩已同步至云端房间 %s（%s · %d人 · 禁选海克斯检出 %d 条）",
 		code, payload.QueueName, len(payload.Players), len(payload.BannedAugmentsDetected)))
+	return nil
 }

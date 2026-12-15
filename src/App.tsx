@@ -27,7 +27,9 @@ import { Room, RuleSnapshot, SettlementPayment, VoidScope } from './engine/types
 import { useLedgerStore } from './store/useLedgerStore';
 import {
   loadDismissedDesktopVersion,
+  loadDismissedNoticeIds,
   saveDismissedDesktopVersion,
+  saveDismissedNoticeId,
 } from './sync/releaseUtils';
 import {
   buildInviteMessage,
@@ -85,6 +87,9 @@ export function App() {
   const [releaseNotesOpen, setReleaseNotesOpen] = useState(false);
   const [dismissedDesktopVersion, setDismissedDesktopVersion] = useState<string>(() =>
     loadDismissedDesktopVersion()
+  );
+  const [dismissedNoticeIds, setDismissedNoticeIds] = useState<string[]>(() =>
+    loadDismissedNoticeIds()
   );
 
   // Inline PIN verification state for PIN-protected rooms
@@ -644,6 +649,9 @@ export function App() {
         <UpdateNoticeBanner
           webUpdateAvailable={liveSync.webUpdateAvailable}
           desktopRelease={liveSync.releaseInfo?.desktop ?? null}
+          notice={liveSync.releaseInfo?.notice ?? null}
+          dismissedNoticeIds={dismissedNoticeIds}
+          onDismissNotice={(id) => setDismissedNoticeIds(saveDismissedNoticeId(id))}
           downloadArtifacts={liveSync.downloadArtifacts}
           serverBaseUrl={liveSync.serverBaseUrl}
           assistantClient={liveSync.assistantClient}
@@ -1229,6 +1237,7 @@ export function App() {
         open={releaseNotesOpen}
         onClose={() => setReleaseNotesOpen(false)}
         desktopRelease={liveSync.releaseInfo?.desktop ?? null}
+        notice={liveSync.releaseInfo?.notice ?? null}
         downloadArtifacts={liveSync.downloadArtifacts}
         serverBaseUrl={liveSync.serverBaseUrl}
         onNotify={(msg) => showToast(msg)}

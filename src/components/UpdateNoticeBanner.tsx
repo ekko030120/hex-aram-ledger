@@ -14,6 +14,7 @@ import {
   compareSemver,
   formatReleaseSizeMB,
   isNewerSemver,
+  isNoticeActive,
   resolveDesktopDownloadHref,
   resolveDesktopShareDownloadUrl,
 } from '../sync/releaseUtils';
@@ -21,6 +22,7 @@ import {
   AssistantClientInfo,
   DesktopReleaseInfo,
   DownloadArtifactInfo,
+  ReleaseNotice,
 } from '../sync/types';
 import { copyTextToClipboard } from '../utils/clipboard';
 
@@ -28,6 +30,9 @@ interface UpdateNoticeBannerProps {
   webUpdateAvailable?: boolean;
   onRefreshWeb?: () => void;
   desktopRelease?: DesktopReleaseInfo | null;
+  notice?: ReleaseNotice | null;
+  dismissedNoticeIds?: string[];
+  onDismissNotice?: (noticeId: string) => void;
   downloadArtifacts?: DownloadArtifactInfo[];
   serverBaseUrl?: string;
   assistantClient?: AssistantClientInfo | null;
@@ -42,6 +47,9 @@ export const UpdateNoticeBanner: React.FC<UpdateNoticeBannerProps> = ({
   webUpdateAvailable = false,
   onRefreshWeb,
   desktopRelease,
+  notice,
+  dismissedNoticeIds = [],
+  onDismissNotice,
   downloadArtifacts = [],
   serverBaseUrl = '',
   assistantClient,
@@ -83,17 +91,23 @@ export const UpdateNoticeBanner: React.FC<UpdateNoticeBannerProps> = ({
   const showRoomOutdated =
     Boolean(roomOutdatedKey) && roomAlertDismissedKey !== roomOutdatedKey;
 
+  const showImportantNotice = Boolean(
+    isNoticeActive(notice) &&
+      notice.level === 'important' &&
+      !dismissedNoticeIds.includes(notice.id)
+  );
+
   const showDesktopReleaseNotice =
     !showRoomOutdated &&
     Boolean(latestVer) &&
     (!dismissedDesktopVersion || compareSemver(latestVer, dismissedDesktopVersion) > 0);
 
-  if (!webUpdateAvailable && !showRoomOutdated && !showDesktopReleaseNotice) {
+  if (!showImportantNotice && !webUpdateAvailable && !showRoomOutdated && !showDesktopReleaseNotice) {
     return null;
   }
 
   const handleCopyDownloadLink = async () => {
-    const text = `海克斯大乱斗 Windows 桌面助手最新版 v${latestVer || '2.3.0'}（内置自动更新，单文件免安装）：\n${shareDownloadUrl}`;
+    const text = `海克斯大乱斗 Windows 桌面助手最新版 v${latestVer || '2.5.0'}（内置自动更新，单文件免安装）：\n${shareDownloadUrl}`;
     const ok = await copyTextToClipboard(text);
     if (ok) {
       setCopiedLink(true);
@@ -104,6 +118,29 @@ export const UpdateNoticeBanner: React.FC<UpdateNoticeBannerProps> = ({
 
   return (
     <div className="mb-3.5 space-y-2.5 text-xs">
+      {/* 0. Zero-footprint On-Demand Important Notice (only shown when active level='important') */}
+      {showImportantNotice && notice && (
+        <div
+          role="status"
+          aria-live="polite"
+          aria-label="重要公告"
+          className="px-3.5 py-2 rounded-xl bg-amber-500/12 border border-amber-400/40 text-amber-100 flex items-center justify-between gap-2.5"
+        >
+          <div className="min-w-0 flex-1 truncate">
+            {notice.title && <strong className="text-[#f5e3b3] mr-2">{notice.title}</strong>}
+            {notice.body && <span className="text-amber-100/90">{notice.body}</span>}
+          </div>
+          <button
+            type="button"
+            aria-label={`关闭通知 ${notice.title || notice.id}`}
+            onClick={() => onDismissNotice?.(notice.id)}
+            className="p-1 rounded-lg hover:bg-white/[0.08] text-amber-200/80 hover:text-white shrink-0 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
       {/* 1. Web App New Version Deployed Notice */}
       {webUpdateAvailable && (
         <div
@@ -272,6 +309,7 @@ interface ReleaseNotesModalProps {
   open: boolean;
   onClose: () => void;
   desktopRelease?: DesktopReleaseInfo | null;
+  notice?: ReleaseNotice | null;
   downloadArtifacts?: DownloadArtifactInfo[];
   serverBaseUrl?: string;
   onNotify?: (msg: string) => void;
@@ -281,6 +319,7 @@ export const ReleaseNotesModal: React.FC<ReleaseNotesModalProps> = ({
   open,
   onClose,
   desktopRelease,
+  notice,
   downloadArtifacts = [],
   serverBaseUrl = '',
   onNotify,
@@ -307,7 +346,7 @@ export const ReleaseNotesModal: React.FC<ReleaseNotesModalProps> = ({
   const exeArtifact = downloadArtifacts.find((f) =>
     f.filename.toLowerCase().endsWith('.exe')
   );
-  const version = desktopRelease?.version || exeArtifact?.version || '2.3.0';
+  const version = desktopRelease?.version || exeArtifact?.version || '2.5.0';
   const sha256 = desktopRelease?.sha256 || exeArtifact?.sha256 || '';
   const sizeLabel = formatReleaseSizeMB(desktopRelease?.size || exeArtifact?.size);
   const notes =
@@ -354,6 +393,19 @@ export const ReleaseNotesModal: React.FC<ReleaseNotesModalProps> = ({
         </div>
 
         <div className="flex-1 min-h-0 p-4 sm:p-5 space-y-3.5 overflow-y-auto overscroll-contain text-xs">
+          {isNoticeActive(notice) && notice.level === 'info' && (
+            <div
+              role="note"
+              className="px-3.5 py-2.5 rounded-xl bg-[#d8b56c]/10 border border-[#d8b56c]/30 space-y-1"
+            >
+              {notice.title && (
+                <div className="font-semibold text-[#f5e3b3]">{notice.title}</div>
+              )}
+              {notice.body && (
+                <p className="text-zinc-300 leading-relaxed">{notice.body}</p>
+              )}
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-2">
             <span className="px-2.5 py-0.5 rounded-full bg-[#d8b56c]/18 border border-[#d8b56c]/45 text-[#f5e3b3] font-semibold tabular-nums">
               最新版 v{version}

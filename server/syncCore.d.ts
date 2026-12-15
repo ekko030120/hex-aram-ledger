@@ -59,3 +59,11 @@ export function parsePositiveInt(val: unknown, fallback: number, min?: number): 
 export function parseNonNegInt(val: unknown, fallback: number): number;
 export function normalizeSemver(raw: unknown): string;
 export function compareSemver(a: unknown, b: unknown): number;
+export interface ReleaseNotice {
+  id: string;
+  level: 'info' | 'important';
+  title: string;
+  body: string;
+  expiresAt?: string;
+}
+export function normalizeReleaseNotice(raw: unknown, nowMs?: number): ReleaseNotice | null;

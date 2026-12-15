@@ -915,6 +915,28 @@ function formatUnitSummary(room) {
   return `${names} (1${smallest.name}=${smallestVal})`;
 }
 
+export function normalizeReleaseNotice(raw, nowMs = Date.now()) {
+  if (!raw || typeof raw !== 'object') return null;
+  const id = typeof raw.id === 'string' ? raw.id.trim().slice(0, 80) : '';
+  const title = typeof raw.title === 'string' ? raw.title.trim().slice(0, 120) : '';
+  const body = typeof raw.body === 'string' ? raw.body.trim().slice(0, 600) : '';
+  if (!id || (!title && !body)) return null;
+  const rawLevel = typeof raw.level === 'string' ? raw.level.trim().toLowerCase() : 'info';
+  const level = rawLevel === 'important' ? 'important' : 'info';
+  const expiresAt = typeof raw.expiresAt === 'string' ? raw.expiresAt.trim() : '';
+  if (expiresAt) {
+    const parsed = Date.parse(expiresAt);
+    if (!Number.isFinite(parsed) || parsed <= nowMs) return null;
+  }
+  return {
+    id,
+    level,
+    title,
+    body,
+    ...(expiresAt ? { expiresAt } : {}),
+  };
+}
+
 export function createSyncServer(options = {}) {
   const dataDir = options.dataDir ?? null;
   const staticDir = options.staticDir ? path.resolve(options.staticDir) : null;
@@ -1916,11 +1938,14 @@ export function createSyncServer(options = {}) {
           configuredPublicOrigin,
           trustProxy
         );
+        const manifest = readReleaseManifestFile();
+        const notice = normalizeReleaseNotice(manifest?.notice);
         sendJson(res, 200, {
           ok: true,
           serverTime: new Date().toISOString(),
           web: getWebBuildInfo(),
           desktop: getDesktopReleaseInfo(reqPublicOrigin),
+          ...(notice ? { notice } : {}),
         });
         return;
       }
