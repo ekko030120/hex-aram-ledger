@@ -626,6 +626,20 @@ class TestLcuCompanionHardening(unittest.TestCase):
             self.assertEqual(creds.port, 62673)
             self.assertEqual(creds.password, "CNRootTok")
 
+    def test_extract_install_dir_from_reg_value_with_cli_flags(self) -> None:
+        self.assertEqual(
+            lcu_bridge.extract_install_dir_from_reg_value(r'"G:\Games\LOL\uninst.exe" /S'),
+            r"G:\Games\LOL",
+        )
+        self.assertEqual(
+            lcu_bridge.extract_install_dir_from_reg_value(r"D:\wegame\英雄联盟(26)\TCLS\Client.exe --silent"),
+            r"D:\wegame\英雄联盟(26)\TCLS",
+        )
+        self.assertEqual(
+            lcu_bridge.extract_install_dir_from_reg_value(r'"D:\wegame\英雄联盟(26)"'),
+            r"D:\wegame\英雄联盟(26)",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

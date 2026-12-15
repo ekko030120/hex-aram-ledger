@@ -597,9 +597,9 @@ export const LiveSyncModal: React.FC<LiveSyncModalProps> = ({
                       </div>
                       <div
                         translate="no"
-                        className="p-1.5 rounded-lg bg-[#0a0c10] text-[10px] font-mono text-zinc-400 break-all line-clamp-2"
+                        className="p-1.5 rounded-lg bg-[#0a0c10] text-[10px] font-mono text-zinc-400"
                       >
-                        {editShareUrl}
+                        <div className="break-all line-clamp-2">{editShareUrl}</div>
                       </div>
                       <button
                         type="button"
@@ -637,9 +637,9 @@ export const LiveSyncModal: React.FC<LiveSyncModalProps> = ({
                       </div>
                       <div
                         translate="no"
-                        className="p-1.5 rounded-lg bg-[#0a0c10] text-[10px] font-mono text-zinc-400 break-all line-clamp-2"
+                        className="p-1.5 rounded-lg bg-[#0a0c10] text-[10px] font-mono text-zinc-400"
                       >
-                        {viewShareUrl}
+                        <div className="break-all line-clamp-2">{viewShareUrl}</div>
                       </div>
                       <button
                         type="button"

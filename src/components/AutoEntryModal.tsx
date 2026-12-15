@@ -449,7 +449,10 @@ export const AutoEntryModal: React.FC<AutoEntryModalProps> = ({
                     : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
-                <Camera className="w-3.5 h-3.5 shrink-0" aria-hidden="true" /> 结算截图 OCR
+                <Camera className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>
+                  <span className="hidden sm:inline">结算</span>截图 OCR
+                </span>
               </button>
               <button
                 type="button"
@@ -460,7 +463,10 @@ export const AutoEntryModal: React.FC<AutoEntryModalProps> = ({
                     : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
-                <Zap className="w-3.5 h-3.5 shrink-0" aria-hidden="true" /> Windows LCU 推数
+                <Zap className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>
+                  <span className="hidden sm:inline">Windows </span>LCU 推数
+                </span>
                 {pendingIngests.length > 0 && (
                   <span className="px-1.5 rounded-full bg-emerald-500 text-slate-950 text-[10px] font-bold">
                     {pendingIngests.length}

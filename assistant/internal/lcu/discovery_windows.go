@@ -296,6 +296,39 @@ func readFileSharedPlatform(path string) ([]byte, error) {
 	return readFileHeadSharedPlatform(path, 4<<20)
 }
 
+// extractInstallDirFromRegValue parses a Windows registry install/uninstall path
+// (including quoted/unquoted .exe paths with trailing CLI flags like `"D:\LOL\uninst.exe" /S`)
+// into its clean base directory.
+func extractInstallDirFromRegValue(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if strings.HasPrefix(s, `"`) {
+		if end := strings.Index(s[1:], `"`); end >= 0 {
+			s = strings.TrimSpace(s[1 : 1+end])
+		} else {
+			s = strings.Trim(s, `"`)
+		}
+	} else {
+		lower := strings.ToLower(s)
+		if idx := strings.Index(lower, ".exe"); idx >= 0 {
+			after := idx + 4
+			if after == len(s) || s[after] == ' ' || s[after] == '\t' {
+				s = strings.TrimSpace(s[:after])
+			}
+		}
+	}
+	s = strings.Trim(strings.TrimSpace(s), `"`)
+	if s == "" {
+		return ""
+	}
+	if strings.HasSuffix(strings.ToLower(s), ".exe") {
+		s = filepath.Dir(s)
+	}
+	return strings.TrimRight(strings.TrimSpace(s), `/\`)
+}
+
 // discoverInstallDirsPlatform locates LoL install directories via Tencent Windows Registry
 // keys and Riot's ProgramData RiotClientInstalls.json without spawning any subprocesses.
 func discoverInstallDirsPlatform() []string {
@@ -321,6 +354,7 @@ func discoverInstallDirsPlatform() []string {
 	}{
 		{hkeyCurrentUser, `Software\Tencent\LOL`, "InstallPath"},
 		{hkeyCurrentUser, `Software\Tencent\LOL`, "InstallDir"},
+		{hkeyCurrentUser, `Software\Tencent\LOL`, "setup"},
 		{hkeyLocalMachine, `SOFTWARE\WOW6432Node\Tencent\LOL`, "InstallPath"},
 		{hkeyLocalMachine, `SOFTWARE\Tencent\LOL`, "InstallPath"},
 		{hkeyLocalMachine, `SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\英雄联盟`, "InstallLocation"},
@@ -331,10 +365,10 @@ func discoverInstallDirsPlatform() []string {
 		{hkeyLocalMachine, `SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\英雄联盟`, "UninstallString"},
 	}
 	for _, rc := range regChecks {
-		if p := readRegistryStringValue(rc.root, rc.key, rc.val); p != "" {
-			p = strings.Trim(strings.TrimSpace(p), `"`)
-			if strings.HasSuffix(strings.ToLower(p), ".exe") {
-				p = filepath.Dir(p)
+		if raw := readRegistryStringValue(rc.root, rc.key, rc.val); raw != "" {
+			p := extractInstallDirFromRegValue(raw)
+			if p == "" {
+				continue
 			}
 			addDir(p)
 			base := filepath.Base(p)

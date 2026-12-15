@@ -135,7 +135,9 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
   const desktopExe = downloadArtifacts.find((f) =>
     f.filename.toLowerCase().endsWith('.exe')
   );
-  const desktopExeHref = desktopExe?.url || '/downloads/HexAramAssistant.exe';
+  const desktopExeHref = desktopExe
+    ? `${desktopExe.url}${desktopExe.sha256 ? `?v=${desktopExe.sha256.slice(0, 12)}` : ''}`
+    : '/downloads/HexAramAssistant.exe';
   const desktopExeSizeMb = desktopExe
     ? `${(desktopExe.size / (1024 * 1024)).toFixed(2)} MB`
     : '~7.8 MB';

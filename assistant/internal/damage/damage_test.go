@@ -626,3 +626,73 @@ func TestSoloLobbyAdoptsFullFivePlayerMatchRosterOnIngest(t *testing.T) {
 		t.Fatalf("expected banned augment 1310 attributed, got %+v", rr.BannedAugments)
 	}
 }
+
+func TestStaleLCURosterReplacedOnDisjointMatchWhilePreservingManualRoster(t *testing.T) {
+	eng := NewEngine(filepath.Join(t.TempDir(), "session.json"))
+	// 1. Persisted stale LCU 5-player roster from yesterday with locked groups & an active vote
+	eng.SyncLobbyMembers(&lcu.LobbySnapshot{
+		QueueID: 2400,
+		Members: []lcu.LobbyMember{
+			{PUUID: "old-1", DisplayName: "旧队友一", IsLeader: true},
+			{PUUID: "old-2", DisplayName: "旧队友二"},
+			{PUUID: "old-3", DisplayName: "旧队友三"},
+			{PUUID: "old-4", DisplayName: "旧队友四"},
+			{PUUID: "old-5", DisplayName: "旧队友五"},
+		},
+	})
+	if err := eng.ShuffleGroups(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.StartFactorVote("old-1", 125); err != nil {
+		t.Fatal(err)
+	}
+
+	// Disjoint real LCU match finishes (0 overlapping PUUIDs/names)
+	rr, err := eng.ApplyMatchIngest(cloud.MatchIngestPayload{
+		Source:       "lcu",
+		GameID:       "NEW_SQUAD_1",
+		QueueName:    "海克斯大乱斗",
+		MatchOutcome: "win",
+		Players: []cloud.MatchIngestPlayer{
+			{PUUID: "new-1", SummonerName: "新队友A#1001", Damage: 61000},
+			{PUUID: "new-2", SummonerName: "新队友B#1002", Damage: 52000},
+			{PUUID: "new-3", SummonerName: "新队友C#1003", Damage: 43000},
+			{PUUID: "new-4", SummonerName: "新队友D#1004", Damage: 39000},
+			{PUUID: "new-5", SummonerName: "新队友E#1005", Damage: 48000},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap := eng.Snapshot()
+	if snap.Players[0].Name != "新队友A" || snap.GroupsLocked || snap.ActiveVote != nil {
+		t.Fatalf("expected disjoint LCU ingest to adopt new roster and reset lock/vote, got p0=%q locked=%v vote=%+v", snap.Players[0].Name, snap.GroupsLocked, snap.ActiveVote)
+	}
+	if rr.Groups[0].Players[0].Name == "旧队友一" {
+		t.Fatalf("stale LCU roster names must not receive disjoint match damages: %+v", rr.Groups)
+	}
+
+	// 2. Manual custom nicknames MUST still be preserved (not overwritten) on ingest
+	if err := eng.SetManualRoster([]string{"阿明", "阿红", "阿刚", "阿强", "阿珍"}, 0); err != nil {
+		t.Fatal(err)
+	}
+	_, err = eng.ApplyMatchIngest(cloud.MatchIngestPayload{
+		Source:       "lcu",
+		GameID:       "MANUAL_NICK_MATCH",
+		QueueName:    "海克斯大乱斗",
+		MatchOutcome: "win",
+		Players: []cloud.MatchIngestPlayer{
+			{PUUID: "x1", SummonerName: "RiotName1", Damage: 50000},
+			{PUUID: "x2", SummonerName: "RiotName2", Damage: 40000},
+			{PUUID: "x3", SummonerName: "RiotName3", Damage: 30000},
+			{PUUID: "x4", SummonerName: "RiotName4", Damage: 20000},
+			{PUUID: "x5", SummonerName: "RiotName5", Damage: 10000},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := eng.Snapshot().Players[0].Name; got != "阿明" {
+		t.Fatalf("manual roster nickname must be preserved on ingest, got %q", got)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -662,4 +663,146 @@ func TestStaleGame1SessionFailureStillCapturesGame2AndFastGameClientAugmentBackf
 		time.Sleep(15 * time.Millisecond)
 	}
 	t.Fatalf("Game 2 (2002) was NOT captured when lastActiveGameID was stale Game 1 (1001); snap=%+v", eng.Snapshot().LastIngest)
+}
+
+func TestPullLatestMatchImportsPreSeededHistoryAndClearsLiveTelemetryOn2999Exit(t *testing.T) {
+	var cloudMu sync.Mutex
+	var cloudLivePushes []cloud.LiveTelemetryPayload
+	var cloudIngests []cloud.MatchIngestPayload
+	cloudSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/live-telemetry"):
+			var p cloud.LiveTelemetryPayload
+			_ = json.NewDecoder(r.Body).Decode(&p)
+			cloudMu.Lock()
+			cloudLivePushes = append(cloudLivePushes, p)
+			cloudMu.Unlock()
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		case strings.HasSuffix(r.URL.Path, "/ingest"):
+			var p cloud.MatchIngestPayload
+			_ = json.NewDecoder(r.Body).Decode(&p)
+			cloudMu.Lock()
+			cloudIngests = append(cloudIngests, p)
+			cloudMu.Unlock()
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"ok":true,"duplicate":false}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer cloudSrv.Close()
+
+	lcuSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/lol-summoner/v1/current-summoner":
+			_, _ = w.Write([]byte(`{"puuid":"p-1","summonerId":1001,"gameName":"眼泪成诗"}`))
+		case "/lol-match-history/v1/products/lol/current-summoner/matches":
+			_, _ = w.Write([]byte(`{"games":{"games":[{"gameId":11491937261,"queueId":2400,"gameMode":"KIWI"}]}}`))
+		case "/lol-match-history/v1/games/11491937261":
+			_, _ = w.Write([]byte(`{
+				"gameId":11491937261,"queueId":2400,"gameMode":"KIWI","gameDuration":1190,
+				"participantIdentities":[
+					{"participantId":1,"player":{"puuid":"p-1","gameName":"眼泪成诗","tagLine":"45213"}},
+					{"participantId":2,"player":{"puuid":"p-2","gameName":"队友乙","tagLine":"1002"}}
+				],
+				"participants":[
+					{"participantId":1,"teamId":100,"championId":166,"stats":{"win":true,"kills":18,"deaths":10,"assists":22,"totalDamageDealtToChampions":71226}},
+					{"participantId":2,"teamId":100,"championId":904,"stats":{"win":true,"kills":20,"deaths":12,"assists":25,"totalDamageDealtToChampions":78659,"playerAugment1":1310}}
+				]
+			}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer lcuSrv.Close()
+
+	var liveOpen int32 = 1
+	liveSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if atomic.LoadInt32(&liveOpen) == 0 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte(`{
+			"activePlayer":{"riotId":"眼泪成诗#45213","riotIdGameName":"眼泪成诗","riotIdTagLine":"45213","championStats":{"resourceType":"MANA"}},
+			"gameData":{"gameMode":"KIWI","gameTime":120,"mapNumber":12},
+			"allPlayers":[{"riotId":"眼泪成诗#45213","riotIdGameName":"眼泪成诗","riotIdTagLine":"45213","championName":"阿克尚","team":"ORDER","level":8,"scores":{"kills":2,"deaths":1,"assists":3}}]
+		}`))
+	}))
+	defer liveSrv.Close()
+
+	eng := New(Options{
+		ConfigDir:   t.TempDir(),
+		CloudClient: cloud.NewClient(),
+		LiveClient:  liveclient.NewClient(liveSrv.URL),
+	})
+	eng.livePollInterval = 20 * time.Millisecond
+
+	lcuClient := lcu.NewClientWithBaseURL(lcuSrv.URL, lcu.Credentials{Port: 1, Password: "p", Protocol: "http"}, 2*time.Second)
+	eng.mu.Lock()
+	eng.lcuClient = lcuClient
+	eng.lcuStatus = lcu.StatusConnected
+	eng.phase = "InProgress"
+	eng.cloudStatus = "connected"
+	eng.cfg.ServerURL = cloudSrv.URL
+	eng.cfg.RoomCode = "TEST99"
+	// Mark 11491937261 as pre-seeded (as happens on startup via seedSeenMatches)
+	eng.seenGameIDs["11491937261"] = true
+	eng.mu.Unlock()
+
+	// 1. LiveClient loop becomes active then port 2999 closes while LCU stays connected -> MUST clear liveTelemetry & push Active=false!
+	loopCtx, loopCancel := context.WithCancel(context.Background())
+	defer loopCancel()
+	go eng.runLiveClientLoop(loopCtx)
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if eng.Snapshot().LiveClientActive {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if !eng.Snapshot().LiveClientActive {
+		t.Fatal("expected runLiveClientLoop to become active against liveSrv")
+	}
+
+	atomic.StoreInt32(&liveOpen, 0)
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		snap := eng.Snapshot()
+		if !snap.LiveClientActive && snap.LiveTelemetry == nil {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	loopCancel()
+
+	snap := eng.Snapshot()
+	if snap.LiveClientActive || snap.LiveTelemetry != nil {
+		t.Fatalf("expected liveTelemetry cleared immediately when port 2999 closed while LCU connected, got active=%v tel=%+v", snap.LiveClientActive, snap.LiveTelemetry)
+	}
+	cloudMu.Lock()
+	hasClearedPush := len(cloudLivePushes) > 0 && !cloudLivePushes[len(cloudLivePushes)-1].Active
+	cloudMu.Unlock()
+	if !hasClearedPush {
+		t.Fatalf("expected Active=false cloud telemetry push when 2999 exited with LCU connected, got %+v", cloudLivePushes)
+	}
+
+	// 2. Manual PullLatestMatch MUST import pre-seeded match 11491937261, adopt roster, settle locally, and push to cloud!
+	ing, err := eng.PullLatestMatch(context.Background())
+	if err != nil {
+		t.Fatalf("PullLatestMatch failed: %v", err)
+	}
+	if ing.GameID != "11491937261" || len(ing.Players) != 2 || len(ing.BannedAugmentsDetected) != 1 {
+		t.Fatalf("unexpected PullLatestMatch payload: %+v", ing)
+	}
+	dSnap := eng.Damage().Snapshot()
+	if len(dSnap.History) != 1 || dSnap.History[0].GameID != "11491937261" || len(dSnap.Players) != 2 {
+		t.Fatalf("expected PullLatestMatch to settle into damage engine & adopt roster, got hist=%d players=%d", len(dSnap.History), len(dSnap.Players))
+	}
+	cloudMu.Lock()
+	ingCount := len(cloudIngests)
+	cloudMu.Unlock()
+	if ingCount != 1 {
+		t.Fatalf("expected PullLatestMatch to push match ingest to bound cloud room, got %d", ingCount)
+	}
 }

@@ -82,3 +82,21 @@ func TestExpandWindowsEnvString(t *testing.T) {
 		t.Fatalf("expandWindowsEnvString got %q, want %q", got, `D:\Games\LOL\LeagueClient`)
 	}
 }
+
+func TestExtractInstallDirFromRegValue(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{`"G:\Games\英雄联盟(26)\英雄联盟卸载.exe" /S --silent`, `G:\Games\英雄联盟(26)`},
+		{`D:\wegame\英雄联盟(26)\TCLS\Client.exe -run`, `D:\wegame\英雄联盟(26)\TCLS`},
+		{`D:\wegame\英雄联盟(26)\英雄联盟卸载.exe`, `D:\wegame\英雄联盟(26)`},
+		{`"E:\Riot Games\League of Legends\"`, `E:\Riot Games\League of Legends`},
+		{``, ``},
+	}
+	for _, tc := range cases {
+		if got := extractInstallDirFromRegValue(tc.in); got != tc.want {
+			t.Errorf("extractInstallDirFromRegValue(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

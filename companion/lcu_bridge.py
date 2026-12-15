@@ -425,6 +425,62 @@ def parse_ux_log_content(
     return all_creds[0] if all_creds else None
 
 
+def extract_install_dir_from_reg_value(raw: str) -> str:
+    """Extracts an install directory from a Windows registry value, handling quotes and CLI flags after .exe."""
+    s = (raw or "").strip()
+    if not s:
+        return ""
+    if s.startswith('"'):
+        end_quote = s.find('"', 1)
+        if end_quote > 1:
+            s = s[1:end_quote].strip()
+        else:
+            s = s.strip('"').strip()
+    else:
+        lower = s.lower()
+        idx = lower.find(".exe")
+        if idx >= 0:
+            s = s[: idx + 4].strip()
+    if s.lower().endswith(".exe"):
+        return str(Path(s).parent)
+    return s
+
+
+def query_windows_league_pids() -> List[int]:
+    """Queries running LeagueClientUx.exe and LeagueClient.exe PIDs without requiring elevation."""
+    if os.name != "nt":
+        return []
+    pids: List[int] = []
+    seen: set[int] = set()
+    try:
+        proc = subprocess.run(
+            ["tasklist", "/FO", "CSV", "/NH"],
+            capture_output=True,
+            timeout=3,
+            check=False,
+        )
+        out = _decode_windows_output(proc.stdout or b"")
+        for line in out.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            parts = [p.strip().strip('"') for p in line.split(",")]
+            if len(parts) < 2:
+                continue
+            img = parts[0].lower()
+            if img in ("leagueclientux.exe", "leagueclient.exe"):
+                try:
+                    pid = int(parts[1])
+                except ValueError:
+                    continue
+                if pid > 0 and pid not in seen:
+                    seen.add(pid)
+                    pids.append(pid)
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        pass
+    return pids
+
+
 def discover_windows_install_dirs() -> List[Path]:
     """Discovers LoL install dirs via Tencent Registry keys and RiotClientInstalls.json on Windows."""
     dirs: List[Path] = []
@@ -452,6 +508,7 @@ def discover_windows_install_dirs() -> List[Path]:
             for root, subkey, val_name in (
                 (winreg.HKEY_CURRENT_USER, r"Software\Tencent\LOL", "InstallPath"),
                 (winreg.HKEY_CURRENT_USER, r"Software\Tencent\LOL", "InstallDir"),
+                (winreg.HKEY_CURRENT_USER, r"Software\Tencent\LOL", "setup"),
                 (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Tencent\LOL", "InstallPath"),
                 (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Tencent\LOL", "InstallPath"),
                 (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\英雄联盟", "InstallLocation"),
@@ -467,9 +524,7 @@ def discover_windows_install_dirs() -> List[Path]:
                         if vtype in (winreg.REG_SZ, winreg.REG_EXPAND_SZ) and isinstance(val, str):
                             if vtype == winreg.REG_EXPAND_SZ and "%" in val:
                                 val = os.path.expandvars(val)
-                            cleaned_val = val.strip().strip('"')
-                            if cleaned_val.lower().endswith(".exe"):
-                                cleaned_val = str(Path(cleaned_val).parent)
+                            cleaned_val = extract_install_dir_from_reg_value(val)
                             add_dir(cleaned_val)
                 except OSError:
                     continue
@@ -1581,6 +1636,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             creds, diags = discover_lcu_credentials(
                 explicit_lockfile=args.lockfile or None,
                 probe_fn=probe_lcu_credentials,
+                active_pids=query_windows_league_pids(),
             )
             if creds is None:
                 if args.push_latest:

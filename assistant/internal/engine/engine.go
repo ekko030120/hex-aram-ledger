@@ -141,6 +141,7 @@ type Engine struct {
 	directGameBackoffs    []time.Duration
 	mhRetryDelay          time.Duration
 	backfillRetryDelay    time.Duration
+	livePollInterval      time.Duration
 }
 
 type Options struct {
@@ -501,6 +502,100 @@ func (e *Engine) RepushLastIngest(ctx context.Context) error {
 	e.mu.Unlock()
 	e.addLog("ok", fmt.Sprintf("已成功补推最近战绩到房号 %s（%d人）", code, len(ing.Players)))
 	return nil
+}
+
+// PullLatestMatch manually reads the latest ARAM / Hextech ARAM match from the connected LCU client
+// (checking active EOG screens first, then recent match history), settles it locally, and syncs to cloud if bound.
+// Unlike automatic background polling, an explicit user pull allows importing a match that finished before launch.
+func (e *Engine) PullLatestMatch(ctx context.Context) (*cloud.MatchIngestPayload, error) {
+	e.mu.RLock()
+	client := e.lcuClient
+	needHydrate := e.localPUUID == ""
+	e.mu.RUnlock()
+	if client == nil {
+		return nil, fmt.Errorf("未检测到运行中的英雄联盟客户端，请先启动游戏客户端")
+	}
+	if needHydrate {
+		hCtx, hCancel := context.WithTimeout(ctx, 2*time.Second)
+		e.ensureSummonerHydrated(hCtx, client, false)
+		hCancel()
+	}
+
+	e.mu.RLock()
+	puuid := e.localPUUID
+	sid := e.localSummonerID
+	floors := e.floors
+	includeAll := e.cfg.IncludeAllTeams || e.damage.Mode() == damage.ModeCustom10
+	e.mu.RUnlock()
+
+	var payload *cloud.MatchIngestPayload
+
+	// 1. Check live EOG endpoints first (if user is currently on the post-game screen)
+	for _, ep := range []string{"/lol-end-of-game/v1/eog-stats-block", "/lol-end-of-game/v1/gameclient-eog-stats-block"} {
+		qCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+		var raw map[string]any
+		err := client.GetJSON(qCtx, ep, &raw)
+		cancel()
+		if err != nil || len(raw) == 0 {
+			continue
+		}
+		unwrapped := lcu.UnwrapEogPayload(raw)
+		if len(unwrapped) == 0 || !lcu.IsAramOrHextechGame(unwrapped) {
+			continue
+		}
+		p := lcu.NormalizeEogStatsBlockWithLocal(unwrapped, puuid, sid, floors, e.champs, includeAll)
+		if len(p.Players) == 0 && p.MatchOutcome != "remake" {
+			continue
+		}
+		if p.MatchOutcome != "remake" && p.GameID != "" && lcu.IsHextechQueueOrMode(unwrapped) && !lcu.HasAnyAugments(p.Players) {
+			e.backfillAugments(ctx, client, &p)
+		}
+		payload = &p
+		break
+	}
+
+	// 2. Fallback to recent match history (last 8 games) for latest ARAM / Hextech ARAM game
+	if payload == nil {
+		qCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		var hist map[string]any
+		err := client.GetJSON(qCtx, "/lol-match-history/v1/products/lol/current-summoner/matches?begIndex=0&endIndex=8", &hist)
+		cancel()
+		if err != nil {
+			return nil, fmt.Errorf("读取客户端历史战绩失败: %v", err)
+		}
+		for _, rawG := range extractHistoryGames(hist) {
+			gm, ok := rawG.(map[string]any)
+			if !ok || !lcu.IsAramOrHextechGame(gm) {
+				continue
+			}
+			gid := lcu.AsIDString(gm["gameId"])
+			if gid == "" || gid == "0" {
+				continue
+			}
+			dCtx, dCancel := context.WithTimeout(ctx, 4*time.Second)
+			var detail map[string]any
+			dErr := client.GetJSON(dCtx, "/lol-match-history/v1/games/"+gid, &detail)
+			dCancel()
+			if dErr != nil || len(detail) == 0 {
+				continue
+			}
+			p := lcu.NormalizeMatchDetail(detail, puuid, sid, floors, e.champs, includeAll)
+			if len(p.Players) == 0 && p.MatchOutcome != "remake" {
+				continue
+			}
+			payload = &p
+			break
+		}
+	}
+
+	if payload == nil {
+		return nil, fmt.Errorf("最近 8 局历史记录中未找到大乱斗 / 海克斯大乱斗战绩")
+	}
+
+	e.addLog("info", fmt.Sprintf("手动拉取客户端最近战绩：%s (gameId=%s · %d人)", payload.QueueName, payload.GameID, len(payload.Players)))
+	e.deliverMatchIngestWithForce(ctx, *payload, true)
+	cp := *payload
+	return &cp, nil
 }
 
 // ApplyURI handles a `hexaram://connect?server=...&room=...&pin=...` invocation.
@@ -1477,7 +1572,13 @@ func (e *Engine) applyLiveClientData(ctx context.Context, data *liveclient.AllGa
 }
 
 func (e *Engine) runLiveClientLoop(ctx context.Context) {
-	ticker := time.NewTicker(2 * time.Second)
+	e.mu.RLock()
+	interval := e.livePollInterval
+	e.mu.RUnlock()
+	if interval <= 0 {
+		interval = 2 * time.Second
+	}
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
 	wasActive := false
@@ -1534,11 +1635,7 @@ func (e *Engine) runLiveClientLoop(ctx context.Context) {
 					}
 					e.mu.Unlock()
 					e.addLog("info", "对局实时接口 (127.0.0.1:2999) 已结束，等待结算精准数据...")
-					if !lcuConn {
-						e.clearCloudLiveTelemetry(ctx, true)
-					} else {
-						e.syncHUD()
-					}
+					e.clearCloudLiveTelemetry(ctx, true)
 				}
 				continue
 			}
@@ -1909,12 +2006,16 @@ func (e *Engine) isGameCaptured(gameID string) bool {
 }
 
 func (e *Engine) deliverMatchIngest(ctx context.Context, payload cloud.MatchIngestPayload) {
-	if len(payload.Players) == 0 {
+	e.deliverMatchIngestWithForce(ctx, payload, false)
+}
+
+func (e *Engine) deliverMatchIngestWithForce(ctx context.Context, payload cloud.MatchIngestPayload, allowAlreadySeen bool) {
+	if len(payload.Players) == 0 && payload.MatchOutcome != "remake" {
 		return
 	}
 	if payload.GameID != "" {
 		e.mu.Lock()
-		if e.seenGameIDs[payload.GameID] || e.capturedGameIDs[payload.GameID] {
+		if !allowAlreadySeen && (e.seenGameIDs[payload.GameID] || e.capturedGameIDs[payload.GameID]) {
 			e.mu.Unlock()
 			return
 		}

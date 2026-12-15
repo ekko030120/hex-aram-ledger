@@ -627,9 +627,12 @@ func paintHUD(hwnd, hdc uintptr, st HUDState, dpi int32) {
 	}
 	drawTextLine(memDC, headerText, s(12), s(4), w-s(120), s(32), gold, dtLeft)
 
+	isPostGame := st.Phase == "WaitingForStats" || st.Phase == "PreEndOfGame" || st.Phase == "EndOfGame"
+	liveVisible := st.Live != nil && st.Live.Active && !isPostGame
+
 	badge := "待机中"
 	badgeColor := muted
-	if st.Live != nil && st.Live.Active {
+	if liveVisible {
 		if st.Live.Phase == "ChampSelect" {
 			badge = "选人 1F-5F"
 			badgeColor = gold
@@ -665,7 +668,7 @@ func paintHUD(hwnd, hdc uintptr, st HUDState, dpi int32) {
 
 	// Body area
 	y := s(42)
-	if st.Live != nil && st.Live.Active && len(st.Live.Players) > 0 {
+	if liveVisible && len(st.Live.Players) > 0 {
 		isChampSelect := st.Live.Phase == "ChampSelect"
 		// Column headers
 		drawTextLine(memDC, "楼层 / 玩家(英雄)", s(12), y, s(206), y+s(18), muted, dtLeft)

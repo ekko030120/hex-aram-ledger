@@ -622,6 +622,27 @@ func buildHandler(ctx context.Context, eng *engine.Engine, actualPort int, cance
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 	})
+	mux.HandleFunc("/api/pull-latest", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		rCtx, rCancel := context.WithTimeout(ctx, 12*time.Second)
+		defer rCancel()
+		ing, err := eng.PullLatestMatch(rCtx)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":           true,
+			"gameId":       ing.GameID,
+			"queueName":    ing.QueueName,
+			"playerCount":  len(ing.Players),
+			"matchOutcome": ing.MatchOutcome,
+			"damage":       eng.Damage().Snapshot(),
+		})
+	})
 	mux.HandleFunc("/api/elevate", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
@@ -808,7 +829,7 @@ func main() {
 	var err error
 	maxBindTries := 1
 	if *flagRelaunch {
-		maxBindTries = 12
+		maxBindTries = 25
 	}
 	for i := 0; i < maxBindTries; i++ {
 		ln, err = net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", *flagPort))

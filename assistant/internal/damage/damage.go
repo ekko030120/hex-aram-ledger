@@ -1129,7 +1129,7 @@ func (e *Engine) ApplyMatchIngest(ing cloud.MatchIngestPayload) (*RoundResult, e
 			e.adoptRosterFromIngestLocked(ing)
 			e.rosterSource = "lcu"
 		}
-	} else if !e.isDemo && len(ing.Players) >= 2 && (len(e.players) < 2 || (e.rosterSource != "lcu" && isDefaultSlotRoster(e.players))) {
+	} else if !e.isDemo && len(ing.Players) >= 2 && (len(e.players) < 2 || isDefaultSlotRoster(e.players) || (e.rosterSource == "lcu" && !rosterOverlapsIngest(e.players, ing.Players))) {
 		e.adoptRosterFromIngestLocked(ing)
 		if ing.Source == "lcu" {
 			e.rosterSource = "lcu"
@@ -1393,6 +1393,9 @@ func isDefaultSlotRoster(players []Player) bool {
 }
 
 func (e *Engine) adoptRosterFromIngestLocked(ing cloud.MatchIngestPayload) {
+	for _, oldP := range e.players {
+		e.rememberFactorLocked(oldP)
+	}
 	players := make([]Player, 0, len(ing.Players))
 	for i, ip := range ing.Players {
 		name := strings.TrimSpace(ip.SummonerName)
@@ -1441,6 +1444,8 @@ func (e *Engine) adoptRosterFromIngestLocked(ing cloud.MatchIngestPayload) {
 		}
 	}
 	e.players = players
+	e.groupsLocked = false
+	e.activeVote = nil
 	if len(players) > 5 || ing.MatchOutcome == "custom" {
 		e.mode = ModeCustom10
 	} else if e.mode == ModeCustom10 {

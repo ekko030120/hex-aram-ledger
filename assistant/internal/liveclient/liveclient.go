@@ -171,8 +171,9 @@ func activePlayerDisplayName(ap ActivePlayer) string {
 }
 
 func mapDisplayName(gd LiveGameData) string {
-	if gd.MapNumber == 12 || strings.EqualFold(gd.GameMode, "ARAM") || strings.EqualFold(gd.GameMode, "KIWI") {
-		if strings.EqualFold(gd.GameMode, "KIWI") {
+	upperMode := strings.ToUpper(strings.TrimSpace(gd.GameMode))
+	if gd.MapNumber == 12 || upperMode == "ARAM" || strings.Contains(upperMode, "KIWI") {
+		if strings.Contains(upperMode, "KIWI") {
 			return "嚎哭深渊 · 海克斯大乱斗"
 		}
 		return "嚎哭深渊 · 极地大乱斗"
@@ -303,11 +304,12 @@ func BuildTelemetry(
 				})
 			}
 		case "FirstBlood":
-			who := strings.TrimSpace(ev.Recipient)
-			if who == "" {
-				who = strings.TrimSpace(ev.KillerName)
+			rawWho := strings.TrimSpace(ev.Recipient)
+			if rawWho == "" {
+				rawWho = strings.TrimSpace(ev.KillerName)
 			}
-			if who != "" {
+			if rawWho != "" {
+				who := formatEventActor(rawWho)
 				notable = append(notable, cloud.LiveTelemetryEvent{
 					EventName:    ev.EventName,
 					EventTimeSec: evSec,
@@ -317,11 +319,12 @@ func BuildTelemetry(
 				})
 			}
 		case "Ace":
+			acer := formatEventActor(ev.Acer)
 			notable = append(notable, cloud.LiveTelemetryEvent{
 				EventName:    ev.EventName,
 				EventTimeSec: evSec,
-				KillerName:   ev.Acer,
-				Summary:      fmt.Sprintf("团灭 (Ace) · %s (%s)", ev.Acer, formatMMSS(ev.EventTime)),
+				KillerName:   acer,
+				Summary:      fmt.Sprintf("团灭 (Ace) · %s (%s)", acer, formatMMSS(ev.EventTime)),
 			})
 		case "TurretKilled":
 			actor := formatEventActor(ev.KillerName)

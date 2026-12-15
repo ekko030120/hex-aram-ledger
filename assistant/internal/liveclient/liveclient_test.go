@@ -218,3 +218,29 @@ func TestFetchAllGameDataRealTencentKiwiPayloadWithResourceTypeString(t *testing
 		t.Fatalf("expected humanized Minion turret kill event, got %+v", tel.RecentEvents)
 	}
 }
+
+func TestBuildTelemetryKiwiJadeAndEventActorHumanization(t *testing.T) {
+	data := &AllGameData{
+		ActivePlayer: ActivePlayer{RiotID: "甲#1001", RiotIDGameName: "甲", RiotIDTagLine: "1001"},
+		GameData:     LiveGameData{GameMode: "KIWI_JADE", GameTime: 185, MapNumber: 12, MapName: "Map12"},
+		AllPlayers: []LivePlayer{
+			{RiotID: "甲#1001", RiotIDGameName: "甲", RiotIDTagLine: "1001", ChampionName: "杰斯", Team: "ORDER", Level: 8},
+		},
+		Events: LiveEventsWrapper{
+			Events: []LiveEvent{
+				{EventID: 1, EventName: "FirstBlood", EventTime: 65, Recipient: "Turret_OrderTurretShrine_A"},
+				{EventID: 2, EventName: "Ace", EventTime: 180, Acer: "Minion_T100L0S01N0001"},
+			},
+		},
+	}
+	tel := BuildTelemetry(data, nil, false, "甲")
+	if tel.MapName != "嚎哭深渊 · 海克斯大乱斗" {
+		t.Fatalf("expected KIWI_JADE map name to resolve to 海克斯大乱斗, got %q", tel.MapName)
+	}
+	if len(tel.RecentEvents) != 2 {
+		t.Fatalf("expected 2 notable events, got %+v", tel.RecentEvents)
+	}
+	if tel.RecentEvents[0].KillerName != "防御塔" || tel.RecentEvents[1].KillerName != "小兵" {
+		t.Fatalf("expected FirstBlood/Ace entity actors humanized, got %+v", tel.RecentEvents)
+	}
+}
