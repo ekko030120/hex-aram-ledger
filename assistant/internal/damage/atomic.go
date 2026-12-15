@@ -2,14 +2,18 @@ package damage
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
-// AtomicWriteFile writes data to a temporary file in the same directory, flushes to disk,
+// atomicRenameMu serializes in-process MoveFileExW replacements so two goroutines updating the
+// same file never collide with Windows NTFS ERROR_ACCESS_DENIED during concurrent rename.
+var atomicRenameMu sync.Mutex
+
+// AtomicWriteFile writes data to a uniquely named temporary file in the same directory, flushes to disk,
 // and atomically renames it over path so crashes or power loss never leave a truncated JSON file.
 func AtomicWriteFile(path string, data []byte, perm os.FileMode) error {
 	if strings.TrimSpace(path) == "" {
@@ -19,11 +23,11 @@ func AtomicWriteFile(path string, data []byte, perm os.FileMode) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	tmp := fmt.Sprintf("%s.%d.tmp", path, time.Now().UnixNano())
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
+	f, err := os.CreateTemp(dir, filepath.Base(path)+".*.tmp")
 	if err != nil {
 		return err
 	}
+	tmp := f.Name()
 	if _, err := f.Write(data); err != nil {
 		_ = f.Close()
 		_ = os.Remove(tmp)
@@ -38,11 +42,23 @@ func AtomicWriteFile(path string, data []byte, perm os.FileMode) error {
 		_ = os.Remove(tmp)
 		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return err
+	if perm != 0 && perm != 0o600 {
+		_ = os.Chmod(tmp, perm)
 	}
-	return nil
+	atomicRenameMu.Lock()
+	var renameErr error
+	for attempt := 0; attempt < 5; attempt++ {
+		renameErr = os.Rename(tmp, path)
+		if renameErr == nil {
+			atomicRenameMu.Unlock()
+			return nil
+		}
+		// Transient Windows Defender / Search Indexer read handles clear within milliseconds.
+		time.Sleep(time.Duration(15*(attempt+1)) * time.Millisecond)
+	}
+	atomicRenameMu.Unlock()
+	_ = os.Remove(tmp)
+	return renameErr
 }
 
 type sharedRemarksFile struct {

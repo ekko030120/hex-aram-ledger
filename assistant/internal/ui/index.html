@@ -2497,7 +2497,7 @@
       </div>
 
       <!-- 3. Demo & Manual Roster -->
-      <div class="side-sec">
+      <div class="side-sec" id="demoManualSection">
         <div class="side-sec-title"><span>快速体验示例 / 手动名单</span></div>
         <div class="btn-row">
           <button type="button" class="btn btn-sm" onclick="loadDemo('5p')">5人 212</button>
@@ -2509,7 +2509,7 @@
         </div>
         <textarea id="manualRosterInput" rows="4" placeholder="手动输入召唤师名单（每行一位，第 1 行为房主）"></textarea>
         <div class="btn-row">
-          <button type="button" class="btn btn-sm" onclick="applyManualRoster()">应用手动名单</button>
+          <button type="button" class="btn btn-sm" id="applyManualRosterBtn" onclick="applyManualRoster()">应用手动名单</button>
         </div>
       </div>
 
@@ -2544,8 +2544,8 @@
           <input type="password" id="cloudPinInput" placeholder="房间口令(可选)" />
         </div>
         <div class="btn-row">
-          <button type="button" class="btn btn-primary btn-sm" onclick="bindCloudRoom()">连接同步</button>
-          <button type="button" class="btn btn-sm" onclick="repushLast()">补推最近战绩</button>
+          <button type="button" class="btn btn-primary btn-sm" id="cloudBindBtn" onclick="bindCloudRoom()">连接同步</button>
+          <button type="button" class="btn btn-sm" id="cloudRepushBtn" onclick="repushLast()">补推最近战绩</button>
           <button type="button" class="btn btn-danger btn-sm" id="unbindCloudBtn" onclick="unbindCloudRoom()" style="display:none;">断开云端同步</button>
         </div>
         <label class="update-opt-row" style="padding-top:6px;border-top:1px dashed var(--border);">
@@ -2728,7 +2728,10 @@
       deleteRoundArmed: false,
       deleteRoundTimer: null,
       lastActiveRoundId: '',
+      pendingSelectRoundId: '',
+      selectRoundSeq: 0,
       activeAccountId: '',
+      lastDamageAccountId: '',
       activeSummonerPuuid: '',
       activeAccountMode: '',
       offlineArchiveArmed: false,
@@ -2908,6 +2911,7 @@
         state.swapSourceId = null;
         state.editingPlayerId = null;
         state.renamingPlayerId = null;
+        state.pendingSelectRoundId = '';
         state.resetArmed = false;
         clearTimeout(state.resetConfirmTimer);
         state.tableSwitchArmed = false;
@@ -2919,6 +2923,9 @@
         resetDeleteRoundArmed();
         closeRoundHookForm();
         closeHookForm();
+        closeRemarkModal();
+        closeSettleModal();
+        closeFactorDrawer();
         clearBackdropCache();
 
         const roomInput = document.getElementById('cloudRoomInput');
@@ -2934,11 +2941,13 @@
           manualTa.value = '';
         }
 
-        // Sync knownRealRoundIds immediately so switching to another account with prior games
-        // never triggers a false "new game settled" toast or auto-switches tabs.
-        if (nextDamage && !nextDamage.isDemo) {
+        // Only sync knownRealRoundIds when nextDamage ALREADY belongs to the new account!
+        // If nextDamage is null or still from the previous account (Promise.all straddling a switch),
+        // leave lastDamageAccountId untouched so the next damage snapshot cleanly resyncs without a false toast.
+        if (nextDamage && !nextDamage.isDemo && (!nextAccId || !nextDamage.accountId || nextDamage.accountId === nextAccId)) {
           state.knownRealRoundIds = new Set((nextDamage.history || []).map(r => r.id));
           state.hasSeenRealState = true;
+          if (nextDamage.accountId) state.lastDamageAccountId = nextDamage.accountId;
         }
         if (document.getElementById('recentMatchesModal')?.classList.contains('open')) {
           if (nextSys?.lcuStatus === 'connected') {
@@ -2951,9 +2960,16 @@
           loadArchive(false);
         }
       } else if (modeChanged && nextMode === 'offline_checkout') {
+        state.recentMatchesData = null;
+        state.editingPlayerId = null;
+        state.renamingPlayerId = null;
         clearBackdropCache();
         closeRoundHookForm();
         closeHookForm();
+        closeRemarkModal();
+        closeSettleModal();
+        closeFactorDrawer();
+        closeRecentMatchesModal();
         resetDeleteRoundArmed();
       }
       return accountSwitched;
@@ -3205,10 +3221,11 @@
       const exitBtn = document.getElementById('exitDemoBtn');
       if (exitBtn) exitBtn.style.display = dmg?.isDemo ? 'inline-flex' : 'none';
 
-      // Overnight ledger prompt (yesterday's rounds detected on startup)
+      // Overnight ledger prompt (yesterday's rounds detected on startup; suppressed in read-only offline checkout)
+      const readOnly = isReadOnlyCheckout();
       const overnightStrip = document.getElementById('overnightStrip');
       if (overnightStrip) {
-        const ov = (!dmg?.isDemo && dmg?.overnightLedger) ? dmg.overnightLedger : null;
+        const ov = (!readOnly && !dmg?.isDemo && dmg?.overnightLedger) ? dmg.overnightLedger : null;
         overnightStrip.classList.toggle('show', Boolean(ov));
         if (ov) {
           const dtLbl = ov.dateLabel || ov.sessionDate || '昨日';
@@ -3224,7 +3241,7 @@
       // Same-day table-switch prompt (different crew or long break while an earlier table is open)
       const tsStrip = document.getElementById('tableSwitchStrip');
       if (tsStrip) {
-        const ts = (!dmg?.isDemo && !dmg?.overnightLedger && dmg?.tableSwitch) ? dmg.tableSwitch : null;
+        const ts = (!readOnly && !dmg?.isDemo && !dmg?.overnightLedger && dmg?.tableSwitch) ? dmg.tableSwitch : null;
         tsStrip.classList.toggle('show', Boolean(ts));
         if (ts) {
           const rangePart = ts.prevTimeRange ? `（${ts.prevTimeRange}）` : '';
@@ -3331,7 +3348,7 @@
       uac.classList.remove('show');
       let showManageDot = false;
 
-      if (sys?.lcuStatus === 'connected') {
+      if (sys?.lcuStatus === 'connected' && sys?.account?.mode !== 'offline_checkout') {
         pill.classList.add('ok');
         const me = sys.summoner?.name ? `${sys.summoner.name} · ` : '';
         txt.textContent = me + formatPhasePillLabel(sys, count);
@@ -3495,8 +3512,10 @@
         });
       }
 
+      const readOnly = isReadOnlyCheckout();
       document.querySelectorAll('#pane0 .mode-pill[data-mode]').forEach(btn => {
         btn.classList.toggle('active', btn.dataset.mode === dmg.mode);
+        btn.disabled = readOnly;
       });
       // 212 needs 5 people and 2+2 four: with fewer, everybody plays for themselves automatically.
       const playMode = dmg.effectiveMode || dmg.mode;
@@ -3626,7 +3645,27 @@
         const isLcuEmpty = dmg.rosterSource === 'lcu' && !dmg.isDemo && !dmg.placeholder && allPlayers.length === 0;
         const histCount = (dmg.history || []).length;
 
-        if (isLcuSolo) {
+        if (readOnly) {
+          container.className = '';
+          const who = state.sys?.account?.name ? `「${state.sys.account.name}」` : '当前账号';
+          setHTML(container, `
+            <div class="solo-lobby-card">
+              <div class="solo-lobby-head">
+                <div>
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:15px;font-weight:700;">
+                    <span>${esc(who)} · 离线结账只读视图</span>
+                    <span class="crew-badge solo">离线结账</span>
+                  </div>
+                  <div class="sub-tag" style="margin-top:4px;">英雄联盟客户端已关闭，实时大厅与 HUD 已清空；保留今晚 ${histCount} 局账本供散场算账（只读）。重新登录任意账号后将瞬间切换，或点击上方「归档并退出」/「退出离线结账」。</div>
+                </div>
+                <div class="btn-row">
+                  ${histCount > 0 ? `<button type="button" class="btn btn-primary btn-sm" onclick="switchTab(1)">查看本局结算 (${histCount}局)</button>` : ''}
+                  ${histCount > 0 ? `<button type="button" class="btn btn-sm" onclick="switchTab(2)">查看总榜与结清</button>` : ''}
+                </div>
+              </div>
+            </div>
+          `);
+        } else if (isLcuSolo) {
           container.className = '';
           const soloRow = renderPlayerRowHtml(activePlayers[0], false, false);
           const autoSoloOn = Boolean(state.sys?.autoRecordSolo);
@@ -3745,7 +3784,9 @@
         }
       }
       const addWrap = document.getElementById('addPlayerWrap');
-      if (addWrap) addWrap.style.display = allPlayers.length >= 10 ? 'none' : 'inline-flex';
+      if (addWrap) addWrap.style.display = (readOnly || allPlayers.length >= 10) ? 'none' : 'inline-flex';
+      const jumpHooksBtnMatch = document.getElementById('jumpHooksBtn');
+      if (jumpHooksBtnMatch) jumpHooksBtnMatch.disabled = readOnly;
 
       // Render Side Hooks ("把挂") list
       renderHooksSection(dmg, pMap, activePlayers);
@@ -3755,10 +3796,11 @@
       const panel = document.getElementById('hooksPanel');
       const listWrap = document.getElementById('hooksListWrap');
       if (!listWrap) return;
+      const readOnly = isReadOnlyCheckout();
       const hooks = dmg.hooks || [];
       const isLcuUnder2 = dmg.rosterSource === 'lcu' && !dmg.isDemo && !dmg.placeholder && activePlayers.length < 2;
       if (panel) {
-        panel.style.display = (isLcuUnder2 && hooks.length === 0) ? 'none' : '';
+        panel.style.display = (readOnly || (isLcuUnder2 && hooks.length === 0)) ? 'none' : '';
       }
       const reapplyBtn = document.getElementById('reapplyHooksRoundBtn');
       if (reapplyBtn) {
@@ -4936,13 +4978,28 @@
       document.getElementById('hudStateTag').textContent = sys.hudVisible ? '已开启置顶' : '未开启';
       document.getElementById('hudToggleBtn').textContent = sys.hudVisible ? '隐藏置顶 HUD' : '开启置顶 HUD';
 
+      const readOnly = isReadOnlyCheckout();
+      const demoManualSec = document.getElementById('demoManualSection');
+      if (demoManualSec) {
+        demoManualSec.querySelectorAll('button, textarea').forEach(el => {
+          if (el.id !== 'exitDemoBtn') el.disabled = readOnly;
+        });
+      }
+      const cloudBindBtn = document.getElementById('cloudBindBtn');
+      if (cloudBindBtn) cloudBindBtn.disabled = readOnly;
+      const cloudRepushBtn = document.getElementById('cloudRepushBtn');
+      if (cloudRepushBtn) cloudRepushBtn.disabled = readOnly;
+
       const csTag = document.getElementById('cloudStateTag');
       const unbindBtn = document.getElementById('unbindCloudBtn');
-      const hasCloudBinding = Boolean(sys.roomCode || sys.cloudStatus === 'connected' || sys.cloudStatus === 'error');
+      const hasCloudBinding = !readOnly && Boolean(sys.roomCode || sys.cloudStatus === 'connected' || sys.cloudStatus === 'error');
       if (unbindBtn) {
         unbindBtn.style.display = hasCloudBinding ? 'inline-flex' : 'none';
       }
-      if (sys.cloudStatus === 'connected' && sys.roomCode) {
+      if (readOnly) {
+        csTag.textContent = '离线结账（已暂停）';
+        csTag.style.color = 'var(--warn)';
+      } else if (sys.cloudStatus === 'connected' && sys.roomCode) {
         csTag.textContent = `已连 ${sys.roomCode}`;
         csTag.style.color = 'var(--ok)';
       } else if (sys.cloudStatus === 'error') {
@@ -6189,12 +6246,20 @@
       if (!roundId) return;
       resetDeleteRoundArmed();
       closeRoundHookForm();
+      state.pendingSelectRoundId = roundId;
+      const myReq = ++state.selectRoundSeq;
       try {
-        state.damage = await postJSON('/api/damage/select-round', { roundId });
+        const nextDamage = await postJSON('/api/damage/select-round', { roundId });
+        if (myReq !== state.selectRoundSeq) return;
+        state.pendingSelectRoundId = '';
+        state.damage = nextDamage;
         state.lastActiveRoundId = state.damage?.activeRound?.id || roundId;
         if (switchToSettle) switchTab(1);
         renderAll();
-      } catch (e) { showToast(e.message); }
+      } catch (e) {
+        if (myReq === state.selectRoundSeq) state.pendingSelectRoundId = '';
+        showToast(e.message);
+      }
     }
 
     async function inspectRound(roundId) {
@@ -6202,14 +6267,14 @@
     }
 
     function onRoundSwitcherChange(roundId) {
-      if (!roundId || roundId === state.damage?.activeRound?.id) return;
+      if (!roundId || roundId === (state.pendingSelectRoundId || state.damage?.activeRound?.id)) return;
       selectSettlementRound(roundId, false);
     }
 
     function stepActiveRound(delta) {
       const hist = state.damage?.history || [];
       if (hist.length < 2) return;
-      const curId = state.damage?.activeRound?.id || '';
+      const curId = state.pendingSelectRoundId || state.damage?.activeRound?.id || '';
       const idx = hist.findIndex(r => r.id === curId);
       if (idx < 0) return;
       const nextIdx = idx + delta;
@@ -6224,6 +6289,7 @@
         if (res.damage) {
           handleAccountContextChange(res.status || state.sys, res.damage);
           state.damage = res.damage;
+          if (res.damage.accountId) state.lastDamageAccountId = res.damage.accountId;
           syncKnownRoundFromDamage(res.damage);
         }
         renderAll();
@@ -6258,6 +6324,8 @@
       try {
         const nextDmg = await postJSON('/api/damage/reset-tonight', {});
         state.damage = nextDmg;
+        if (nextDmg?.accountId) state.lastDamageAccountId = nextDmg.accountId;
+        syncKnownRoundFromDamage(nextDmg);
         await refreshData({ force: true, damage: true });
         showToast('已归档该账号今晚账本，并切换至离线手动工作区');
       } catch (e) { showToast(e.message); }
@@ -6268,14 +6336,14 @@
       if (!state.resetArmed) {
         state.resetArmed = true;
         if (btn) {
-          btn.textContent = '再点一次：存档并开始新的一晚';
+          btn.textContent = isReadOnlyCheckout() ? '再点一次：归档并退出离线结账' : '再点一次：存档并开始新的一晚';
           btn.classList.add('btn-danger');
         }
         clearTimeout(state.resetConfirmTimer);
         state.resetConfirmTimer = setTimeout(() => {
           state.resetArmed = false;
           if (btn) {
-            btn.textContent = '结束今晚 · 存档';
+            btn.textContent = isReadOnlyCheckout() ? '归档并退出离线结账' : '结束今晚 · 存档';
             btn.classList.remove('btn-danger');
           }
         }, 3200);
@@ -6290,6 +6358,7 @@
       try {
         const wasOfflineCo = isReadOnlyCheckout();
         state.damage = await postJSON('/api/damage/reset-tonight', {});
+        if (state.damage?.accountId) state.lastDamageAccountId = state.damage.accountId;
         syncKnownRoundFromDamage(state.damage);
         if (wasOfflineCo) {
           await refreshData({ force: true, damage: true });
@@ -6580,6 +6649,7 @@
         if (stripText && !dismissed) {
           const titlePart = n.title ? `<strong>${esc(n.title)}</strong>` : '';
           const bodyPart = n.body ? `<span style="color:var(--text-sec);margin-left:${n.title ? '8px' : '0'};">${esc(n.body)}</span>` : '';
+          stripText.title = [n.title, n.body].filter(Boolean).join(' — ');
           setHTML(stripText, `${titlePart}${bodyPart}`);
         }
         if (drawerCard) drawerCard.style.display = 'none';
@@ -6953,9 +7023,14 @@
           if (handleAccountContextChange(state.sys, nextDamage)) {
             accountSwitchedNow = true;
           }
+          const nextDmgAccId = nextDamage.accountId || '';
+          const damageAccountSwitched = Boolean(
+            nextDmgAccId && state.lastDamageAccountId && nextDmgAccId !== state.lastDamageAccountId
+          );
+          if (nextDmgAccId) state.lastDamageAccountId = nextDmgAccId;
           const hist = nextDamage.history || [];
           const latest = hist.length > 0 ? hist[hist.length - 1] : null;
-          if (!state.initialLoaded || accountSwitchedNow) {
+          if (!state.initialLoaded || accountSwitchedNow || damageAccountSwitched) {
             state.initialLoaded = true;
             if (!nextDamage.isDemo) {
               state.hasSeenRealState = true;

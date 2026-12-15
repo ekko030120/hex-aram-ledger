@@ -228,6 +228,7 @@ type Engine struct {
 	localLevel            int
 
 	// Per-PUUID account isolation & three-state workspace context
+	accountMu          sync.Mutex
 	migrationMu        sync.Mutex
 	accountMode        string
 	activeAccountID    string
@@ -373,20 +374,28 @@ func New(opts Options) *Engine {
 		AccountID:       ManualAccountID,
 		LCUEmptyDefault: false,
 	})
-	if mb, ok := e.readAccountCloudBinding(ManualAccountID); ok && mb.RoomCode != "" {
+	if strings.TrimSpace(opts.InitialServer) != "" {
+		e.cfg.ServerURL = protocol.NormalizeServerURL(opts.InitialServer)
+	}
+	if code := protocol.NormalizeRoomCode(opts.InitialRoom); code != "" {
+		e.cfg.RoomCode = code
+		e.cfg.Pin = strings.TrimSpace(opts.InitialPin)
+		// Explicit CLI --room / --uri launch carries a one-shot handoff intent so the first real LOL
+		// account that connects inherits this room without polluting _manual/cloud_binding.json.
+		e.pendingSessionBind = &AccountCloudBinding{
+			ServerURL: e.cfg.ServerURL,
+			RoomCode:  code,
+			Pin:       e.cfg.Pin,
+			Force:     true,
+		}
+	} else if mb, ok := e.readAccountCloudBinding(ManualAccountID); ok && mb.RoomCode != "" {
 		e.cfg.RoomCode = mb.RoomCode
 		e.cfg.Pin = mb.Pin
 		if mb.ServerURL != "" {
 			e.cfg.ServerURL = mb.ServerURL
 		}
 	}
-	if strings.TrimSpace(opts.InitialServer) != "" {
-		e.cfg.ServerURL = protocol.NormalizeServerURL(opts.InitialServer)
-	}
-	if code := protocol.NormalizeRoomCode(opts.InitialRoom); code != "" {
-		e.cfg.RoomCode = code
-	}
-	if strings.TrimSpace(opts.InitialPin) != "" {
+	if strings.TrimSpace(opts.InitialPin) != "" && e.cfg.Pin == "" {
 		e.cfg.Pin = strings.TrimSpace(opts.InitialPin)
 	}
 	e.upd = updater.New(updater.Options{
@@ -632,6 +641,8 @@ func (e *Engine) syncHUD() {
 	}
 	if e.accountMode == AccountModeOfflineCheckout {
 		// On LOL disconnect, immediately clear in-game HUD while main window keeps read-only checkout view.
+		st.RoomCode = ""
+		st.OfflineCheckout = true
 		st.WinnerSummary = ""
 		st.BannedAlert = ""
 		st.Live = nil
@@ -814,6 +825,7 @@ func (e *Engine) BindRoom(ctx context.Context, serverURL, roomInput, pin string,
 				ServerURL: curSrv,
 				RoomCode:  curCode,
 				Pin:       curPin,
+				Force:     false,
 			}
 		} else {
 			e.pendingSessionBind = nil
@@ -1401,8 +1413,27 @@ func (e *Engine) ApplyURI(ctx context.Context, rawURI string) error {
 		e.addLog("warn", fmt.Sprintf("无效的 hexaram:// 链接: %v", err))
 		return err
 	}
+	// If currently holding a disconnected account's read-only checkout view, leave checkout first so
+	// clicking hexaram://connect never mutates the disconnected account's cloud binding.
+	if e.IsOfflineCheckoutReadOnly() {
+		e.ExitOfflineCheckout()
+	}
 	e.addLog("info", fmt.Sprintf("收到一键协议拉起：房号 %s (%s)", params.RoomCode, params.Server))
-	return e.BindRoom(ctx, params.Server, params.RoomCode, params.Pin, nil)
+	if err := e.BindRoom(ctx, params.Server, params.RoomCode, params.Pin, nil); err != nil {
+		return err
+	}
+	// When invoked via hexaram://connect BEFORE launching LOL, hand off once to the first real account.
+	e.mu.Lock()
+	if e.activeAccountID == ManualAccountID && e.cfg.RoomCode != "" {
+		e.pendingSessionBind = &AccountCloudBinding{
+			ServerURL: e.cfg.ServerURL,
+			RoomCode:  e.cfg.RoomCode,
+			Pin:       e.cfg.Pin,
+			Force:     true,
+		}
+	}
+	e.mu.Unlock()
+	return nil
 }
 
 // RunDemoSimulation executes an end-to-end simulation:
@@ -1482,18 +1513,15 @@ func (e *Engine) Run(ctx context.Context) {
 		go e.runUpdateLoop(ctx)
 	}
 
-	// Initial room verify if saved
+	// Initial room verify for cold-start _manual workspace (scoped strictly to ManualAccountID so
+	// a concurrent LCU login to a real account is never overwritten by _manual's saved binding).
 	e.mu.RLock()
 	initCode := e.cfg.RoomCode
 	initSrv := e.cfg.ServerURL
 	initPin := e.cfg.Pin
 	e.mu.RUnlock()
 	if initCode != "" {
-		go func() {
-			vCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-			defer cancel()
-			_ = e.BindRoom(vCtx, initSrv, initCode, initPin, nil)
-		}()
+		go e.verifyBoundRoomForAccount(ManualAccountID, initSrv, initCode, initPin)
 	}
 
 	// Start Live Client Data API (127.0.0.1:2999) poller in parallel
@@ -1693,11 +1721,18 @@ func (e *Engine) runConnectedLCUSession(ctx context.Context, creds lcu.Credentia
 }
 
 func (e *Engine) resetLCUSessionState() {
+	e.accountMu.Lock()
+	defer e.accountMu.Unlock()
+
 	e.mu.Lock()
 	prevAccountMode := e.accountMode
 	prevAccountID := e.activeAccountID
 	prevAccountName := e.accountName
+	wasConnected := e.lcuStatus == lcu.StatusConnected
 	e.lcuClient = nil
+	e.lcuStatus = lcu.StatusClientNotRunning
+	e.lcuPort = 0
+	e.lcuSource = ""
 	e.wsConnected = false
 	e.localPUUID = ""
 	e.localSummonerID = 0
@@ -1756,8 +1791,13 @@ func (e *Engine) resetLCUSessionState() {
 			}
 			e.addLog("info", fmt.Sprintf("客户端已关闭：保留「%s」今晚 %d 局只读离线结账视图，重新登录新号后将自动切换", disp, len(dsnap.History)))
 		} else {
-			e.switchToManualWorkspace()
+			e.switchToManualWorkspaceLocked()
+			if wasConnected {
+				e.addLog("warn", "英雄联盟客户端已断开，等待重新连接...")
+			}
 		}
+	} else if wasConnected {
+		e.addLog("warn", "英雄联盟客户端已断开，等待重新连接...")
 	}
 }
 

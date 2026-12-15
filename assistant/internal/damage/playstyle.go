@@ -296,6 +296,135 @@ func (e *Engine) backfillSettledIdentityLocked() {
 	}
 }
 
+// syncHistoryRemarksLocked reconciles tonight's settled rounds against the machine-local
+// authoritative remarks.json when an account's session loads from disk, so remarks added, edited,
+// or deleted while logged into another alt stay consistent across tonight's leaderboard and ledger
+// without splitting the same friend into two rows or collapsing two players in the same round.
+func (e *Engine) syncHistoryRemarksLocked() {
+	if e.remarksPath == "" || !e.sharedRemarksLoaded || len(e.history) == 0 {
+		return
+	}
+	resolveTarget := func(sp SettledPlayer) (string, bool) {
+		pu := lcu.CleanPUUID(sp.PUUID)
+		if pu == "" && isLikelyPUUID(sp.PlayerID) {
+			pu = lcu.CleanPUUID(sp.PlayerID)
+		}
+		if pu == "" {
+			return "", false
+		}
+		// Authoritative lookup using strong keys only (remarks.json).
+		for _, k := range []string{"puuid:" + pu, "id:" + pu} {
+			if alias := strings.TrimSpace(e.aliasMemory[k]); alias != "" {
+				return alias, true
+			}
+		}
+		if g := strings.TrimSpace(sp.GameName); g != "" {
+			return g, true
+		}
+		return "", false
+	}
+
+	for hi := range e.history {
+		r := &e.history[hi]
+		// Collect all distinct participants in this round and compute their collision-free target names.
+		desiredByPID := make(map[string]string)
+		nameOwners := make(map[string]string) // lower(name) -> owner playerId
+		consider := func(sp SettledPlayer) {
+			if sp.PlayerID == "" {
+				return
+			}
+			if _, done := desiredByPID[sp.PlayerID]; done {
+				return
+			}
+			cand := strings.TrimSpace(sp.Name)
+			if target, ok := resolveTarget(sp); ok && target != "" {
+				cand = target
+			}
+			low := strings.ToLower(cand)
+			if owner, taken := nameOwners[low]; taken && owner != sp.PlayerID {
+				// Avoid collapsing two distinct players in the same round onto the same display name.
+				cand = strings.TrimSpace(sp.Name)
+				low = strings.ToLower(cand)
+			}
+			desiredByPID[sp.PlayerID] = cand
+			if low != "" {
+				nameOwners[low] = sp.PlayerID
+			}
+		}
+		for _, sp := range roundPlayersOf(*r) {
+			consider(sp)
+		}
+		for _, sp := range r.ExcludedPlayers {
+			consider(sp)
+		}
+
+		renamed := make(map[string]string)
+		for gi := range r.Groups {
+			for pi := range r.Groups[gi].Players {
+				sp := &r.Groups[gi].Players[pi]
+				if want, ok := desiredByPID[sp.PlayerID]; ok && want != "" && sp.Name != want {
+					sp.Name = want
+					renamed[sp.PlayerID] = want
+					if r.Mode == ModeSolo && len(r.Groups[gi].Players) == 1 {
+						r.Groups[gi].Label = want
+					}
+				}
+			}
+		}
+		for si := range r.SoloRanking {
+			sp := &r.SoloRanking[si].Player
+			if want, ok := renamed[sp.PlayerID]; ok {
+				sp.Name = want
+			}
+		}
+		for oi := range r.OutsidePlayers {
+			sp := &r.OutsidePlayers[oi]
+			if want, ok := desiredByPID[sp.PlayerID]; ok && want != "" && sp.Name != want {
+				sp.Name = want
+				renamed[sp.PlayerID] = want
+			}
+		}
+		for ei := range r.ExcludedPlayers {
+			sp := &r.ExcludedPlayers[ei]
+			if want, ok := desiredByPID[sp.PlayerID]; ok && want != "" && sp.Name != want {
+				oldName := sp.Name
+				sp.Name = want
+				for eni, en := range r.ExcludedNames {
+					if strings.EqualFold(strings.TrimSpace(en), strings.TrimSpace(oldName)) {
+						r.ExcludedNames[eni] = want
+					}
+				}
+			}
+		}
+		if len(renamed) == 0 {
+			continue
+		}
+		for hki := range r.HookResults {
+			hk := &r.HookResults[hki]
+			if n, ok := renamed[hk.PlayerAID]; ok {
+				hk.PlayerAName = n
+			}
+			if n, ok := renamed[hk.PlayerBID]; ok {
+				hk.PlayerBName = n
+			}
+			if n, ok := renamed[hk.WinnerID]; ok {
+				hk.WinnerName = n
+			}
+			hk.RuleSummary = BuildHookRuleSummary(hk.PlayerAName, hk.PlayerBName, hk.RatioA, hk.RatioB, hk.UsePersonalFactor)
+			hk.FormulaText = formatSettledHookFormula(*hk)
+		}
+		if !r.IsRemake && r.Mode == ModeSolo {
+			winners := make([]string, 0, 1)
+			for _, g := range r.Groups {
+				if g.IsWinner {
+					winners = append(winners, g.Label)
+				}
+			}
+			r.WinnerLabels = winners
+		}
+	}
+}
+
 // SetAccountRemark gives one game account a remark (备注), e.g. the friend's real nickname. It is
 // remembered for that account, shown instead of the game name everywhere (tonight's games included),
 // and every account carrying the same remark counts as the same person in the ledger and the stats,
@@ -333,6 +462,13 @@ func (e *Engine) SetAccountRemark(puuid, gameName, remark string) (string, error
 		for _, r := range e.history {
 			has, clash := false, false
 			for _, sp := range roundPlayersOf(r) {
+				if isAccount(sp.PUUID, sp.PlayerID, sp.GameName) {
+					has = true
+				} else if strings.EqualFold(strings.TrimSpace(sp.Name), clean) {
+					clash = true
+				}
+			}
+			for _, sp := range r.ExcludedPlayers {
 				if isAccount(sp.PUUID, sp.PlayerID, sp.GameName) {
 					has = true
 				} else if strings.EqualFold(strings.TrimSpace(sp.Name), clean) {

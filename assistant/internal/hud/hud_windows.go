@@ -35,6 +35,7 @@ type HUDState struct {
 	LCUStatus       string                      `json:"lcuStatus"`
 	Phase           string                      `json:"phase"`
 	MatchMode       string                      `json:"matchMode,omitempty"`
+	OfflineCheckout bool                        `json:"offlineCheckout,omitempty"`
 	LiveCloudPaused bool                        `json:"liveCloudPaused,omitempty"`
 	WinnerSummary   string                      `json:"winnerSummary,omitempty"`
 	BannedAlert     string                      `json:"bannedAlert,omitempty"`
@@ -899,6 +900,9 @@ func paintHUD(hwnd, hdc uintptr, st HUDState, dpi int32) {
 }
 
 func formatHUDBadge(st HUDState, liveVisible bool) (badge string, colorKind string) {
+	if st.OfflineCheckout {
+		return "离线结账", "gold"
+	}
 	if liveVisible && st.Live != nil {
 		if st.Live.Phase == "ChampSelect" {
 			if st.LiveCloudPaused {

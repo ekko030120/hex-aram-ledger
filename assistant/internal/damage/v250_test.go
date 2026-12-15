@@ -506,3 +506,218 @@ func TestV250_LosslessLegacyMigrationMixedAccountsCase(t *testing.T) {
 		t.Fatalf("legacy root damage_session.json must remain intact: %v", err)
 	}
 }
+
+func TestV250_MigrationSameRemarkAltCannotStealArchivedNightAndNoMemoryLeak(t *testing.T) {
+	dir := t.TempDir()
+	legacySess := filepath.Join(dir, "damage_session.json")
+	legacyArch := filepath.Join(dir, "damage_archive.json")
+	remarksPath := filepath.Join(dir, "remarks.json")
+
+	// Seed shared remarks where BOTH Account A and Account B carry the SAME user remark "老王"
+	if err := WriteSharedRemarksFile(remarksPath, map[string]string{
+		"puuid:puuid-a": "老王",
+		"puuid:puuid-b": "老王",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Build a legacy archive where Account A played Night 1 with Key="puuid:puuid-a", Name="老王"
+	rawArch := `{
+		"version": 1,
+		"nights": [
+			{
+				"id": "2026-12-14",
+				"date": "2026-12-14",
+				"rounds": 1,
+				"unit": "分",
+				"people": [
+					{"key": "puuid:puuid-a", "name": "老王", "games": 1, "wins": 1, "net": 100},
+					{"key": "puuid:puuid-f1", "name": "好友甲", "games": 1, "wins": 0, "net": -100}
+				]
+			}
+		]
+	}`
+	if err := AtomicWriteFile(legacyArch, []byte(rawArch), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Build a legacy session matching the exact real-world state:
+	// - history has 1 round played by Account A + Friend 1
+	// - players / factorMemory / knownCrew / excludedMemory ALSO contain Account B & Account B's buddies!
+	legacyEng := NewEngine(legacySess)
+	legacyEng.SyncLobbyMembers(&lcu.LobbySnapshot{
+		QueueID: 2400,
+		Members: []lcu.LobbyMember{
+			{PUUID: "puuid-a", GameName: "大号A", DisplayName: "大号A", IsLeader: true},
+			{PUUID: "puuid-f1", GameName: "好友甲", DisplayName: "好友甲"},
+		},
+	})
+	if _, err := legacyEng.ApplyMatchIngest(cloud.MatchIngestPayload{
+		Source:    "lcu",
+		GameID:    "ONLY_A_ROUND",
+		QueueName: "海克斯大乱斗",
+		Players: []cloud.MatchIngestPlayer{
+			{PUUID: "puuid-a", SummonerName: "大号A", Damage: 45000},
+			{PUUID: "puuid-f1", SummonerName: "好友甲", Damage: 35000},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Now Account B enters lobby and configures factor/crew/exclusion for Account B's circle
+	legacyEng.SyncLobbyMembers(&lcu.LobbySnapshot{
+		QueueID: 2400,
+		Members: []lcu.LobbyMember{
+			{PUUID: "puuid-b", GameName: "小号B", DisplayName: "小号B", IsLeader: true},
+			{PUUID: "puuid-b-mate", GameName: "小号队友", DisplayName: "小号队友"},
+			{PUUID: "puuid-b-stranger", GameName: "小号路人", DisplayName: "小号路人"},
+		},
+	})
+	if err := legacyEng.SetPlayerExcluded("puuid-b-stranger", true); err != nil {
+		t.Fatal(err)
+	}
+	legacyEng.AddKnownCrew("puuid-b-mate", "小号队友", "manual")
+	legacyEng.mu.Lock()
+	legacyEng.factorMemory["puuid:puuid-b-mate"] = 250
+	legacyEng.hooks = append(legacyEng.hooks, SideHook{
+		ID: "hk_b", PlayerAID: "puuid-b", PlayerBID: "puuid-b-mate", RatioA: 100, RatioB: 100, Active: true,
+	})
+	legacyEng.persistLocked()
+	legacyEng.mu.Unlock()
+
+	claimedRounds := make(map[string]bool)
+	claimedNights := make(map[string]bool)
+
+	// 1. Account B logs in FIRST -> MUST NOT steal Account A's archived Night 1 even though both share remark "老王"!
+	resB, err := MigrateLegacyForPUUID(
+		legacySess, legacyArch,
+		filepath.Join(dir, "accounts", "puuid-b", "damage_session.json"),
+		filepath.Join(dir, "accounts", "puuid-b", "damage_archive.json"),
+		remarksPath, "puuid-b", "小号B", claimedRounds, claimedNights,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resB.ArchiveMigrated || resB.SessionMigrated {
+		t.Fatalf("Account B must NOT steal Account A's archive or session via shared remark! got %+v", resB)
+	}
+
+	// 2. Account A logs in -> claims Night 1 & ONLY_A_ROUND, with ZERO leakage of Account B's memories/crew/hooks!
+	accASess := filepath.Join(dir, "accounts", "puuid-a", "damage_session.json")
+	accAArch := filepath.Join(dir, "accounts", "puuid-a", "damage_archive.json")
+	resA, err := MigrateLegacyForPUUID(
+		legacySess, legacyArch, accASess, accAArch, remarksPath, "puuid-a", "大号A", claimedRounds, claimedNights,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !resA.SessionMigrated || !resA.ArchiveMigrated {
+		t.Fatalf("expected Account A to claim session and archive, got %+v", resA)
+	}
+	rawMigratedA, err := os.ReadFile(accASess)
+	if err != nil {
+		t.Fatal(err)
+	}
+	contentA := string(rawMigratedA)
+	for _, forbidden := range []string{"puuid-b-mate", "puuid-b-stranger", "小号队友", "小号路人", "hk_b"} {
+		if strings.Contains(contentA, forbidden) {
+			t.Fatalf("Account B's data %q leaked into Account A's migrated session!\n%s", forbidden, contentA)
+		}
+	}
+}
+
+func TestV250_SharedRemarksSyncIntoOtherAccountTonightHistoryOnReload(t *testing.T) {
+	dir := t.TempDir()
+	remarksPath := filepath.Join(dir, "remarks.json")
+	accAPath := filepath.Join(dir, "accounts", "acc-a", "damage_session.json")
+	accBPath := filepath.Join(dir, "accounts", "acc-b", "damage_session.json")
+
+	// 1. Account A plays Round 1 with friend-x (before any remark exists)
+	engA := NewEngineWithOptions(EngineOptions{
+		AccountID: "acc-a", StoragePath: accAPath, RemarksPath: remarksPath, LCUEmptyDefault: true,
+	})
+	if err := engA.SetMode(ModeSolo); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := engA.ApplyMatchIngest(cloud.MatchIngestPayload{
+		Source: "lcu", GameID: "SYNC_REM_1", QueueName: "海克斯大乱斗",
+		Players: []cloud.MatchIngestPlayer{
+			{PUUID: "acc-a", SummonerName: "大号甲", Damage: 50000},
+			{PUUID: "friend-x", SummonerName: "原始小王", Damage: 30000},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Account B sets shared remark friend-x -> "老王"
+	engB := NewEngineWithOptions(EngineOptions{
+		AccountID: "acc-b", StoragePath: accBPath, RemarksPath: remarksPath, LCUEmptyDefault: true,
+	})
+	if _, err := engB.SetAccountRemark("friend-x", "原始小王", "老王"); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. Switch back to Account A -> Round 1 MUST immediately show "老王", and Round 2 MUST merge into ONE person!
+	engA2 := NewEngineWithOptions(EngineOptions{
+		AccountID: "acc-a", StoragePath: accAPath, RemarksPath: remarksPath, LCUEmptyDefault: true,
+	})
+	snap1 := engA2.Snapshot()
+	if snap1.ActiveRound == nil || snap1.ActiveRound.SoloRanking[1].Player.Name != "老王" {
+		t.Fatalf("expected Account A's Round 1 to sync shared remark '老王' on reload, got %+v", snap1.ActiveRound)
+	}
+	if _, err := engA2.ApplyMatchIngest(cloud.MatchIngestPayload{
+		Source: "lcu", GameID: "SYNC_REM_2", QueueName: "海克斯大乱斗",
+		Players: []cloud.MatchIngestPlayer{
+			{PUUID: "acc-a", SummonerName: "大号甲", Damage: 35000},
+			{PUUID: "friend-x", SummonerName: "原始小王", Damage: 48000},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	snap2 := engA2.Snapshot()
+	if len(snap2.NightLedger.Balances) != 2 {
+		t.Fatalf("friend-x split into multiple ledger rows across rounds! balances=%+v", snap2.NightLedger.Balances)
+	}
+
+	// 4. Account B deletes remark ("") -> Account A reloading reverts Round 1 & Round 2 back to "原始小王"!
+	if _, err := engB.SetAccountRemark("friend-x", "原始小王", ""); err != nil {
+		t.Fatal(err)
+	}
+	engA3 := NewEngineWithOptions(EngineOptions{
+		AccountID: "acc-a", StoragePath: accAPath, RemarksPath: remarksPath, LCUEmptyDefault: true,
+	})
+	for _, r := range engA3.Snapshot().History {
+		for _, sp := range roundPlayersOf(r) {
+			if sp.PUUID == "friend-x" && sp.Name != "原始小王" {
+				t.Fatalf("deleted shared remark lingered in Account A round %d: got %q, want '原始小王'", r.RoundNumber, sp.Name)
+			}
+		}
+	}
+}
+
+func TestV250_ConcurrentAtomicWriteFileNeverCollides(t *testing.T) {
+	dir := t.TempDir()
+	dst := filepath.Join(dir, "concurrent.json")
+	errs := make(chan error, 64)
+	for g := 0; g < 8; g++ {
+		go func(id int) {
+			for i := 0; i < 8; i++ {
+				if err := AtomicWriteFile(dst, []byte(`{"ok":true}`), 0o600); err != nil {
+					errs <- err
+					return
+				}
+			}
+			errs <- nil
+		}(g)
+	}
+	for g := 0; g < 8; g++ {
+		if err := <-errs; err != nil {
+			t.Fatalf("concurrent AtomicWriteFile failed: %v", err)
+		}
+	}
+	entries, _ := os.ReadDir(dir)
+	for _, ent := range entries {
+		if strings.Contains(ent.Name(), ".tmp") {
+			t.Fatalf("leftover .tmp file after concurrent writes: %s", ent.Name())
+		}
+	}
+}

@@ -126,7 +126,10 @@ export const UpdateNoticeBanner: React.FC<UpdateNoticeBannerProps> = ({
           aria-label="重要公告"
           className="px-3.5 py-2 rounded-xl bg-amber-500/12 border border-amber-400/40 text-amber-100 flex items-center justify-between gap-2.5"
         >
-          <div className="min-w-0 flex-1 truncate">
+          <div
+            className="min-w-0 flex-1 truncate"
+            title={[notice.title, notice.body].filter(Boolean).join(' — ')}
+          >
             {notice.title && <strong className="text-[#f5e3b3] mr-2">{notice.title}</strong>}
             {notice.body && <span className="text-amber-100/90">{notice.body}</span>}
           </div>

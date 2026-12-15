@@ -153,8 +153,9 @@ func MigratePureManualLegacy(legacySessionPath, legacyArchivePath, manualSession
 	return migrated, nil
 }
 
-func roundHasParticipant(r RoundResult, puuid, gameName string) bool {
+func roundHasParticipant(r RoundResult, puuid, gameName, selfAlias string) bool {
 	gnNorm := normName(gameName)
+	aliasNorm := normName(selfAlias)
 	checkSP := func(sp SettledPlayer) bool {
 		spPU := lcu.CleanPUUID(sp.PUUID)
 		if spPU == "" && isLikelyPUUID(sp.PlayerID) {
@@ -167,6 +168,9 @@ func roundHasParticipant(r RoundResult, puuid, gameName string) bool {
 			if (sp.GameName != "" && normName(sp.GameName) == gnNorm) || normName(sp.Name) == gnNorm {
 				return true
 			}
+		}
+		if aliasNorm != "" && normName(sp.Name) == aliasNorm {
+			return true
 		}
 		return false
 	}
@@ -200,6 +204,23 @@ func nightHasParticipant(n ArchivedNight, puuid, gameName, selfAlias string) boo
 	for _, p := range n.People {
 		if p.Key == wantPUUIDKey || p.Key == wantIDKey {
 			return true
+		}
+		// Never steal an archived night entry whose Key explicitly belongs to a DIFFERENT PUUID
+		// even if two alts share the same remark or name!
+		if strings.HasPrefix(p.Key, "puuid:") {
+			if lcu.CleanPUUID(strings.TrimPrefix(p.Key, "puuid:")) == puuid {
+				return true
+			}
+			continue
+		}
+		if strings.HasPrefix(p.Key, "id:") {
+			rawID := strings.TrimPrefix(p.Key, "id:")
+			if isLikelyPUUID(rawID) {
+				if lcu.CleanPUUID(rawID) == puuid {
+					return true
+				}
+				continue
+			}
 		}
 		if aliasNorm != "" && (p.Key == "name:"+aliasNorm || normName(p.Name) == aliasNorm) {
 			return true
@@ -243,15 +264,20 @@ func MigrateLegacyForPUUID(
 						if alreadyClaimedRounds != nil && alreadyClaimedRounds[r.ID] {
 							continue
 						}
-						if roundHasParticipant(r, cleanPUUID, gameName) {
+						if roundHasParticipant(r, cleanPUUID, gameName, selfAlias) {
 							matchedRounds = append(matchedRounds, r)
 						}
 					}
 					if len(matchedRounds) > 0 {
-						allRoundsMatched := len(matchedRounds) == len(ps.History)
 						partPUUIDs := make(map[string]bool)
 						partIDs := make(map[string]bool)
+						partSIDs := make(map[string]bool)
 						partNames := make(map[string]bool)
+						partPUUIDs[cleanPUUID] = true
+						partIDs[cleanPUUID] = true
+						if gn := normName(gameName); gn != "" {
+							partNames[gn] = true
+						}
 						for i := range matchedRounds {
 							matchedRounds[i].RoundNumber = i + 1
 							if matchedRounds[i].IsRemake {
@@ -283,13 +309,35 @@ func MigrateLegacyForPUUID(
 								recordSP(sp)
 							}
 						}
+						lobbyBelongsToOwner := playersContainPUUID(ps.Players, cleanPUUID)
+						if lobbyBelongsToOwner {
+							for _, p := range ps.Players {
+								if p.ID != "" {
+									partIDs[p.ID] = true
+								}
+								if pu := lcu.CleanPUUID(p.PUUID); pu != "" {
+									partPUUIDs[pu] = true
+								} else if isLikelyPUUID(p.ID) {
+									partPUUIDs[lcu.CleanPUUID(p.ID)] = true
+								}
+								if p.SummonerID > 0 {
+									partSIDs[fmt.Sprintf("%d", p.SummonerID)] = true
+								}
+								if nk := normName(p.GameName); nk != "" {
+									partNames[nk] = true
+								}
+								if nk := normName(p.Name); nk != "" {
+									partNames[nk] = true
+								}
+							}
+						}
 
 						keyMatchesMatched := func(k string) bool {
-							if allRoundsMatched {
-								return true
-							}
 							if strings.HasPrefix(k, "puuid:") {
-								return partPUUIDs[strings.TrimPrefix(k, "puuid:")]
+								return partPUUIDs[lcu.CleanPUUID(strings.TrimPrefix(k, "puuid:"))]
+							}
+							if strings.HasPrefix(k, "sid:") {
+								return partSIDs[strings.TrimPrefix(k, "sid:")]
 							}
 							if strings.HasPrefix(k, "id:") {
 								id := strings.TrimPrefix(k, "id:")
@@ -320,7 +368,7 @@ func MigrateLegacyForPUUID(
 							ExcludedMemory:          make(map[string]bool),
 							KnownCrew:               make(map[string]KnownCrewEntry),
 						}
-						if playersContainPUUID(ps.Players, cleanPUUID) {
+						if lobbyBelongsToOwner {
 							migrated.Players = ps.Players
 							migrated.Groups = ps.Groups
 							migrated.GroupsLocked = ps.GroupsLocked
@@ -330,7 +378,7 @@ func MigrateLegacyForPUUID(
 							}
 						}
 						for _, h := range ps.Hooks {
-							if allRoundsMatched || (partIDs[h.PlayerAID] && partIDs[h.PlayerBID]) {
+							if partIDs[h.PlayerAID] && partIDs[h.PlayerBID] {
 								migrated.Hooks = append(migrated.Hooks, h)
 							}
 						}
@@ -385,12 +433,90 @@ func MigrateLegacyForPUUID(
 						res.SessionMigrated = true
 					}
 				} else if len(ps.Players) > 0 && playersContainPUUID(ps.Players, cleanPUUID) {
-					// Legacy session had no rounds yet, only a saved live lobby containing this account
-					migrated := ps
-					migrated.AliasMemory = make(map[string]string)
+					// Legacy session had no rounds yet, only a saved live lobby containing this account:
+					// filter memories/crew/hooks strictly to participants in this lobby so other accounts'
+					// entries never leak into this account's directory.
+					partPUUIDs := make(map[string]bool)
+					partIDs := make(map[string]bool)
+					partSIDs := make(map[string]bool)
+					partNames := make(map[string]bool)
+					for _, p := range ps.Players {
+						if p.ID != "" {
+							partIDs[p.ID] = true
+						}
+						if pu := lcu.CleanPUUID(p.PUUID); pu != "" {
+							partPUUIDs[pu] = true
+						} else if isLikelyPUUID(p.ID) {
+							partPUUIDs[lcu.CleanPUUID(p.ID)] = true
+						}
+						if p.SummonerID > 0 {
+							partSIDs[fmt.Sprintf("%d", p.SummonerID)] = true
+						}
+						if nk := normName(p.GameName); nk != "" {
+							partNames[nk] = true
+						}
+						if nk := normName(p.Name); nk != "" {
+							partNames[nk] = true
+						}
+					}
+					keyMatchesLobby := func(k string) bool {
+						if strings.HasPrefix(k, "puuid:") {
+							return partPUUIDs[lcu.CleanPUUID(strings.TrimPrefix(k, "puuid:"))]
+						}
+						if strings.HasPrefix(k, "sid:") {
+							return partSIDs[strings.TrimPrefix(k, "sid:")]
+						}
+						if strings.HasPrefix(k, "id:") {
+							id := strings.TrimPrefix(k, "id:")
+							return partIDs[id] || partPUUIDs[lcu.CleanPUUID(id)]
+						}
+						if strings.HasPrefix(k, "gname:") {
+							return partNames[strings.TrimPrefix(k, "gname:")]
+						}
+						if strings.HasPrefix(k, "name:") {
+							return partNames[strings.TrimPrefix(k, "name:")]
+						}
+						if strings.HasPrefix(k, "gtag:") {
+							return partNames[normName(strings.TrimPrefix(k, "gtag:"))]
+						}
+						return false
+					}
+					migrated := persistedSession{
+						Mode:           ps.Mode,
+						RosterSource:   ps.RosterSource,
+						GroupsLocked:   ps.GroupsLocked,
+						Players:        ps.Players,
+						Groups:         ps.Groups,
+						LobbySig:       ps.LobbySig,
+						LedgerRule:     ps.LedgerRule,
+						FactorMemory:   make(map[string]Factor),
+						AliasMemory:    make(map[string]string),
+						ExcludedMemory: make(map[string]bool),
+						KnownCrew:      make(map[string]KnownCrewEntry),
+					}
+					for _, h := range ps.Hooks {
+						if partIDs[h.PlayerAID] && partIDs[h.PlayerBID] {
+							migrated.Hooks = append(migrated.Hooks, h)
+						}
+					}
+					for k, v := range ps.FactorMemory {
+						if keyMatchesLobby(k) {
+							migrated.FactorMemory[k] = v
+						}
+					}
 					for k, v := range ps.AliasMemory {
-						if !IsSharedAliasKey(k) {
+						if !IsSharedAliasKey(k) && keyMatchesLobby(k) {
 							migrated.AliasMemory[k] = v
+						}
+					}
+					for k, v := range ps.ExcludedMemory {
+						if v && keyMatchesLobby(k) {
+							migrated.ExcludedMemory[k] = true
+						}
+					}
+					for k, v := range ps.KnownCrew {
+						if keyMatchesLobby(k) || (v.PUUID != "" && partPUUIDs[lcu.CleanPUUID(v.PUUID)]) {
+							migrated.KnownCrew[k] = v
 						}
 					}
 					outBytes, err := json.MarshalIndent(migrated, "", "  ")

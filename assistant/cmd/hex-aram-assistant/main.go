@@ -878,12 +878,18 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
 			return
 		}
+		if rejectIfOfflineReadOnly(w) {
+			return
+		}
 		eng.Damage().ContinueOvernightLedger()
 		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
 	})
 	mux.HandleFunc("/api/damage/table-switch/continue", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		if rejectIfOfflineReadOnly(w) {
 			return
 		}
 		eng.Damage().ContinueCurrentTable()
@@ -1045,7 +1051,7 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 			return
 		}
 		w.Header().Set("Content-Type", ct)
-		w.Header().Set("Cache-Control", "private, no-cache")
+		w.Header().Set("Cache-Control", "private, no-store, no-cache")
 		_, _ = w.Write(data)
 	})
 	mux.HandleFunc("/api/lcu-asset/profile-icon/", func(w http.ResponseWriter, r *http.Request) {
@@ -1099,6 +1105,9 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
 			return
 		}
+		if rejectIfOfflineReadOnly(w) {
+			return
+		}
 		var body struct {
 			ServerURL       string `json:"serverUrl"`
 			RoomInput       string `json:"roomInput"`
@@ -1137,6 +1146,9 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 		if strings.TrimSpace(body.URI) != "" {
 			err = eng.ApplyURI(bCtx, body.URI)
 		} else if strings.TrimSpace(body.RoomInput) != "" {
+			if rejectIfOfflineReadOnly(w) {
+				return
+			}
 			err = eng.BindRoom(bCtx, body.ServerURL, body.RoomInput, body.Pin, nil)
 		}
 		if body.ShowHUD {
@@ -1151,6 +1163,9 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 	mux.HandleFunc("/api/demo", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		if rejectIfOfflineReadOnly(w) {
 			return
 		}
 		dCtx, dCancel := context.WithTimeout(ctx, 20*time.Second)
@@ -1214,6 +1229,9 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
 			return
 		}
+		if rejectIfOfflineReadOnly(w) {
+			return
+		}
 		var body struct {
 			GameIDs             []string    `json:"gameIds"`
 			ArchiveCurrentFirst bool        `json:"archiveCurrentFirst"`
@@ -1235,6 +1253,9 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 	mux.HandleFunc("/api/pull-latest", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		if rejectIfOfflineReadOnly(w) {
 			return
 		}
 		var body struct {
@@ -1277,7 +1298,7 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 		if snap.ServerURL != "" {
 			args = append(args, "--server", snap.ServerURL)
 		}
-		if snap.RoomCode != "" {
+		if snap.RoomCode != "" && snap.Account.Mode == engine.AccountModeManual {
 			args = append(args, "--room", snap.RoomCode)
 		}
 		if snap.HUDVisible {
@@ -1385,6 +1406,9 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 	mux.HandleFunc("/api/crew/confirm", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		if rejectIfOfflineReadOnly(w) {
 			return
 		}
 		var body struct {

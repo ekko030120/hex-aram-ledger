@@ -21,6 +21,7 @@ type HUDState struct {
 	LCUStatus       string                      `json:"lcuStatus"`
 	Phase           string                      `json:"phase"`
 	MatchMode       string                      `json:"matchMode,omitempty"`
+	OfflineCheckout bool                        `json:"offlineCheckout,omitempty"`
 	LiveCloudPaused bool                        `json:"liveCloudPaused,omitempty"`
 	WinnerSummary   string                      `json:"winnerSummary,omitempty"`
 	BannedAlert     string                      `json:"bannedAlert,omitempty"`

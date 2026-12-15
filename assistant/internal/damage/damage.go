@@ -1276,8 +1276,10 @@ func (e *Engine) loadFromDisk() {
 		if e.lastRoundAt == "" {
 			e.lastRoundAt = e.history[len(e.history)-1].CreatedAt
 		}
-		// Sessions saved by older versions: complete who is who, then record their payments.
+		// Sessions saved by older versions: complete who is who, sync authoritative shared remarks,
+		// then record their payments.
 		e.backfillSettledIdentityLocked()
+		e.syncHistoryRemarksLocked()
 		e.refreshLedgerLocked()
 	}
 }
@@ -2100,6 +2102,13 @@ func (e *Engine) RenamePlayer(playerID, newName string) error {
 			for pi := range e.history[hi].Groups[gi].Players {
 				sp := &e.history[hi].Groups[gi].Players[pi]
 				if isSameTarget(*sp) {
+					if strings.TrimSpace(sp.GameName) == "" {
+						if strings.TrimSpace(e.players[idx].GameName) != "" {
+							sp.GameName = e.players[idx].GameName
+						} else {
+							sp.GameName = sp.Name
+						}
+					}
 					sp.Name = effectiveName
 					renamedIDs[sp.PlayerID] = true
 					changed = true
@@ -2112,6 +2121,13 @@ func (e *Engine) RenamePlayer(playerID, newName string) error {
 		for si := range e.history[hi].SoloRanking {
 			sp := &e.history[hi].SoloRanking[si].Player
 			if isSameTarget(*sp) {
+				if strings.TrimSpace(sp.GameName) == "" {
+					if strings.TrimSpace(e.players[idx].GameName) != "" {
+						sp.GameName = e.players[idx].GameName
+					} else {
+						sp.GameName = sp.Name
+					}
+				}
 				sp.Name = effectiveName
 				renamedIDs[sp.PlayerID] = true
 				changed = true
@@ -2120,6 +2136,13 @@ func (e *Engine) RenamePlayer(playerID, newName string) error {
 		for oi := range e.history[hi].OutsidePlayers {
 			sp := &e.history[hi].OutsidePlayers[oi]
 			if isSameTarget(*sp) {
+				if strings.TrimSpace(sp.GameName) == "" {
+					if strings.TrimSpace(e.players[idx].GameName) != "" {
+						sp.GameName = e.players[idx].GameName
+					} else {
+						sp.GameName = sp.Name
+					}
+				}
 				sp.Name = effectiveName
 				renamedIDs[sp.PlayerID] = true
 				changed = true
@@ -2129,6 +2152,13 @@ func (e *Engine) RenamePlayer(playerID, newName string) error {
 			ep := &e.history[hi].ExcludedPlayers[ei]
 			if isSameTarget(*ep) {
 				oldExName := ep.Name
+				if strings.TrimSpace(ep.GameName) == "" {
+					if strings.TrimSpace(e.players[idx].GameName) != "" {
+						ep.GameName = e.players[idx].GameName
+					} else {
+						ep.GameName = ep.Name
+					}
+				}
 				ep.Name = effectiveName
 				renamedIDs[ep.PlayerID] = true
 				changed = true
@@ -4224,7 +4254,7 @@ func (e *Engine) ExcludePlayerFromRound(roundID, playerID string) (*RoundResult,
 		}
 		seen[sp.PlayerID] = true
 		origDistinctCount++
-		if sp.PlayerID == playerID {
+		if sp.PlayerID == playerID || (sp.PUUID != "" && sp.PUUID == playerID) {
 			cp := sp
 			foundInOrig = &cp
 		}
@@ -4244,6 +4274,7 @@ func (e *Engine) ExcludePlayerFromRound(roundID, playerID string) (*RoundResult,
 	if origDistinctCount-1 < 2 {
 		return nil, fmt.Errorf("至少需要保留 2 位参战玩家，无法继续排除")
 	}
+	excludedPID := foundInOrig.PlayerID
 
 	excludedDisplayName := foundInOrig.Name
 	puuid := lcu.CleanPUUID(foundInOrig.PUUID)
@@ -4279,7 +4310,7 @@ func (e *Engine) ExcludePlayerFromRound(roundID, playerID string) (*RoundResult,
 	bannedSeen := make(map[string]bool)
 
 	collectRemaining := func(sp SettledPlayer, teamID int) {
-		if sp.PlayerID == playerID || remainingIDs[sp.PlayerID] {
+		if sp.PlayerID == excludedPID || remainingIDs[sp.PlayerID] {
 			return
 		}
 		remainingIDs[sp.PlayerID] = true

@@ -37,6 +37,7 @@ type AccountCloudBinding struct {
 	RoomCode  string `json:"roomCode,omitempty"`
 	Pin       string `json:"pin,omitempty"`
 	UpdatedAt string `json:"updatedAt,omitempty"`
+	Force     bool   `json:"-"` // internal: true for explicit hexaram:// URI or CLI --room handoff
 }
 
 type legacyMigrationState struct {
@@ -340,6 +341,9 @@ func (e *Engine) IsOfflineCheckoutReadOnly() bool {
 // ExitOfflineCheckout leaves the disconnected account's read-only checkout view and returns to the
 // clean offline manual workspace (accounts/_manual/).
 func (e *Engine) ExitOfflineCheckout() bool {
+	e.accountMu.Lock()
+	defer e.accountMu.Unlock()
+
 	e.mu.RLock()
 	isOffline := e.accountMode == AccountModeOfflineCheckout
 	prevName := e.accountName
@@ -347,7 +351,7 @@ func (e *Engine) ExitOfflineCheckout() bool {
 	if !isOffline {
 		return false
 	}
-	e.switchToManualWorkspace()
+	e.switchToManualWorkspaceLocked()
 	if prevName != "" {
 		e.addLog("info", fmt.Sprintf("已退出「%s」的离线结账视图，切换至离线手动工作区", prevName))
 	} else {
@@ -359,6 +363,9 @@ func (e *Engine) ExitOfflineCheckout() bool {
 // CompleteOfflineCheckoutArchive archives the disconnected account's tonight ledger into its own
 // per-account archive file, clears its active tonight session, and returns to the offline manual workspace.
 func (e *Engine) CompleteOfflineCheckoutArchive() error {
+	e.accountMu.Lock()
+	defer e.accountMu.Unlock()
+
 	e.mu.RLock()
 	isOffline := e.accountMode == AccountModeOfflineCheckout
 	prevName := e.accountName
@@ -372,7 +379,7 @@ func (e *Engine) CompleteOfflineCheckoutArchive() error {
 		return err
 	}
 	e.ClearLastIngestForGame("")
-	e.switchToManualWorkspace()
+	e.switchToManualWorkspaceLocked()
 	if prevName != "" {
 		e.addLog("ok", fmt.Sprintf("已将「%s」今晚账本归档至其专属历史，并切换至离线手动工作区", prevName))
 	} else {
@@ -381,7 +388,7 @@ func (e *Engine) CompleteOfflineCheckoutArchive() error {
 	return nil
 }
 
-func (e *Engine) switchToManualWorkspace() {
+func (e *Engine) switchToManualWorkspaceLocked() {
 	binding, hasBinding := e.readAccountCloudBinding(ManualAccountID)
 
 	e.mu.Lock()
@@ -482,6 +489,9 @@ func (e *Engine) verifyBoundRoomForAccount(expectedAccountID, srv, code, pin str
 // applyCurrentSummoner atomically applies the logged-in LCU summoner identity, performing full
 // per-puuid storage/cloud/cache isolation whenever the active account changes.
 func (e *Engine) applyCurrentSummoner(ctx context.Context, client *lcu.Client, info summonerInfo) (accountSwitched bool, firstAcquire bool) {
+	e.accountMu.Lock()
+	defer e.accountMu.Unlock()
+
 	puuid := lcu.CleanPUUID(info.PUUID)
 	accountID := sanitizeAccountID(puuid)
 	name := strings.TrimSpace(info.Name)
@@ -516,21 +526,24 @@ func (e *Engine) applyCurrentSummoner(ctx context.Context, client *lcu.Client, i
 		clearMatchTrackers := switchedBetweenRealAccounts || (prevAccountMode == AccountModeOfflineCheckout && prevAccountID != accountID)
 
 		e.mu.Lock()
-		// If the user explicitly bound a cloud room in THIS process while LOL wasn't open yet
-		// (e.g., clicked hexaram://connect before launching LOL), hand it off once to the first
-		// logged-in account instead of wiping the room they just bound.
+		// If the user explicitly bound a cloud room in THIS process while LOL wasn't open yet:
+		// - Force=true (hexaram://connect or CLI --room) hands off to the first logged-in account.
+		// - Force=false (manual UI BindRoom before LOL login) hands off ONLY if the account has no
+		//   saved binding of its own, so manual offline use never overwrites an existing account's room.
 		var sessionBind *AccountCloudBinding
 		var preserveConnected bool
 		var prevRoomName string
 		var prevHasPin bool
 		if prevAccountMode == AccountModeManual && e.pendingSessionBind != nil && e.pendingSessionBind.RoomCode != "" {
 			cp := *e.pendingSessionBind
-			sessionBind = &cp
 			e.pendingSessionBind = nil
-			if e.cloudStatus == "connected" && e.cfg.RoomCode == cp.RoomCode {
-				preserveConnected = true
-				prevRoomName = e.roomName
-				prevHasPin = e.hasPin
+			if cp.Force || !hasBinding || binding.RoomCode == "" {
+				sessionBind = &cp
+				if e.cloudStatus == "connected" && e.cfg.RoomCode == cp.RoomCode {
+					preserveConnected = true
+					prevRoomName = e.roomName
+					prevHasPin = e.hasPin
+				}
 			}
 		}
 

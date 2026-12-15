@@ -423,3 +423,105 @@ func TestV250_P1_SyncHUDUsesEffectiveActiveRoundModeOn212Downgrade(t *testing.T)
 	// Call syncHUD() — verify it runs without panicking and resolves MatchMode="solo"
 	eng.syncHUD()
 }
+
+func TestV250_ManualCloudBindingDoesNotLeakToRealAccountAndURIHandoffWorks(t *testing.T) {
+	cloudSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/api/rooms/") && r.Method == http.MethodGet:
+			code := strings.TrimPrefix(r.URL.Path, "/api/rooms/")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"roomCode": code,
+				"hasPin":   false,
+				"room":     map[string]any{"name": "云端房-" + code},
+			})
+		default:
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		}
+	}))
+	defer cloudSrv.Close()
+
+	cfgDir := t.TempDir()
+	eng := New(Options{ConfigDir: cfgDir, CloudClient: cloud.NewClient()})
+	ctx := context.Background()
+
+	// 1. Account A binds its own room ROOMA1 and plays 1 round
+	eng.mu.Lock()
+	eng.lcuStatus = lcu.StatusConnected
+	eng.mu.Unlock()
+	eng.handleCurrentSummonerEvent(ctx, nil, json.RawMessage(`{"puuid":"puuid-a","summonerId":1,"gameName":"大号A"}`))
+	if err := eng.BindRoom(ctx, cloudSrv.URL, "ROOMA1", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.Damage().ApplyMatchIngest(cloud.MatchIngestPayload{
+		Source: "lcu", GameID: "OFF_CO_1", QueueName: "海克斯大乱斗",
+		Players: []cloud.MatchIngestPlayer{
+			{PUUID: "puuid-a", SummonerName: "大号A", Damage: 40000},
+			{PUUID: "puuid-f", SummonerName: "队友F", Damage: 30000},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Disconnect -> enters offline_checkout AND immediately resets LCUStatus to client_not_running!
+	eng.resetLCUSessionState()
+	if !eng.IsOfflineCheckoutReadOnly() {
+		t.Fatal("expected offline_checkout after disconnect with unarchived round")
+	}
+	if got := eng.Snapshot().LCUStatus; got != lcu.StatusClientNotRunning {
+		t.Fatalf("resetLCUSessionState must immediately clear lcuStatus to client_not_running, got %q", got)
+	}
+
+	// 2. Manual BindRoom in _manual MUST NOT overwrite Account A's ROOMA1 when Account A logs back in!
+	eng.ExitOfflineCheckout()
+	if err := eng.BindRoom(ctx, cloudSrv.URL, "MAN999", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	eng.mu.Lock()
+	eng.lcuStatus = lcu.StatusConnected
+	eng.mu.Unlock()
+	eng.handleCurrentSummonerEvent(ctx, nil, json.RawMessage(`{"puuid":"puuid-a","summonerId":1,"gameName":"大号A"}`))
+	if got := eng.Snapshot().RoomCode; got != "ROOMA1" {
+		t.Fatalf("manual workspace BindRoom MAN999 leaked into Account A! expected ROOMA1, got %q", got)
+	}
+
+	// 3. Restart fresh process with _manual bound to MAN999 and verify Account A still gets ROOMA1!
+	eng2 := New(Options{ConfigDir: cfgDir, CloudClient: cloud.NewClient()})
+	if eng2.Snapshot().RoomCode != "MAN999" {
+		t.Fatalf("expected _manual cold start to load MAN999, got %q", eng2.Snapshot().RoomCode)
+	}
+	eng2.mu.Lock()
+	eng2.lcuStatus = lcu.StatusConnected
+	eng2.mu.Unlock()
+	eng2.handleCurrentSummonerEvent(ctx, nil, json.RawMessage(`{"puuid":"puuid-a","summonerId":1,"gameName":"大号A"}`))
+	if got := eng2.Snapshot().RoomCode; got != "ROOMA1" {
+		t.Fatalf("cold-start _manual room MAN999 leaked into Account A on login! expected ROOMA1, got %q", got)
+	}
+
+	// 4. Explicit hexaram://connect (ApplyURI) during offline_checkout leaves checkout WITHOUT mutating ROOMA1,
+	//    and hands off once to the next real account that logs in!
+	eng2.mu.Lock()
+	eng2.lcuStatus = lcu.StatusClientNotRunning
+	eng2.mu.Unlock()
+	eng2.resetLCUSessionState()
+	if !eng2.IsOfflineCheckoutReadOnly() {
+		t.Fatal("expected offline_checkout")
+	}
+	if err := eng2.ApplyURI(ctx, "hexaram://connect?server="+cloudSrv.URL+"&room=URI777"); err != nil {
+		t.Fatalf("ApplyURI in offline_checkout failed: %v", err)
+	}
+	if eng2.Snapshot().Account.Mode != AccountModeManual || eng2.Snapshot().RoomCode != "URI777" {
+		t.Fatalf("expected manual mode with URI777 after ApplyURI, got acc=%+v room=%q", eng2.Snapshot().Account, eng2.Snapshot().RoomCode)
+	}
+	// Verify Account A's persisted cloud_binding.json is STILL ROOMA1!
+	if bA, ok := eng2.readAccountCloudBinding("puuid-a"); !ok || bA.RoomCode != "ROOMA1" {
+		t.Fatalf("ApplyURI during offline_checkout mutated Account A's binding! got %+v", bA)
+	}
+	// Next real Account B logging in inherits one-shot URI777!
+	eng2.mu.Lock()
+	eng2.lcuStatus = lcu.StatusConnected
+	eng2.mu.Unlock()
+	eng2.handleCurrentSummonerEvent(ctx, nil, json.RawMessage(`{"puuid":"puuid-b","summonerId":2,"gameName":"小号B"}`))
+	if got := eng2.Snapshot().RoomCode; got != "URI777" {
+		t.Fatalf("expected Account B to inherit one-shot ApplyURI room URI777, got %q", got)
+	}
+}

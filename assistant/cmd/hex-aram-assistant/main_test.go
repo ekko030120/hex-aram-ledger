@@ -8,12 +8,17 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"hex-aram-assistant/internal/cloud"
 	"hex-aram-assistant/internal/damage"
 	"hex-aram-assistant/internal/engine"
+	"hex-aram-assistant/internal/lcu"
 )
 
 func TestLocalSecurityGuardBlocksCrossOriginCSRFAndBadHost(t *testing.T) {
@@ -647,5 +652,173 @@ func TestV250_HTTPExitOfflineCheckoutAndRoundHookLedger(t *testing.T) {
 	exitRec := post("/api/account/exit-offline-checkout", `{}`)
 	if exitRec.Code != http.StatusOK {
 		t.Fatalf("exit-offline-checkout failed: %d %s", exitRec.Code, exitRec.Body.String())
+	}
+}
+
+func TestV250_OfflineCheckoutReadOnlyGuardsAllMutatingEndpoints(t *testing.T) {
+	cfgDir := t.TempDir()
+
+	// Seed 2 unarchived rounds for puuid-ro-test inside its isolated account directory
+	accSess := filepath.Join(cfgDir, "accounts", "puuid-ro-test", "damage_session.json")
+	seedEng := damage.NewEngineWithOptions(damage.EngineOptions{
+		AccountID:       "puuid-ro-test",
+		StoragePath:     accSess,
+		RemarksPath:     filepath.Join(cfgDir, "remarks.json"),
+		LCUEmptyDefault: true,
+	})
+	_ = seedEng.SetMode(damage.ModeSolo)
+	r1, err := seedEng.ApplyMatchIngest(cloud.MatchIngestPayload{
+		Source: "lcu", GameID: "RO_G1", QueueName: "海克斯大乱斗",
+		Players: []cloud.MatchIngestPlayer{
+			{PUUID: "puuid-ro-test", SummonerName: "结账测试号", Damage: 50000},
+			{PUUID: "puuid-mate", SummonerName: "车友甲", Damage: 35000},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2, err := seedEng.ApplyMatchIngest(cloud.MatchIngestPayload{
+		Source: "lcu", GameID: "RO_G2", QueueName: "海克斯大乱斗",
+		Players: []cloud.MatchIngestPlayer{
+			{PUUID: "puuid-ro-test", SummonerName: "结账测试号", Damage: 32000},
+			{PUUID: "puuid-mate", SummonerName: "车友甲", Damage: 46000},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var lcuUp int32 = 1
+	lcuSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/lol-summoner/v1/current-summoner":
+			_, _ = w.Write([]byte(`{"puuid":"puuid-ro-test","summonerId":99,"gameName":"结账测试号","tagLine":"1234"}`))
+		case "/lol-gameflow/v1/gameflow-phase":
+			_, _ = w.Write([]byte(`"None"`))
+		case "/lol-game-data/assets/v1/champion-summary.json":
+			_, _ = w.Write([]byte(`[]`))
+		case "/lol-game-data/assets/v1/items.json":
+			_, _ = w.Write([]byte(`[]`))
+		case "/lol-match-history/v1/products/lol/current-summoner/matches":
+			_, _ = w.Write([]byte(`{"games":{"games":[]}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer lcuSrv.Close()
+
+	lcuPort := lcuSrv.Listener.Addr().(*net.TCPAddr).Port
+	lockfilePath := filepath.Join(cfgDir, "lockfile")
+	if err := os.WriteFile(lockfilePath, []byte(fmt.Sprintf("LeagueClient:12345:%d:testpass:https", lcuPort)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	eng := engine.New(engine.Options{
+		ConfigDir:         cfgDir,
+		DisableAutoUpdate: true,
+		DiscoverOpts: lcu.DiscoverOptions{
+			ExplicitLockfile: lockfilePath,
+			FindProcess: func() lcu.ProcessInfo {
+				if atomic.LoadInt32(&lcuUp) == 1 {
+					return lcu.ProcessInfo{Found: true, PID: 12345, Name: "LeagueClientUx.exe"}
+				}
+				return lcu.ProcessInfo{}
+			},
+			ProbeFn: func(creds *lcu.Credentials) bool {
+				return atomic.LoadInt32(&lcuUp) == 1
+			},
+		},
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go eng.Run(ctx)
+
+	// Wait for LCU connection & Account A hydration
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		snap := eng.Snapshot()
+		if snap.Account.Mode == engine.AccountModeAccount && snap.Account.AccountID == "puuid-ro-test" {
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if snap := eng.Snapshot(); snap.Account.Mode != engine.AccountModeAccount {
+		t.Fatalf("expected AccountModeAccount after mock LCU connect, got %+v", snap.Account)
+	}
+
+	// Simulate LOL exit -> close TLS server & mark process gone -> must transition cleanly into offline_checkout!
+	atomic.StoreInt32(&lcuUp, 0)
+	_ = os.Remove(lockfilePath)
+	lcuSrv.Close()
+
+	deadline = time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		if eng.IsOfflineCheckoutReadOnly() {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !eng.IsOfflineCheckoutReadOnly() {
+		t.Fatalf("expected offline_checkout after LOL exit with 2 unarchived rounds, got %+v", eng.Snapshot().Account)
+	}
+
+	handler := buildHandler(ctx, eng, 24680, cancel)
+	post := func(path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:24680"+path, strings.NewReader(body))
+		req.Host = "127.0.0.1:24680"
+		req.Header.Set("Origin", "http://127.0.0.1:24680")
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Every mutating endpoint MUST return 409 Conflict during read-only offline_checkout!
+	blockedEndpoints := []struct {
+		path string
+		body string
+	}{
+		{"/api/damage/mode", `{"mode":"2+2"}`},
+		{"/api/damage/shuffle", `{}`},
+		{"/api/damage/overnight/continue", `{}`},
+		{"/api/damage/table-switch/continue", `{}`},
+		{"/api/damage/ledger-rule", `{"unit":"鸡","mainStake":100,"hookStake":100}`},
+		{"/api/damage/remark", `{"puuid":"puuid-mate","gameName":"车友甲","remark":"铁子"}`},
+		{"/api/damage/round/hook/add", fmt.Sprintf(`{"roundId":%q,"playerAId":"puuid-ro-test","playerBId":"puuid-mate","ratioA":100,"ratioB":100}`, r2.ID)},
+		{"/api/damage/round/delete", fmt.Sprintf(`{"roundId":%q}`, r2.ID)},
+		{"/api/damage/archive/delete", `{"date":"2026-12-15"}`},
+		{"/api/damage/demo", `{"preset":"5p"}`},
+		{"/api/bind", `{"roomInput":"ROOM99"}`},
+		{"/api/demo", `{}`},
+		{"/api/import-table", `{"gameIds":["123"]}`},
+		{"/api/pull-latest", `{"gameId":"123"}`},
+		{"/api/crew/confirm", `{"gameId":"123","action":"accept"}`},
+	}
+	for _, tc := range blockedEndpoints {
+		rec := post(tc.path, tc.body)
+		if rec.Code != http.StatusConflict {
+			t.Errorf("expected 409 Conflict for %s in offline_checkout, got %d (%s)", tc.path, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Read-only round switching (/api/damage/select-round) MUST remain 200 OK during offline_checkout!
+	selRec := post("/api/damage/select-round", fmt.Sprintf(`{"roundId":%q}`, r1.ID))
+	if selRec.Code != http.StatusOK {
+		t.Fatalf("expected /api/damage/select-round allowed in offline_checkout, got %d %s", selRec.Code, selRec.Body.String())
+	}
+	var selSnap damage.StateSnapshot
+	_ = json.Unmarshal(selRec.Body.Bytes(), &selSnap)
+	if selSnap.ActiveRound == nil || selSnap.ActiveRound.ID != r1.ID || !selSnap.ReadOnly {
+		t.Fatalf("unexpected select-round snapshot in offline_checkout: active=%+v ro=%v", selSnap.ActiveRound, selSnap.ReadOnly)
+	}
+
+	// Archive-and-exit via /api/damage/reset-tonight MUST succeed (200 OK), archive Account A, and switch to _manual!
+	archRec := post("/api/damage/reset-tonight", `{}`)
+	if archRec.Code != http.StatusOK {
+		t.Fatalf("expected /api/damage/reset-tonight archive-and-exit 200 OK, got %d %s", archRec.Code, archRec.Body.String())
+	}
+	if eng.IsOfflineCheckoutReadOnly() || eng.Snapshot().Account.Mode != engine.AccountModeManual {
+		t.Fatalf("expected manual workspace after offline checkout archive, got %+v", eng.Snapshot().Account)
 	}
 }
