@@ -819,7 +819,7 @@ export const AutoEntryModal: React.FC<AutoEntryModalProps> = ({
                         点右边「一键拉起并绑定」；或在助手右上角「管理 → 云端多设备同步」填房号
                         {liveRoomCode ? <> <strong className="text-[#f5e3b3]">{liveRoomCode}</strong></> : null}。
                       </li>
-                      <li>助手里选好 2+2+1 / 2+2 / 个人赛，本页会自动跟着变；每局结束战绩自动弹到这里核对。</li>
+                      <li>助手里选好 212 / 2+2 / 各自为战，本页会自动跟着变；每局结束战绩自动弹到这里核对。</li>
                     </ol>
                   </div>
 
@@ -880,7 +880,7 @@ export const AutoEntryModal: React.FC<AutoEntryModalProps> = ({
                       严格安全红线（官方只读接口）
                     </div>
                     <p className="text-zinc-400 leading-relaxed">
-                      仅读取 Riot 官方本机接口（LCU + <code>127.0.0.1:2999</code>），<strong>绝不读取游戏内存、绝不注入或修改任何游戏参数</strong>，国服 WeGame/ACE 与外服 Vanguard 均安全可用。
+                      仅读取 Riot 官方本机接口（LCU + <code>127.0.0.1:2999</code>），<strong>绝不读取游戏内存、绝不修改任何游戏文件或参数</strong>，国服 WeGame/ACE 与外服 Vanguard 均安全可用。
                     </p>
                   </div>
                   <div className="px-3 py-2 rounded-lg bg-[#0d1017]/90 border border-[#d8b56c]/20 text-zinc-300 space-y-0.5">

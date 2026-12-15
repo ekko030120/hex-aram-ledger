@@ -3568,6 +3568,14 @@ func (e *Engine) settleDecoupledIngestLocked(ing cloud.MatchIngestPayload, queue
 
 	if !opts.Historical {
 		e.completeSingleRoundHooksLocked(rr.HookResults)
+		if !rr.IsRemake {
+			for i := range e.players {
+				e.players[i].Floor = 0
+			}
+			if e.mode == Mode221 && e.groupsLocked {
+				e.groupsLocked = false
+			}
+		}
 	}
 	wasEmpty := len(e.history) == 0
 	e.history = append(e.history, rr)

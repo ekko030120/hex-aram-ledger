@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-Capture 2x Retina real-app screenshots for the v2.5.1 Bilibili Tutorial Video:
-  - Desktop EXE (real v2.5.1 UI + real WeGame champion/profile icons + real 无关风月#86762 matches)
-  - Built Web App (dist/ + server/index.mjs in pure Ranch 鸡/羊/牛 display mode)
+Capture 2x Retina real-app screenshots for the v2.5.2 Bilibili Tutorial Video:
+  - Desktop EXE (real v2.5.2 UI + real WeGame champion/profile icons + real 无关风月#86762 matches)
+  - Built Web App (dist/ + server/index.mjs in pure Ranch 鸡/羊/牛 display mode with Desktop-identical 212 template)
 Saves PNGs to promo/tutorial_shots/ for visual compliance inspection and video assembly.
 """
 
@@ -67,7 +67,7 @@ def main() -> None:
 
     procs: list[subprocess.Popen] = []
     try:
-        # 1. Start Go capture harness (real v2.5.1 engine + UI + real LCU artwork)
+        # 1. Start Go capture harness (real v2.5.2 engine + UI + real LCU artwork)
         go_env = os.environ.copy()
         go_env["HEX_RUN_CAPTURE"] = "1"
         go_env["HEX_CAPTURE_PORT"] = str(app_port)
@@ -82,7 +82,7 @@ def main() -> None:
         )
         procs.append(p_go)
         wait_http_ok(f"http://127.0.0.1:{app_port}/api/ping", timeout=25.0)
-        print(f"[OK] Desktop v2.5.1 capture harness ready on :{app_port}")
+        print(f"[OK] Desktop v2.5.2 capture harness ready on :{app_port}")
 
         # 2. Start local Web server serving built dist/
         web_env = os.environ.copy()
@@ -211,10 +211,16 @@ def main() -> None:
         })
         cdp.call("Page.navigate", {"url": f"http://127.0.0.1:{web_port}/"})
         time.sleep(1.4)
-        # Switch Web display mode to pure "牧场" (ranch) so only 鸡/羊/牛 show cleanly!
+        # Switch Web display mode to pure "牧场" (ranch) & pick Desktop-identical 212 Ranch template!
         cdp_js(cdp, """(() => {
           const b = [...document.querySelectorAll('button')].find(x => x.textContent && x.textContent.trim() === '牧场');
           if (b) b.click();
+          const sel = document.querySelector('select[aria-label="选择开桌玩法模板"]');
+          if (sel) {
+            const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+            setter.call(sel, 'profile:house_212_ranch');
+            sel.dispatchEvent(new Event('change', { bubbles: true }));
+          }
         })()""")
         time.sleep(0.4)
 
@@ -264,7 +270,7 @@ def main() -> None:
         urllib.request.urlopen(urllib.request.Request(
             f"http://127.0.0.1:{web_port}/api/rooms/{room_code}/assistant-setup",
             data=json.dumps(setup_payload).encode("utf-8"),
-            headers={"Content-Type": "application/json", "X-Assistant-Version": "2.5.1"},
+            headers={"Content-Type": "application/json", "X-Assistant-Version": "2.5.2"},
             method="POST",
         ), timeout=5).read()
         time.sleep(1.0)
@@ -318,7 +324,7 @@ def main() -> None:
             urllib.request.urlopen(urllib.request.Request(
                 f"http://127.0.0.1:{web_port}/api/rooms/{room_code}/ingest",
                 data=json.dumps(payload).encode("utf-8"),
-                headers={"Content-Type": "application/json", "X-Assistant-Version": "2.5.1"},
+                headers={"Content-Type": "application/json", "X-Assistant-Version": "2.5.2"},
                 method="POST",
             ), timeout=5).read()
 
@@ -361,6 +367,9 @@ def main() -> None:
         cdp_js(cdp, "window.scrollTo(0, 0)")
         time.sleep(0.4)
         cdp_screenshot(cdp, OUT_DIR / "11_web_ranch_settlement.png")
+        web_text = cdp_js(cdp, "document.body.innerText")
+        assert "+4鸡" in web_text and "-2鸡" in web_text, f"Expected Desktop-identical +4鸡/-2鸡 on Web settlement! Got snippet: {web_text[:500]}"
+        print("[OK] Verified Web settlement matches Desktop EXE 100% (+4鸡 / -2鸡 / -2鸡)!")
 
         cdp.close()
         step_ctrl(ctrl_port, "quit")

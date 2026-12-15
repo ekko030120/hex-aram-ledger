@@ -1796,7 +1796,9 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
             </span>
             {rules.main.mode !== 'none' && (
               <span className="px-2 py-0.5 rounded-md bg-white/[0.05] text-zinc-200 tabular-nums">
-                每局 {formatRanch(rules.main.baseStakeCents, room.unitPreset, { withEmoji: false })}
+                {rules.main.mode === 'mode_212'
+                  ? `每队 ${formatRanch(rules.main.baseStakeCents, room.unitPreset, { withEmoji: false })}`
+                  : `每局 ${formatRanch(rules.main.baseStakeCents, room.unitPreset, { withEmoji: false })}`}
               </span>
             )}
             {draft.voidScope !== 'none' && (
@@ -3028,7 +3030,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                   </>
                 )}
                 <th className="py-2 pl-2 text-right font-medium text-[#f2dfb0]">
-                  名次 / 本局盈亏
+                  名次 / 本局净额
                 </th>
               </tr>
             </thead>

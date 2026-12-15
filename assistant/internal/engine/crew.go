@@ -107,11 +107,13 @@ type crewState struct {
 	warmCancel      context.CancelFunc
 	pendingWarmIDs  []string
 
-	pendingConfirm    *PendingCrewConfirmation
-	lastSoloSkip      string
-	liveCloudPaused   bool
-	livePauseReason   string
-	soloLiveLoggedKey string
+	pendingConfirm      *PendingCrewConfirmation
+	lastSoloSkip        string
+	lastSoloSkipGameID  string
+	lastSoloSkipPayload *cloud.MatchIngestPayload
+	liveCloudPaused     bool
+	livePauseReason     string
+	soloLiveLoggedKey   string
 }
 
 func (c *crewState) initLocked() {
@@ -234,6 +236,8 @@ func (e *Engine) resetCrewState() {
 	e.crew.coplayWarmedAt = time.Time{}
 	e.crew.pendingConfirm = nil
 	e.crew.lastSoloSkip = ""
+	e.crew.lastSoloSkipGameID = ""
+	e.crew.lastSoloSkipPayload = nil
 	e.crew.liveCloudPaused = false
 	e.crew.livePauseReason = ""
 	e.crew.soloLiveLoggedKey = ""
@@ -749,18 +753,46 @@ func (e *Engine) getPendingCrewConfirm() *PendingCrewConfirmation {
 	return &cp
 }
 
-func (e *Engine) getCrewStatusFlags() (lastSoloSkip string, livePaused bool, pauseReason string) {
+func (e *Engine) getCrewStatusFlags() (lastSoloSkip string, lastSoloSkipGameID string, livePaused bool, pauseReason string) {
 	e.crew.mu.Lock()
 	defer e.crew.mu.Unlock()
-	return e.crew.lastSoloSkip, e.crew.liveCloudPaused, e.crew.livePauseReason
+	return e.crew.lastSoloSkip, e.crew.lastSoloSkipGameID, e.crew.liveCloudPaused, e.crew.livePauseReason
 }
 
 // DismissSoloSkipNotice clears the lightweight solo-skip info notice.
 func (e *Engine) DismissSoloSkipNotice() {
 	e.crew.mu.Lock()
 	e.crew.lastSoloSkip = ""
+	e.crew.lastSoloSkipGameID = ""
+	e.crew.lastSoloSkipPayload = nil
 	e.crew.mu.Unlock()
 	e.notifyUI()
+}
+
+// canBootstrapRosterFromFloors reports whether it is safe to populate an empty Tab 0 roster
+// from ChampSelect / session team floors (e.g. assistant launched mid-ChampSelect or mid-game
+// while /lol-lobby/v2/lobby returned 404). Never bootstraps when L1 or L2 already proved solo.
+func (e *Engine) canBootstrapRosterFromFloors() bool {
+	e.mu.RLock()
+	autoSolo := e.cfg.AutoRecordSolo
+	e.mu.RUnlock()
+	if autoSolo {
+		return true
+	}
+	e.crew.mu.Lock()
+	defer e.crew.mu.Unlock()
+	if e.crew.activeMatchLobby != nil && e.crew.activeMatchLobby.SoloConfirmed {
+		return false
+	}
+	if e.crew.latestLobby != nil && e.crew.latestLobby.SoloConfirmed && time.Since(e.crew.latestLobby.ObservedAt) <= 15*time.Minute {
+		return false
+	}
+	if e.crew.activeSessionParty != nil && e.crew.activeSessionParty.HasPartyData {
+		if len(e.crew.activeSessionParty.SamePartyPUUIDs) < 2 && len(e.crew.activeSessionParty.SamePartyNames) < 2 {
+			return false
+		}
+	}
+	return true
 }
 
 // SetAutoRecordSolo toggles whether pure solo random matches auto-settle and push to cloud (default: false).
@@ -2161,6 +2193,72 @@ func (e *Engine) ResolvePendingCrewConfirm(ctx context.Context, gameID string, a
 			}
 			e.mu.Unlock()
 			e.addLog("ok", fmt.Sprintf("已同步至云端房间 %s（%s）", code, opts.CrewSummary))
+		}
+	}
+	e.notifyUI()
+	return rr, nil
+}
+
+// AcceptLastSoloSkip lets the host override a solo-guard interception in 1 click ("这局是开黑 · 立刻记账"),
+// settling the stored post-game payload directly into tonight's ledger and pushing to the bound cloud room.
+func (e *Engine) AcceptLastSoloSkip(ctx context.Context, gameID string) (*damage.RoundResult, error) {
+	e.crew.mu.Lock()
+	stored := e.crew.lastSoloSkipPayload
+	storedGID := e.crew.lastSoloSkipGameID
+	if stored == nil || (strings.TrimSpace(gameID) != "" && storedGID != strings.TrimSpace(gameID)) {
+		e.crew.mu.Unlock()
+		return nil, fmt.Errorf("当前没有待补记的被拦截对局，请点击「导入近期战绩」手动选取")
+	}
+	payload := *stored
+	payload.Players = append([]cloud.MatchIngestPlayer(nil), stored.Players...)
+	e.crew.lastSoloSkip = ""
+	e.crew.lastSoloSkipGameID = ""
+	e.crew.lastSoloSkipPayload = nil
+	e.crew.mu.Unlock()
+
+	opts := damage.IngestOptions{
+		KeepLiveRoster: true,
+		CrewSummary:    "手动确认开黑",
+		CrewSource:     "solo_accept",
+	}
+	rr, err := e.damage.ApplyMatchIngestWithOptions(payload, opts)
+	if err != nil {
+		return nil, err
+	}
+
+	e.addLog("ok", fmt.Sprintf("已补记该局至今晚账本：第 %d 局胜出 %s", rr.RoundNumber, strings.Join(rr.WinnerLabels, " / ")))
+
+	annotated := payload
+	annotated.Players = append([]cloud.MatchIngestPlayer(nil), payload.Players...)
+	annotateIngestWithRoundAndRoster(&annotated, rr, e.damage.Snapshot().Players)
+	e.mu.Lock()
+	srv := e.cfg.ServerURL
+	code := e.cfg.RoomCode
+	pin := e.cfg.Pin
+	cp := annotated
+	e.lastIngest = &cp
+	e.lastIngestAt = time.Now().Format("15:04:05")
+	e.lastIngestPushed = false
+	e.mu.Unlock()
+	e.syncHUD()
+
+	if protocol.IsValidRoomCode(code) && annotated.MatchOutcome != "remake" {
+		pCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		defer cancel()
+		resp, pushErr := e.cloudClient.PushMatchIngest(pCtx, srv, code, pin, annotated)
+		if pushErr != nil {
+			e.addLog("error", fmt.Sprintf("云端战绩同步失败（可点「重推最近战绩」重试）: %v", pushErr))
+		} else {
+			e.mu.Lock()
+			if annotated.GameID != "" {
+				e.seenGameIDs[annotated.GameID] = true
+			}
+			e.lastIngestPushed = true
+			if resp != nil && !resp.Duplicate {
+				e.pushedCount++
+			}
+			e.mu.Unlock()
+			e.addLog("ok", fmt.Sprintf("已补推该局战绩至云端房间 %s", code))
 		}
 	}
 	e.notifyUI()

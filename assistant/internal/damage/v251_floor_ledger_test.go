@@ -59,11 +59,12 @@ func TestLiveRoundUnlocks212ShuffleLockAndClearsStaleFloorsForNextChampSelect(t 
 
 	// Now Round 1 settles for real with those locked groups -> ledger recorded, lock released for Round 2!
 	soloBefore := snap1.Groups[1].PlayerIDs[0]
+	// Use strictly distinct pairwise sums (Sidon set 0,1,4,9,16) so no random shuffle can tie A vs C.
 	r1Players := make([]cloud.MatchIngestPlayer, 0, 5)
 	for i, p := range snap1.Players {
-		dmg := 30000 + i*1000
+		dmg := 30000 + i*i*1000
 		if p.ID == soloBefore {
-			dmg = 42000 // x2 => 84000 wins
+			dmg = 60000 // x2 => 120000 always wins
 		}
 		r1Players = append(r1Players, cloud.MatchIngestPlayer{
 			PUUID:        p.PUUID,
@@ -172,5 +173,141 @@ func TestLiveRosterSettlementAppliesIngestFloorsWhenChampSelectMissed(t *testing
 	// Verify bottom C group (u1, u3) pays B group (u4) 1 stake each (= 2 stakes total).
 	if len(rr.Ledger) != 2 {
 		t.Fatalf("expected 2 ledger lines (C->B), got %+v", rr.Ledger)
+	}
+}
+
+func TestBootstrapEmptyRosterFromChampSelectFloors(t *testing.T) {
+	eng := NewEngineWithOptions(EngineOptions{
+		StoragePath:     filepath.Join(t.TempDir(), "v252_bootstrap.json"),
+		LCUEmptyDefault: true,
+	})
+	if len(eng.Snapshot().Players) != 0 {
+		t.Fatalf("expected empty default roster, got %+v", eng.Snapshot().Players)
+	}
+	if err := eng.SetMode(Mode221); err != nil {
+		t.Fatal(err)
+	}
+	changed := eng.ApplyChampSelectFloorsWithBootstrap([]FloorSeat{
+		{Floor: 4, PUUID: "u4", Name: "无关风月", TagLine: "86762"},
+		{Floor: 2, PUUID: "u2", Name: "夏小蝶", TagLine: "38147"},
+		{Floor: 1, PUUID: "u1", Name: "折木夏凪", TagLine: "16538"},
+		{Floor: 5, PUUID: "u5", Name: "落水", TagLine: "54476"},
+		{Floor: 3, PUUID: "u3", Name: "ElectronicsS", TagLine: "58516"},
+	}, true)
+	if !changed {
+		t.Fatal("expected ApplyChampSelectFloorsWithBootstrap to populate empty Tab 0 roster")
+	}
+	snap := eng.Snapshot()
+	if snap.RosterSource != "lcu" || len(snap.Players) != 5 || !snap.FloorOrdered {
+		t.Fatalf("expected 5 floor-ordered LCU players, got src=%s len=%d floorOrdered=%v", snap.RosterSource, len(snap.Players), snap.FloorOrdered)
+	}
+	if len(snap.Groups) != 3 || snap.Groups[1].PlayerIDs[0] != "u3" || snap.Groups[1].Multiplier != 2 {
+		t.Fatalf("expected 3F ElectronicsS (u3) on doubled B group, got %+v", snap.Groups)
+	}
+}
+
+func TestChampSelectDodgeClearsFloorsAndSwapFollowedBySameFloorsRealigns(t *testing.T) {
+	eng := NewEngine(filepath.Join(t.TempDir(), "v252_dodge_swap.json"))
+	eng.SyncLobbyMembers(&lcu.LobbySnapshot{
+		QueueID: 2400,
+		Members: []lcu.LobbyMember{
+			{PUUID: "u1", DisplayName: "一", IsLeader: true},
+			{PUUID: "u2", DisplayName: "二"},
+			{PUUID: "u3", DisplayName: "三"},
+			{PUUID: "u4", DisplayName: "四"},
+			{PUUID: "u5", DisplayName: "五"},
+		},
+	})
+	_ = eng.SetMode(Mode221)
+	seats := []FloorSeat{
+		{Floor: 1, PUUID: "u1", Name: "一"},
+		{Floor: 2, PUUID: "u2", Name: "二"},
+		{Floor: 3, PUUID: "u3", Name: "三"},
+		{Floor: 4, PUUID: "u4", Name: "四"},
+		{Floor: 5, PUUID: "u5", Name: "五"},
+	}
+	if !eng.ApplyChampSelectFloors(seats) {
+		t.Fatal("expected initial floor seating to apply")
+	}
+	// Host manually swaps 1F (u1) and 3F (u3) without locking groups
+	if err := eng.SwapPlayers("u1", "u3"); err != nil {
+		t.Fatal(err)
+	}
+	if eng.Snapshot().FloorOrdered {
+		t.Fatal("expected FloorOrdered=false after SwapPlayers")
+	}
+	// Next ChampSelect arrives with identical floor integers: MUST still re-align groups to 1F-5F!
+	if !eng.ApplyChampSelectFloors(seats) {
+		t.Fatal("expected ApplyChampSelectFloors to re-align groups even when numeric floors match")
+	}
+	if !eng.Snapshot().FloorOrdered || eng.Snapshot().Groups[1].PlayerIDs[0] != "u3" {
+		t.Fatalf("expected 3F u3 restored to B group, got %+v", eng.Snapshot().Groups)
+	}
+	// Dodging back to Lobby clears stale champ-select floors cleanly
+	if !eng.ClearLiveFloors() {
+		t.Fatal("expected ClearLiveFloors to clear stale floors")
+	}
+	afterDodge := eng.Snapshot()
+	if afterDodge.FloorOrdered {
+		t.Fatal("expected FloorOrdered=false after dodge ClearLiveFloors")
+	}
+	for _, p := range afterDodge.Players {
+		if p.Floor != 0 {
+			t.Fatalf("expected Floor=0 after dodge, got %+v", p)
+		}
+	}
+}
+
+func TestManualRosterReceivesChampSelectFloorsAndDecoupledLiveRoundUnlocks(t *testing.T) {
+	eng := NewEngine(filepath.Join(t.TempDir(), "v252_manual_decoupled.json"))
+	if err := eng.SetManualRoster([]string{"折木夏凪", "夏小蝶", "ElectronicsS", "无关风月", "落水"}, 3); err != nil {
+		t.Fatal(err)
+	}
+	_ = eng.SetMode(Mode221)
+	ok := eng.ApplyChampSelectFloors([]FloorSeat{
+		{Floor: 1, PUUID: "p1", Name: "落水"},
+		{Floor: 2, PUUID: "p2", Name: "无关风月"},
+		{Floor: 3, PUUID: "p3", Name: "折木夏凪"},
+		{Floor: 4, PUUID: "p4", Name: "夏小蝶"},
+		{Floor: 5, PUUID: "p5", Name: "ElectronicsS"},
+	})
+	if !ok {
+		t.Fatal("expected manual roster with matching names to receive ChampSelect floors")
+	}
+	snap := eng.Snapshot()
+	if !snap.FloorOrdered || snap.Groups[1].PlayerIDs[0] != "manual_1_折木夏凪" {
+		t.Fatalf("expected 折木夏凪 on 3F B group for manual roster, got %+v", snap.Groups)
+	}
+
+	// Shuffle to lock groups, then settle a live round via decoupled path (KeepLiveRoster=true, Historical=false):
+	// must clear stale floors and unlock Mode221 groupsLocked for the next match!
+	if err := eng.ShuffleGroups(); err != nil {
+		t.Fatal(err)
+	}
+	_, err := eng.ApplyMatchIngestWithOptions(cloud.MatchIngestPayload{
+		Source:          "lcu",
+		GameID:          "G_DECOUPLED_LIVE",
+		QueueName:       "海克斯大乱斗",
+		GameDurationSec: 1100,
+		MatchOutcome:    "win",
+		Players: []cloud.MatchIngestPlayer{
+			{PUUID: "p1", SummonerName: "落水", Floor: 1, Damage: 25000},
+			{PUUID: "p2", SummonerName: "无关风月", Floor: 2, Damage: 35000},
+			{PUUID: "p3", SummonerName: "折木夏凪", Floor: 3, Damage: 40000},
+			{PUUID: "p4", SummonerName: "夏小蝶", Floor: 4, Damage: 22000},
+			{PUUID: "p5", SummonerName: "ElectronicsS", Floor: 5, Damage: 30000},
+		},
+	}, IngestOptions{KeepLiveRoster: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := eng.Snapshot()
+	if after.GroupsLocked {
+		t.Fatal("expected decoupled live non-remake round to unlock Mode221 groupsLocked")
+	}
+	for _, p := range after.Players {
+		if p.Floor != 0 {
+			t.Fatalf("expected decoupled live round to clear stale Floor on live roster, got %+v", p)
+		}
 	}
 }

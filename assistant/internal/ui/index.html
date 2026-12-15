@@ -2250,6 +2250,7 @@
       <div class="solo-skip-strip" id="soloSkipStrip" role="status">
         <div id="soloSkipText" style="min-width:0;flex:1;"></div>
         <div class="btn-row">
+          <button type="button" class="btn btn-primary btn-sm" id="acceptSoloSkipBtn" onclick="acceptSoloSkipMatch()" style="display:none;">这局是开黑 · 立刻记账</button>
           <button type="button" class="btn btn-sm" onclick="openRecentMatchesModal()">导入近期战绩</button>
           <button type="button" class="btn btn-sm" onclick="dismissSoloSkipNotice()">知道了</button>
         </div>
@@ -2381,7 +2382,7 @@
         <div class="panel" id="nightLedgerPanel">
           <div class="panel-head">
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-              <span class="panel-title">🧾 今晚记账 · 散场统一结清</span>
+              <span class="panel-title" style="display:inline-flex;align-items:center;gap:6px;"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M8 7h8"/><path d="M8 11h8"/><path d="M8 15h5"/></svg>今晚记账 · 散场统一结清</span>
               <span class="sub-tag" id="ledgerRuleSummary"></span>
             </div>
             <div class="btn-row">
@@ -2484,7 +2485,7 @@
           <span class="sub-tag" id="hudStateTag">未开启</span>
         </div>
         <div style="font-size:12px;color:var(--text-sec);">
-          无边框模式下悬浮在游戏角落，实时查看选人楼层与赛后伤害，零注入零遮挡。
+          无边框模式下悬浮在游戏角落，实时查看选人楼层与赛后伤害，纯只读零遮挡。
         </div>
         <div class="btn-row">
           <button type="button" class="btn btn-primary btn-sm" id="hudToggleBtn" onclick="toggleHud()">开启置顶 HUD</button>
@@ -2561,7 +2562,7 @@
           <span class="sub-tag" id="sideUpdateStatusTag">检测中</span>
         </div>
         <div style="font-size:12px;color:var(--text-sec);" id="sideUpdateSummary">
-          当前版本 v2.5.0 · 支持内置校验与一键热更新
+          当前版本 v2.5.2 · 支持内置校验与一键热更新
         </div>
         <div class="btn-row">
           <button type="button" class="btn btn-sm" id="sideCheckUpdateBtn" onclick="checkForUpdates(true)">检查更新</button>
@@ -2581,7 +2582,7 @@
       <div class="side-sec">
         <div class="side-sec-title">
           <span>客户端连接诊断</span>
-          <span class="sub-tag" id="verTag">v2.5.0</span>
+          <span class="sub-tag" id="verTag">v2.5.2</span>
         </div>
         <div class="diag-row"><span>本机客户端 (LCU)</span><strong id="diagLcu">检测中</strong></div>
         <div class="diag-row"><span>WebSocket 实时流</span><strong id="diagWs">待机</strong></div>
@@ -3270,7 +3271,12 @@
       const soloStrip = document.getElementById('soloSkipStrip');
       if (soloStrip) {
         const skipMsg = sys?.lastSoloSkipNotice || '';
+        const skipGid = sys?.lastSoloSkipGameId || '';
         soloStrip.classList.toggle('show', Boolean(skipMsg));
+        const acceptBtn = document.getElementById('acceptSoloSkipBtn');
+        if (acceptBtn) {
+          acceptBtn.style.display = (skipMsg && skipGid && !isReadOnlyCheckout()) ? 'inline-flex' : 'none';
+        }
         if (skipMsg) {
           setHTML(
             document.getElementById('soloSkipText'),
@@ -3483,11 +3489,12 @@
         `;
       }).join('');
 
+      const mapLabel = (t.mapName && t.mapName !== badgeLabel) ? t.mapName : '嚎哭深渊 · 海克斯大乱斗';
       setHTML(panel, `
         <div class="live-tel-head">
           <div class="live-tel-left">
             <span class="live-badge"><span class="dot"></span>${esc(badgeLabel)}</span>
-            <span style="font-weight:700;font-size:12.5px;">${esc(t.mapName || '嚎哭深渊 · 海克斯大乱斗')}</span>
+            <span style="font-weight:700;font-size:12.5px;">${esc(mapLabel)}</span>
             ${cloudPausedBadge}
             ${latestEv ? `<span class="live-event-pill">${esc(latestEv.summary)}</span>` : ''}
           </div>
@@ -4596,7 +4603,7 @@
       return `
         <div class="panel" style="margin-top:12px;">
           <div class="panel-head">
-            <span class="panel-title">🧾 本局记账 · 只记不结</span>
+            <span class="panel-title" style="display:inline-flex;align-items:center;gap:6px;"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M8 7h8"/><path d="M8 11h8"/><path d="M8 15h5"/></svg>本局记账 · 只记不结</span>
             <span class="sub-tag">散场在「总榜」统一结清 · 主盘 ${fmtLedger(rule.mainStake)}${esc(unit)} · 挂包 ${fmtLedger(rule.hookStake)}${esc(unit)}</span>
           </div>
           ${lines.length ? `<div class="ledger-lines">${lines.map(ln => `
@@ -4955,7 +4962,7 @@
     function renderSideDiagnostics() {
       const sys = state.sys;
       if (!sys) return;
-      document.getElementById('verTag').textContent = 'v' + (sys.version || '2.5.0');
+      document.getElementById('verTag').textContent = 'v' + (sys.version || '2.5.2');
       const autoSoloChk = document.getElementById('autoRecordSoloChk');
       if (autoSoloChk) autoSoloChk.checked = Boolean(sys.autoRecordSolo);
       const crewDiagEl = document.getElementById('diagCrew');
@@ -5680,6 +5687,21 @@
       try {
         state.sys = await postJSON('/api/crew/dismiss-solo-notice', {});
         renderAll();
+      } catch (e) { showToast(e.message); }
+    }
+
+    async function acceptSoloSkipMatch() {
+      const gid = state.sys?.lastSoloSkipGameId || '';
+      try {
+        const res = await postJSON('/api/crew/accept-solo', { gameId: gid });
+        if (res.status) state.sys = res.status;
+        if (res.damage) {
+          state.damage = res.damage;
+          syncKnownRoundFromDamage(res.damage);
+        }
+        renderAll();
+        if (state.autoSwitchSettle) switchTab(1);
+        showToast('已将该局补记入今晚账本');
       } catch (e) { showToast(e.message); }
     }
 
@@ -6786,7 +6808,7 @@
         }
       }
       if (sideSum) {
-        const curV = u.currentVersion || sys.version || '2.5.0';
+        const curV = u.currentVersion || sys.version || '2.5.2';
         const checked = u.checkedAt ? ` · 上次检查 ${u.checkedAt}` : '';
         if (u.updateAvailable && u.latestVersion) {
           sideSum.textContent = `当前 v${curV} → 最新 v${u.latestVersion}${u.downloadSize ? ' (' + fmtMB(u.downloadSize) + ')' : ''}${checked}`;
@@ -6926,7 +6948,7 @@
         } else if (res.phase === 'error') {
           showToast('检查更新失败：' + (res.error || '网络异常'));
         } else {
-          showToast(`当前 v${res.currentVersion || state.sys?.version || '2.5.0'} 已是最新版本`);
+          showToast(`当前 v${res.currentVersion || state.sys?.version || '2.5.2'} 已是最新版本`);
         }
       } catch (e) {
         showToast('检查更新失败：' + e.message);

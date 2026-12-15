@@ -251,4 +251,31 @@ describe('desktop assistant ↔ web mode / group correspondence', () => {
       ['C', 1],
     ]);
   });
+
+  it('maps floor-ordered players onto 1楼..5楼 placeholder seats in strict 1F..5F order even when payload array is unsorted', () => {
+    const blank = createFreshRoom('楼层排序新桌');
+    const unsortedFloorSetup: AssistantSetupPayload = {
+      ...setup22,
+      mode: '2+2+1',
+      modeLabel: '212',
+      groupsLocked: false,
+      floorOrdered: true,
+      players: [
+        { name: '无关风月', floor: 4, group: 'C', multiplier: 1, factorPct: 100, isHost: false, excluded: false },
+        { name: 'ElectronicsS', floor: 3, group: 'B', multiplier: 2, factorPct: 100, isHost: false, excluded: false },
+        { name: '折木夏凪', floor: 1, group: 'A', multiplier: 1, factorPct: 100, isHost: true, excluded: false },
+        { name: '落水不及我意深', floor: 5, group: 'C', multiplier: 1, factorPct: 100, isHost: false, excluded: false },
+        { name: '夏夏夏夏夏小蝶丶', floor: 2, group: 'A', multiplier: 1, factorPct: 100, isHost: false, excluded: false },
+      ],
+    };
+
+    const renames = computePlaceholderRenamesFromSetup(unsortedFloorSetup, blank.players);
+    expect(renames.map((r) => r.newName)).toEqual([
+      '折木夏凪',
+      '夏夏夏夏夏小蝶丶',
+      'ElectronicsS',
+      '无关风月',
+      '落水不及我意深',
+    ]);
+  });
 });

@@ -3,7 +3,7 @@
 Generate synced neural Chinese voiceover (edge-tts zh-CN-YunxiNeural),
 copyright-free 120 BPM warm synth-chill BGM + scene SFX,
 sidechain-ducked mix normalized to -16 LUFS, plus timeline.json & .srt subtitles
-for the v2.5.1 Desktop EXE + Web Ranch Tutorial Video.
+for the v2.5.2 Desktop EXE + Web Ranch Tutorial Video.
 
 Enforces an automated ZERO-SENSITIVE-WORD compliance gate before audio generation.
 """
@@ -24,7 +24,7 @@ from scipy.signal import butter, filtfilt
 
 PROMO_DIR = Path(__file__).resolve().parent
 AUDIO_DIR = PROMO_DIR / "tutorial_audio"
-SRT_PATH = PROMO_DIR / "hex-aram-tutorial-v251.srt"
+SRT_PATH = PROMO_DIR / "hex-aram-tutorial-v252.srt"
 VOICE = "zh-CN-YunxiNeural"
 RATE = "+16%"
 SR = 48000
@@ -51,8 +51,8 @@ SCENES = [
         "id": "intro",
         "lead_in": 0.18,
         "tail_pad": 0.24,
-        "text": "评论区小伙伴反馈的两个问题，v2.5.1 已经全部彻底修好！今天就用真实对局战绩，手把手演示桌面端加网页端的完整用法。",
-        "subtitle": "评论区痛点全修复 · v2.5.1 桌面端 + 网页端 实机完整教程",
+        "text": "评论区小伙伴反馈的两个问题，v2.5.2 已经全部彻底修好！今天就用真实对局战绩，手把手演示桌面端加网页端的完整用法。",
+        "subtitle": "评论区痛点全修复 · v2.5.2 桌面端 + 网页端 实机完整教程",
         "sfx": "drop",
     },
     {
@@ -67,8 +67,8 @@ SCENES = [
         "id": "auto212",
         "lead_in": 0.14,
         "tail_pad": 0.26,
-        "text": "重点看第一个修复：现在一进入选人或对局，助手就会自动识别一到五楼楼层，按一二楼 A 组、三楼单人双倍 B 组、四五楼 C 组自动排好 212，再也不用手动调楼层！",
-        "subtitle": "02 · 进对局自动识别 1F-5F 楼层 · 212 自动分组零手动调整",
+        "text": "重点看第一个修复：现在一进入选人或对局，就算对局中途才打开，助手也能自动识别一到五楼楼层，按一二楼 A 组、三楼单人双倍 B 组、四五楼 C 组自动排好 212，再也不用手动调楼层！",
+        "subtitle": "02 · 进对局自动识别 1F-5F 楼层（含局中补全）· 212 自动分组零手调",
         "sfx": "impact",
     },
     {
@@ -107,8 +107,8 @@ SCENES = [
         "id": "web_ranch",
         "lead_in": 0.14,
         "tail_pad": 0.26,
-        "text": "每局结束网页端自动弹出核对窗口，五人楼层、伤害与 B 组单人双倍一键确认填入；切到结算页，动态规划自动算出最少步数的牧场鸡羊结清方案，平衡百分百。",
-        "subtitle": "07 · 网页端自动录数 + 牧场鸡羊牛结清（Bitmask DP 最少步数）",
+        "text": "开桌选 212 牧场伤害桌模板，每局结束网页端自动弹出核对窗口，五人楼层、伤害与 B 组单人双倍一键确认填入；切到结算页，动态规划两步算出与桌面端完全一致的牧场鸡羊结清方案，平衡百分百。",
+        "subtitle": "07 · 网页端自动录数 + 牧场鸡羊牛结清（与桌面端同口径 · 两步平衡）",
         "sfx": "impact",
     },
     {
@@ -123,8 +123,8 @@ SCENES = [
         "id": "outro",
         "lead_in": 0.14,
         "tail_pad": 0.78,
-        "text": "桌面助手 v2.5.1 仅九点二兆免安装，严格只读官方本地接口，开源免费。网页地址与直连下载见简介和置顶评论，记得点赞收藏支持！",
-        "subtitle": "v2.5.1 仅 9.2 MB 免安装 · 只读官方接口 · 开源免费，链接见简介置顶",
+        "text": "桌面助手 v2.5.2 仅九点二兆免安装，严格只读官方本地接口，开源免费。网页地址与直连下载见简介和置顶评论，记得点赞收藏支持！",
+        "subtitle": "v2.5.2 仅 9.23 MB 免安装 · 只读官方接口 · 开源免费，链接见简介置顶",
         "sfx": "resolve",
     },
 ]

@@ -56,6 +56,18 @@ function buildBuiltinProfiles(): HouseRuleProfile[] {
   gentleRules.damageGapCrit.minDamageThreshold = 12000;
   gentleRules.damageGapCrit.multiplier = 2;
 
+  // 4. 212 牧场伤害桌 (10 / 100 / 1000 · 与桌面助手 212 口径 100% 一致：每队 2鸡 = 双人各1鸡 / 3楼单人2鸡)
+  const ranch212Preset = deepClone(DEFAULT_UNIT_PRESETS[1]);
+  const ranch212Chicken = 10 * AMOUNT_SCALE;
+  const ranch212Rules = createDefaultRules(ranch212Chicken);
+  ranch212Rules.main.mode = 'mode_212';
+  ranch212Rules.main.baseStakeCents = 2 * ranch212Chicken; // 每队 2鸡：两人组各 1鸡，3楼单人 2鸡
+  ranch212Rules.metric.metricType = 'damage';
+  ranch212Rules.winLoss.enabled = false;
+  ranch212Rules.pentakill.bountyPerTeammateCents = 0;
+  ranch212Rules.pentakill.exemptFromBottom = false;
+  ranch212Rules.pentakill.doubleMainStake = false;
+
   return [
     {
       id: 'house_friends_classic',
@@ -165,6 +177,19 @@ function buildBuiltinProfiles(): HouseRuleProfile[] {
           amountPerPersonCents: gentleChicken,
         },
       ],
+    },
+    {
+      id: 'house_212_ranch',
+      name: '212 牧场伤害桌（桌面同口径 · 每人1鸡）',
+      description:
+        '亲友十进制 (1鸡=10/1羊=100/1牛=1000) · 212 楼层分组 (1-2楼 A / 3楼×2 B / 4-5楼 C) · 双人组每人1鸡、3楼单人2鸡，与桌面助手 100% 同数',
+      isBuiltin: true,
+      createdAt: BUILTIN_TIMESTAMP,
+      updatedAt: BUILTIN_TIMESTAMP,
+      unitPreset: ranch212Preset,
+      defaultRules: ranch212Rules,
+      defaultVariantTags: ['禁炸局'],
+      specialPenaltyPresets: [],
     },
   ];
 }

@@ -2,6 +2,7 @@ package damage
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"hex-aram-assistant/internal/lcu"
@@ -112,15 +113,144 @@ type FloorSeat struct {
 	TagLine    string
 }
 
+// ClearLiveFloors removes transient champ-select floor markers from tonight's live roster
+// (e.g. when someone dodges ChampSelect and returns to Lobby) and restores neutral group subtitles
+// when unlocked. Reports whether anything changed.
+func (e *Engine) ClearLiveFloors() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.isDemo || len(e.players) == 0 {
+		return false
+	}
+	changed := false
+	for i := range e.players {
+		if e.players[i].Floor != 0 {
+			e.players[i].Floor = 0
+			changed = true
+		}
+	}
+	if !changed {
+		return false
+	}
+	if !e.groupsLocked {
+		e.buildDefaultGroupsLocked(false)
+	}
+	e.persistLocked()
+	return true
+}
+
 // ApplyChampSelectFloors records where everyone sits in champ select on tonight's live roster, so
 // 212 groups read 1-2楼 / 3楼 / 4-5楼 exactly as on the client while the game is still running.
 // Groups the host arranged by hand stay as they are. Reports whether anything changed.
 func (e *Engine) ApplyChampSelectFloors(seats []FloorSeat) bool {
+	return e.ApplyChampSelectFloorsWithBootstrap(seats, false)
+}
+
+// ApplyChampSelectFloorsWithBootstrap applies 1F-5F champ-select floors onto tonight's live roster
+// (supporting both LCU and matching manual rosters). When allowBootstrap is true and the live roster
+// is empty or still on untouched placeholder slots (e.g. assistant opened mid-ChampSelect or mid-game
+// while /lol-lobby/v2/lobby returned 404), it also bootstraps the live LCU roster directly from seats.
+func (e *Engine) ApplyChampSelectFloorsWithBootstrap(seats []FloorSeat, allowBootstrap bool) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.isDemo || e.rosterSource != "lcu" || len(seats) == 0 {
+	if e.isDemo || len(seats) == 0 {
 		return false
 	}
+
+	// Bootstrap live LCU roster from ChampSelect / session floors when Tab 0 has no live players yet.
+	if allowBootstrap && (len(e.players) == 0 || e.isUntouchedDefaultSlotRosterLocked()) {
+		validSeats := make([]FloorSeat, 0, len(seats))
+		for _, s := range seats {
+			if s.Floor > 0 && (lcu.CleanPUUID(s.PUUID) != "" || s.SummonerID > 0 || strings.TrimSpace(s.Name) != "") {
+				validSeats = append(validSeats, s)
+			}
+		}
+		if len(validSeats) >= 2 && len(validSeats) <= 5 {
+			sort.SliceStable(validSeats, func(i, j int) bool {
+				return validSeats[i].Floor < validSeats[j].Floor
+			})
+			nextPlayers := make([]Player, 0, len(validSeats))
+			for i, s := range validSeats {
+				puuid := lcu.CleanPUUID(s.PUUID)
+				id := puuid
+				if id == "" && s.SummonerID > 0 {
+					id = fmt.Sprintf("sid_%d", s.SummonerID)
+				}
+				rawName := strings.TrimSpace(s.Name)
+				tagLine := strings.TrimSpace(s.TagLine)
+				if hashIdx := strings.Index(rawName, "#"); hashIdx > 0 {
+					if tagLine == "" {
+						tagLine = strings.TrimSpace(rawName[hashIdx+1:])
+					}
+					rawName = strings.TrimSpace(rawName[:hashIdx])
+				}
+				if rawName == "" {
+					rawName = fmt.Sprintf("%d楼", s.Floor)
+				}
+				if id == "" {
+					id = fmt.Sprintf("lcu_%d_%s", i+1, normName(rawName))
+				}
+				p := Player{
+					ID:          id,
+					PUUID:       puuid,
+					SummonerID:  s.SummonerID,
+					Name:        rawName,
+					GameName:    rawName,
+					TagLine:     tagLine,
+					Floor:       s.Floor,
+					IsHost:      i == 0,
+					AvatarColor: avatarPalette[i%len(avatarPalette)],
+				}
+				p.Factor = e.recallFactorLocked(p)
+				if alias := e.recallAliasLocked(p); alias != "" {
+					p.CustomName = alias
+					p.Name = alias
+				}
+				p.Excluded = e.recallExcludedLocked(p)
+				nextPlayers = append(nextPlayers, p)
+			}
+			activeCnt := 0
+			for _, p := range nextPlayers {
+				if !p.Excluded {
+					activeCnt++
+				}
+			}
+			if activeCnt < 2 {
+				for i := range nextPlayers {
+					nextPlayers[i].Excluded = false
+				}
+			}
+			// Disambiguate duplicate display names using #tagLine when not custom-aliased
+			nameCounts := make(map[string]int, len(nextPlayers))
+			for _, p := range nextPlayers {
+				nameCounts[normName(p.Name)]++
+			}
+			for i := range nextPlayers {
+				if nextPlayers[i].CustomName == "" && nameCounts[normName(nextPlayers[i].Name)] > 1 && nextPlayers[i].TagLine != "" && !strings.Contains(nextPlayers[i].Name, "#") {
+					nextPlayers[i].Name = nextPlayers[i].Name + "#" + nextPlayers[i].TagLine
+					nextPlayers[i].GameName = nextPlayers[i].Name
+				}
+			}
+			e.players = nextPlayers
+			e.rosterSource = "lcu"
+			e.lcuRosterUnconfirmed = false
+			if e.mode == ModeCustom10 {
+				e.mode = Mode221
+			}
+			e.groupsLocked = false
+			e.buildDefaultGroupsLocked(false)
+			e.persistLocked()
+			return true
+		}
+	}
+
+	if len(e.players) == 0 || e.isUntouchedDefaultSlotRosterLocked() {
+		return false
+	}
+	if e.rosterSource != "lcu" && e.rosterSource != "manual" {
+		return false
+	}
+
 	assignedFloor := make([]int, len(e.players))
 	usedSeat := make([]bool, len(seats))
 
@@ -165,6 +295,27 @@ func (e *Engine) ApplyChampSelectFloors(seats []FloorSeat) bool {
 		}
 	}
 
+	// For a manual roster, only apply floors when every active player matched a distinct floor seat
+	// so an unrelated offline roster is never partially overwritten.
+	if e.rosterSource == "manual" {
+		seen := make(map[int]bool, len(e.players))
+		activeTotal := 0
+		for i, p := range e.players {
+			if p.Excluded {
+				continue
+			}
+			activeTotal++
+			fl := assignedFloor[i]
+			if fl <= 0 || seen[fl] {
+				return false
+			}
+			seen[fl] = true
+		}
+		if activeTotal < 2 {
+			return false
+		}
+	}
+
 	changed := false
 	for i := range e.players {
 		if e.players[i].Floor != assignedFloor[i] {
@@ -172,7 +323,8 @@ func (e *Engine) ApplyChampSelectFloors(seats []FloorSeat) bool {
 			changed = true
 		}
 	}
-	if !changed {
+	needGroupRebuild := !e.groupsLocked && completeFloors(e.activePlayersLocked()) && (changed || !e.groupsFollowFloorsLocked())
+	if !changed && !needGroupRebuild {
 		return false
 	}
 	if !e.groupsLocked {

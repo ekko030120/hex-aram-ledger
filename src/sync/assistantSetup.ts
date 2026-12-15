@@ -146,7 +146,12 @@ export function alignStatsWithAssistantSetup(
     id: `setup_${idx + 1}`,
     rawName: setupPlayerSourceName(p),
     displayName: p.name,
+    floor:
+      typeof p.floor === 'number' && Number.isInteger(p.floor) && p.floor >= 1 && p.floor <= 10
+        ? p.floor
+        : undefined,
     assistantGroup: p.group,
+    assistantGroupMultiplier: p.multiplier,
     assistantFactorPct: p.factorPct,
     kills: 0,
     deaths: 0,
@@ -216,7 +221,16 @@ export function computePlaceholderRenamesFromSetup(
   setup: AssistantSetupPayload,
   roomPlayers: Player[]
 ): Array<{ playerId: string; oldName: string; newName: string }> {
-  const counted = setup.players.filter((p) => !p.excluded && p.name.trim());
+  const countedRaw = setup.players.filter((p) => !p.excluded && p.name.trim());
+  const allHaveDistinctFloors =
+    countedRaw.length >= 2 &&
+    countedRaw.every(
+      (p) => typeof p.floor === 'number' && Number.isInteger(p.floor) && p.floor >= 1
+    ) &&
+    new Set(countedRaw.map((p) => p.floor)).size === countedRaw.length;
+  const counted = allHaveDistinctFloors
+    ? [...countedRaw].sort((a, b) => (a.floor ?? 99) - (b.floor ?? 99))
+    : countedRaw;
   const activeSeatPlayers = roomPlayers
     .filter((p) => p.role === 'player' && p.active)
     .sort((a, b) => a.seat - b.seat);

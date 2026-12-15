@@ -326,7 +326,7 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
                 </>
               ) : (
                 <>
-                  <Copy className="w-3.5 h-3.5" aria-hidden="true" /> 复制微信战报
+                  <Copy className="w-3.5 h-3.5" aria-hidden="true" /> 复制群战报
                 </>
               )}
             </button>
@@ -393,7 +393,7 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
               {ledger.voidedRounds > 0 ? ` (流局 ${ledger.voidedRounds})` : ''}
             </span>
             <span>
-              累计流水{' '}
+              累计流转{' '}
               <strong className="text-[#e8cb8a]">
                 {displayMode === 'numeric'
                   ? `${formatNumeric(ledger.totalGameVolumeCents)} ${room.unitPreset.baseUnitName}`
@@ -519,7 +519,7 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
             <thead>
               <tr className="border-b border-white/[0.08] text-zinc-400">
                 <th className="py-2 pr-2 font-medium">排名 / 玩家</th>
-                <th className="py-2 px-2 text-right font-medium">总盈亏</th>
+                <th className="py-2 px-2 text-right font-medium">牧场总净额</th>
                 {hasMidGameCheckouts && (
                   <>
                     <th className="py-2 px-2 text-right font-medium">已结清</th>

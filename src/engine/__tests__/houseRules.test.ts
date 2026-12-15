@@ -11,6 +11,7 @@ import {
   validateHouseRuleProfile,
 } from '../houseRules';
 import { calculateRoundSettlement } from '../roundEngine';
+import { solveMinimalTransfers } from '../settlement';
 import { AMOUNT_SCALE, RoundInput } from '../types';
 
 describe('Squad house-rule default profiles', () => {
@@ -226,5 +227,104 @@ describe('Squad house-rule default profiles', () => {
     badObj.houseRuleProfiles[0].unitPreset.units[0].valueCents = -10;
     const badParsed = parseAndValidateImportJson(JSON.stringify(badObj));
     expect(badParsed.ok).toBe(false);
+  });
+
+  it('provides house_212_ranch profile with Desktop-identical 212 integer chicken settlement (no half-chicken remainder)', () => {
+    const profile = createDefaultHouseRuleProfiles().find(
+      (p) => p.id === 'house_212_ranch'
+    );
+    expect(profile).toBeDefined();
+    expect(profile!.defaultRules.main.mode).toBe('mode_212');
+    expect(profile!.defaultRules.winLoss.enabled).toBe(false);
+    expect(profile!.defaultRules.pentakill.bountyPerTeammateCents).toBe(0);
+
+    const room = createRoomFromHouseRuleProfile('212牧场同口径测试', profile!);
+    const names = [
+      '折木夏凪',
+      '夏夏夏夏夏小蝶丶',
+      'ElectronicsS',
+      '无关风月',
+      '落水不及我意深',
+    ];
+    room.players.forEach((p, idx) => {
+      p.name = names[idx];
+    });
+
+    const threeGames: Array<{
+      id: string;
+      outcome: 'win' | 'loss';
+      damages: number[];
+      pentas: number[];
+    }> = [
+      { id: 'r1', outcome: 'win', damages: [65645, 36213, 66351, 66417, 28001], pentas: [0, 0, 0, 0, 0] },
+      { id: 'r2', outcome: 'win', damages: [119749, 14191, 49792, 57889, 36481], pentas: [1, 0, 0, 0, 0] },
+      { id: 'r3', outcome: 'loss', damages: [12814, 16508, 49690, 54469, 28559], pentas: [0, 0, 0, 1, 0] },
+    ];
+
+    const chicken = 10 * AMOUNT_SCALE;
+    const netById = new Map<string, number>(room.players.map((p) => [p.id, 0]));
+
+    threeGames.forEach((g, idx) => {
+      const roundInput: RoundInput = {
+        id: g.id,
+        roundNumber: idx + 1,
+        createdAt: new Date().toISOString(),
+        matchOutcome: g.outcome,
+        variantTags: [],
+        note: '',
+        voidScope: 'none',
+        luckySeed: idx + 1,
+        ruleSnapshot: {
+          ...room.defaultRules,
+          unitPresetSnapshot: room.unitPreset,
+          persistentHooksSnapshot: [],
+        },
+        playerStats: room.players.map((p, i) => ({
+          playerId: p.id,
+          damage: g.damages[i],
+          damageTaken: 0,
+          gold: 0,
+          kills: 0,
+          deaths: 0,
+          assists: 0,
+          healing: 0,
+          heartsteelStacks: 0,
+          customScore: 0,
+          pentakills: g.pentas[i],
+          forcedBottom: false,
+          team212: i < 2 ? 'A' : i === 2 ? 'B' : 'C',
+        })),
+        persistentHookEntries: [],
+        adhocHooks: [],
+        bonusFines: [],
+        sideBets: [],
+      };
+      const res = calculateRoundSettlement(roundInput, room.players, []);
+      expect(res.zeroSumCheckCents).toBe(0);
+      for (const b of res.playerBreakdowns) {
+        netById.set(b.playerId, (netById.get(b.playerId) ?? 0) + b.totalCents);
+      }
+    });
+
+    // Exact parity with Desktop EXE (MainStake = 1鸡):
+    // ElectronicsS +4鸡, 折木 0, 夏小蝶 0, 无关风月 -2鸡, 落水 -2鸡
+    const netByName = Object.fromEntries(
+      room.players.map((p) => [p.name, netById.get(p.id) ?? 0])
+    );
+    expect(netByName).toEqual({
+      '折木夏凪': 0,
+      '夏夏夏夏夏小蝶丶': 0,
+      ElectronicsS: 4 * chicken,
+      '无关风月': -2 * chicken,
+      '落水不及我意深': -2 * chicken,
+    });
+
+    const plan = solveMinimalTransfers(
+      Object.fromEntries(
+        room.players.map((p) => [p.id, netById.get(p.id) ?? 0])
+      )
+    );
+    expect(plan.transfers).toHaveLength(2);
+    expect(plan.transfers.every((t) => t.amountCents === 2 * chicken)).toBe(true);
   });
 });

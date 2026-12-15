@@ -1444,6 +1444,32 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 		eng.DismissSoloSkipNotice()
 		writeJSON(w, http.StatusOK, eng.Snapshot())
 	})
+	mux.HandleFunc("/api/crew/accept-solo", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		if rejectIfOfflineReadOnly(w) {
+			return
+		}
+		var body struct {
+			GameID string `json:"gameId"`
+		}
+		if r.Body != nil {
+			_ = json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body)
+		}
+		aCtx, aCancel := context.WithTimeout(ctx, 10*time.Second)
+		defer aCancel()
+		if _, err := eng.AcceptLastSoloSkip(aCtx, body.GameID); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":     true,
+			"status": eng.Snapshot(),
+			"damage": eng.Damage().Snapshot(),
+		})
+	})
 
 	return withLocalSecurityGuard(mux, actualPort)
 }

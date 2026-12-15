@@ -24,7 +24,7 @@ import (
 )
 
 // AppVersion is the semantic version of this binary (overridable via -ldflags -X).
-var AppVersion = "2.5.1"
+var AppVersion = "2.5.2"
 
 // SavedConfig persists non-sensitive assistant settings under %LOCALAPPDATA%\HexAramAssistant.
 type SavedConfig struct {
@@ -94,6 +94,7 @@ type Snapshot struct {
 	LiveTelemetryCloudPauseReason string                   `json:"liveTelemetryCloudPauseReason,omitempty"`
 	PendingCrewConfirm            *PendingCrewConfirmation `json:"pendingCrewConfirm,omitempty"`
 	LastSoloSkipNotice            string                   `json:"lastSoloSkipNotice,omitempty"`
+	LastSoloSkipGameID            string                   `json:"lastSoloSkipGameId,omitempty"`
 	CrewStats                     *CrewCacheSummary        `json:"crewStats,omitempty"`
 }
 
@@ -547,7 +548,7 @@ func (e *Engine) syncHUD() {
 		}
 	}
 
-	_, liveCloudPaused, _ := e.getCrewStatusFlags()
+	_, _, liveCloudPaused, _ := e.getCrewStatusFlags()
 
 	e.mu.RLock()
 	if bannedAlert == "" && e.lastIngest != nil && len(e.lastIngest.BannedAugmentsDetected) > 0 {
@@ -685,7 +686,7 @@ func (e *Engine) Snapshot() Snapshot {
 	setupView := e.setupSyncSnapshot()
 	seq := e.StatusSeq()
 	pendingCrew := e.getPendingCrewConfirm()
-	lastSoloSkip, liveCloudPaused, livePauseReason := e.getCrewStatusFlags()
+	lastSoloSkip, lastSoloSkipGID, liveCloudPaused, livePauseReason := e.getCrewStatusFlags()
 	crewStats := e.crewCacheSummary()
 	e.mu.RLock()
 	defer e.mu.RUnlock()
@@ -744,6 +745,7 @@ func (e *Engine) Snapshot() Snapshot {
 		LiveTelemetryCloudPauseReason: livePauseReason,
 		PendingCrewConfirm:            pendingCrew,
 		LastSoloSkipNotice:            lastSoloSkip,
+		LastSoloSkipGameID:            lastSoloSkipGID,
 		CrewStats:                     crewStats,
 	}
 }
@@ -2326,7 +2328,16 @@ func (e *Engine) onPhaseTransition(ctx context.Context, client *lcu.Client, phas
 			e.mu.Unlock()
 		}
 		e.mu.RLock()
-		needChampPoll := prev != "ChampSelect" || e.floors == nil || len(e.floors.Entries) == 0 || !e.wsConnected
+		floorsIncomplete := e.floors == nil || len(e.floors.Entries) < 2
+		if !floorsIncomplete {
+			for _, fe := range e.floors.Entries {
+				if fe.PUUID == "" && fe.SummonerID == 0 && strings.TrimSpace(fe.SummonerName) == "" {
+					floorsIncomplete = true
+					break
+				}
+			}
+		}
+		needChampPoll := prev != "ChampSelect" || floorsIncomplete || !e.wsConnected
 		e.mu.RUnlock()
 		if needChampPoll && client != nil {
 			csCtx, csCancel := context.WithTimeout(ctx, 2*time.Second)
@@ -2416,12 +2427,19 @@ func (e *Engine) onPhaseTransition(ctx context.Context, client *lcu.Client, phas
 			if crewChanged || lobbyCleared {
 				e.syncHUD()
 			}
-		} else if phase == "Lobby" {
-			e.crew.mu.Lock()
-			e.crew.liveCloudPaused = false
-			e.crew.livePauseReason = ""
-			e.crew.soloLiveLoggedKey = ""
-			e.crew.mu.Unlock()
+		} else if phase == "Lobby" || phase == "Matchmaking" {
+			if inGamePhase(prev) {
+				if e.damage.ClearLiveFloors() {
+					e.syncHUD()
+				}
+			}
+			if phase == "Lobby" {
+				e.crew.mu.Lock()
+				e.crew.liveCloudPaused = false
+				e.crew.livePauseReason = ""
+				e.crew.soloLiveLoggedKey = ""
+				e.crew.mu.Unlock()
+			}
 		}
 		if shouldPollLobby {
 			e.pollLobby(ctx, client)
@@ -2465,7 +2483,7 @@ func (e *Engine) applyCurrentFloorsToDamage() {
 			TagLine:    entry.TagLine,
 		})
 	}
-	if e.damage.ApplyChampSelectFloors(seats) {
+	if e.damage.ApplyChampSelectFloorsWithBootstrap(seats, e.canBootstrapRosterFromFloors()) {
 		e.addLog("ok", "已按选人楼层顺序排好「对局」页（212 即 1-2楼 / 3楼 / 4-5楼）")
 	}
 }
@@ -2557,7 +2575,8 @@ func (e *Engine) captureActiveGameID(ctx context.Context, client *lcu.Client) {
 		return
 	}
 	e.mu.RLock()
-	alreadyFresh := e.gameIDQueriedForMatch && e.lastActiveGameID != "" && !e.seenGameIDs[e.lastActiveGameID] && !e.capturedGameIDs[e.lastActiveGameID]
+	hasFloors := e.floors != nil && len(e.floors.Entries) >= 2
+	alreadyFresh := e.gameIDQueriedForMatch && e.lastActiveGameID != "" && !e.seenGameIDs[e.lastActiveGameID] && !e.capturedGameIDs[e.lastActiveGameID] && hasFloors
 	e.mu.RUnlock()
 	if alreadyFresh {
 		return
@@ -2704,7 +2723,7 @@ func (e *Engine) captureChampSelect(ctx context.Context, client *lcu.Client, ses
 		Phase:      "ChampSelect",
 		Source:     "lcu",
 		GameMode:   "ARAM",
-		MapName:    "选人阶段 · 1F-5F 楼层已锁定",
+		MapName:    "嚎哭深渊 · 海克斯大乱斗",
 		SenderName: sender,
 		UpdatedAt:  time.Now().UTC().Format(time.RFC3339),
 		Players:    players,
@@ -3591,10 +3610,15 @@ func (e *Engine) deliverMatchIngestFullWithOptions(ctx context.Context, client *
 			case CrewVerdictSolo:
 				isL1Solo := eval.Source == "L1_solo_lobby"
 				if !autoSolo && (isL1Solo || !isManualRoster) {
-					// Pure solo random queue: intercept local ledger settlement AND cloud push!
-					// L1 negative solo ironclad proof (1 person queuing alone) ALWAYS intercepts even if an old manual roster exists on Tab 0.
+					// Pure solo random queue: intercept local ledger settlement AND cloud push,
+					// while retaining the payload for 1-click manual override ("这局是开黑 · 立刻记账")
+					// in case a non-friend voice-chat premade launched mid-game without L1/L2 proof.
+					savedSoloPayload := payloadCopy
+					savedSoloPayload.Players = append([]cloud.MatchIngestPlayer(nil), payloadCopy.Players...)
 					e.crew.mu.Lock()
-					e.crew.lastSoloSkip = fmt.Sprintf("刚才的%s判定为%s，已自动拦截未计入今晚总榜与云端房间（如需查看可点「导入近期战绩」）", payloadCopy.QueueName, eval.BadgeLabel)
+					e.crew.lastSoloSkip = fmt.Sprintf("刚才的%s判定为%s，已自动拦截未计入今晚总榜与云端房间（若实际为开黑可点右侧「立刻记账」）", payloadCopy.QueueName, eval.BadgeLabel)
+					e.crew.lastSoloSkipGameID = payloadCopy.GameID
+					e.crew.lastSoloSkipPayload = &savedSoloPayload
 					e.crew.mu.Unlock()
 					e.addLog("info", fmt.Sprintf("单排防污染门禁已拦截本局 (%s · %s)：不计入总榜也不推云端", payloadCopy.GameID, eval.Reason))
 					e.syncHUD()
@@ -3633,6 +3657,8 @@ func (e *Engine) deliverMatchIngestFullWithOptions(ctx context.Context, client *
 				ingestOpts.CrewSource = eval.Source
 				e.crew.mu.Lock()
 				e.crew.lastSoloSkip = ""
+				e.crew.lastSoloSkipGameID = ""
+				e.crew.lastSoloSkipPayload = nil
 				e.crew.mu.Unlock()
 			}
 		}

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-Render the polished 1080p 30fps v2.5.1 Bilibili Tutorial Video
-(promo/hex-aram-tutorial-v251.mp4) and high-CTR Cover (promo/bilibili-cover-v251.png).
+Render the polished 1080p 30fps v2.5.2 Bilibili Tutorial Video
+(promo/hex-aram-tutorial-v252.mp4) and high-CTR Cover (promo/bilibili-cover-v252.png).
 
-Showcases Desktop EXE v2.5.1 + Web (https://hd.thewzy.com) end-to-end with
+Showcases Desktop EXE v2.5.2 + Web (https://hd.thewzy.com) end-to-end with
 real 无关风月#86762 Hex ARAM match data, auto 1p/3p/5p lobby detection,
 auto 1F-5F ChampSelect floor & 212 grouping, and Ranch (鸡/羊/牛) settlement.
 
@@ -26,8 +26,8 @@ PROJECT_ROOT = PROMO_DIR.parent
 SHOTS_DIR = PROMO_DIR / "tutorial_shots"
 AUDIO_DIR = PROMO_DIR / "tutorial_audio"
 FAVICON_PATH = PROJECT_ROOT / "assistant" / "internal" / "ui" / "favicon.png"
-OUT_MP4 = PROMO_DIR / "hex-aram-tutorial-v251.mp4"
-OUT_COVER = PROMO_DIR / "bilibili-cover-v251.png"
+OUT_MP4 = PROMO_DIR / "hex-aram-tutorial-v252.mp4"
+OUT_COVER = PROMO_DIR / "bilibili-cover-v252.png"
 
 sys.path.insert(0, str(PROMO_DIR))
 from generate_tutorial_audio import assert_compliant
@@ -329,13 +329,13 @@ def paste_scaled_centered(
 def build_cover(studio: Image.Image, emblem: Image.Image, shot_212: Image.Image, shot_lb: Image.Image) -> None:
     """Render 1920x1080 zero-sensitive-word Bilibili tutorial cover."""
     cover_texts = [
-        "LOL 海克斯大乱斗 · v2.5.1 开源免费",
+        "LOL 海克斯大乱斗 · v2.5.2 开源免费",
         "212 自动认楼层",
         "牧场账本全教程",
         "桌面端 + 网页端联动 · 自动算伤害 · 鸡羊牛记账",
         "进对局自动识别 1F-5F 与 212 自动分组",
         "实测无关风月战绩 · 牧场按鸡散场结清",
-        "9.2 MB 免安装 · 严格只读官方本地接口",
+        "9.23 MB 免安装 · 严格只读官方本地接口",
         "hd.thewzy.com   ·   github.com/ekko030120/hex-aram-ledger",
     ]
     for idx, t in enumerate(cover_texts):
@@ -398,7 +398,7 @@ def validate_all_onscreen_strings() -> None:
     """Assert 0 forbidden words across EVERY hardcoded on-screen text string in the tutorial."""
     onscreen = [
         "海克斯大乱斗 · 桌面端 + 网页端完整教程",
-        "v2.5.1 评论区反馈全修复 · 实机战绩演示",
+        "v2.5.2 评论区反馈全修复 · 实机战绩演示",
         "已修复 #1", "进对局自动识别 1F-5F 与 212",
         "选人阶段 / 途中启动全场景自动锁楼层", "1-2楼 A组 · 3楼 B组(×2) · 4-5楼 C组",
         "已修复 #2", "赛后自动牧场记账与散场汇总",
@@ -423,13 +423,13 @@ def validate_all_onscreen_strings() -> None:
         "填入房号零点击同步 · 已按选人楼层自动分组 (1F-5F)",
         "07 / 网页结算", "赛后自动推送核对 · 牧场鸡羊牛最少步数结清",
         "1F-5F 自动映射 5/5 人 · 3F B组自动标明单人×2",
-        "牧场视图 鸡/羊/积分 · Bitmask DP 最少步数结清 · 100% 平衡",
+        "牧场视图 鸡/羊/牛 · 桌面网页同口径 · 两步结清 100% 平衡",
         "08 / 更多特性", "置顶悬浮窗 HUD · 暖羊皮纸浅色 · >2/3 系数投票",
         "无边框游戏内置顶悬浮窗 (1F-5F)", "暖炭灰暗色 / 暖羊皮纸浅色一键切换",
         "系数投票严格 >2/3 生效 · 当事回避", "内置桌面一键自动更新检查",
-        "海克斯大乱斗 · 牧场账本 & 桌面助手 v2.5.1",
+        "海克斯大乱斗 · 牧场账本 & 桌面助手 v2.5.2",
         "自动识别 212 楼层 · 精准对英雄伤害 · 鸡羊牛牧场自动记账",
-        "9.21 MB", "单文件免安装 · 双击即用",
+        "9.23 MB", "单文件免安装 · 双击即用",
         "严格只读", "官方本地接口 · 不改游戏",
         "MIT 开源", "免费使用 · 支持自动更新",
         "在线网页端 & 高速直连下载：https://hd.thewzy.com",
@@ -529,7 +529,7 @@ def main() -> None:
                 blit(frame, emblem.resize((96, 96), Image.Resampling.LANCZOS), (W - 96) // 2, 76 + int((1 - ep) * 22))
                 draw = ImageDraw.Draw(frame, "RGBA")
                 draw_centered_text(draw, W // 2, 194 + int((1 - ep) * 18), "海克斯大乱斗 · 桌面端 + 网页端完整教程", F_HERO, (*C_TEXT, int(255 * ep)))
-                draw_centered_text(draw, W // 2, 266 + int((1 - ep) * 14), "v2.5.1 评论区反馈全修复 · 实机战绩演示", load_font(30, True), (*C_ACCENT_BRIGHT, int(255 * ep)))
+                draw_centered_text(draw, W // 2, 266 + int((1 - ep) * 14), "v2.5.2 评论区反馈全修复 · 实机战绩演示", load_font(30, True), (*C_ACCENT_BRIGHT, int(255 * ep)))
 
                 cards = [
                     ("已修复 #1", "进对局自动识别 1F-5F 与 212", ["选人阶段 / 途中启动全场景自动锁楼层", "1-2楼 A组 · 3楼 B组(×2) · 4-5楼 C组"], C_OK, C_OK_BRIGHT),
@@ -630,7 +630,7 @@ def main() -> None:
                     bw, bh = box[2] - box[0], box[3] - box[1]
                     if lp > 0.16:
                         sa = min(1.0, (lp - 0.16) / 0.14)
-                        draw_spotlight_box(frame, (box[0] + int(bw * 0.10), box[1] + int(bh * 0.18), box[0] + int(bw * 0.90), box[1] + int(bh * 0.41)), t, sa, C_OK, C_OK_BRIGHT)
+                        draw_spotlight_box(frame, (box[0] + int(bw * 0.095), box[1] + int(bh * 0.208), box[0] + int(bw * 0.905), box[1] + int(bh * 0.395)), t, sa, C_OK, C_OK_BRIGHT)
                     draw_pill(frame, W // 2, box[1] - 4, "填入房号零点击同步 · 已按选人楼层自动分组 (1F-5F)", F_BADGE, bg=(184, 134, 42, int(244 * ep)), fg=(255, 252, 240, int(255 * ep)), pad_x=24, pad_y=7, centered=True)
 
             elif sid == "web_ranch":
@@ -651,8 +651,8 @@ def main() -> None:
                     bw, bh = box[2] - box[0], box[3] - box[1]
                     if lp > 0.16:
                         sa = min(1.0, (lp - 0.16) / 0.14)
-                        draw_spotlight_box(frame, (box[0] + int(bw * 0.10), box[1] + int(bh * 0.40), box[0] + int(bw * 0.90), box[1] + int(bh * 0.72)), t, sa, C_GOLD, C_GOLD_BRIGHT)
-                    draw_pill(frame, W // 2, box[1] - 4, "牧场视图 鸡/羊/积分 · Bitmask DP 最少步数结清 · 100% 平衡", F_BADGE, bg=(184, 134, 42, int(244 * ep)), fg=(255, 252, 240, int(255 * ep)), pad_x=24, pad_y=7, centered=True)
+                        draw_spotlight_box(frame, (box[0] + int(bw * 0.10), box[1] + int(bh * 0.395), box[0] + int(bw * 0.90), box[1] + int(bh * 0.62)), t, sa, C_GOLD, C_GOLD_BRIGHT)
+                    draw_pill(frame, W // 2, box[1] - 4, "牧场视图 鸡/羊/牛 · 桌面网页同口径 · 两步结清 100% 平衡", F_BADGE, bg=(184, 134, 42, int(244 * ep)), fg=(255, 252, 240, int(255 * ep)), pad_x=24, pad_y=7, centered=True)
 
             elif sid == "extras":
                 draw_header_ribbon(frame, "08 / 更多特性", "置顶悬浮窗 HUD · 暖羊皮纸浅色 · >2/3 系数投票", p, C_ACCENT, C_ACCENT_BRIGHT)
@@ -681,11 +681,11 @@ def main() -> None:
                 ep = ease_out_cubic(min(1.0, p / 0.18))
                 blit(frame, emblem.resize((100, 100), Image.Resampling.LANCZOS), (W - 100) // 2, 70 + int((1 - ep) * 22))
                 draw = ImageDraw.Draw(frame, "RGBA")
-                draw_centered_text(draw, W // 2, 190 + int((1 - ep) * 16), "海克斯大乱斗 · 牧场账本 & 桌面助手 v2.5.1", F_HERO, (*C_TEXT, int(255 * ep)))
+                draw_centered_text(draw, W // 2, 190 + int((1 - ep) * 16), "海克斯大乱斗 · 牧场账本 & 桌面助手 v2.5.2", F_HERO, (*C_TEXT, int(255 * ep)))
                 draw_centered_text(draw, W // 2, 264 + int((1 - ep) * 14), "自动识别 212 楼层 · 精准对英雄伤害 · 鸡羊牛牧场自动记账", load_font(28, True), (*C_TEXT_SEC, int(255 * ep)))
 
                 cards = [
-                    ("9.21 MB", "单文件免安装 · 双击即用"),
+                    ("9.23 MB", "单文件免安装 · 双击即用"),
                     ("严格只读", "官方本地接口 · 不改游戏"),
                     ("MIT 开源", "免费使用 · 支持自动更新"),
                 ]
