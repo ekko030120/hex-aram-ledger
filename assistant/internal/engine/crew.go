@@ -752,17 +752,53 @@ func (e *Engine) evaluateMatchCrew(
 			crewNames := make(map[string]bool)
 			crewDisplay := make([]string, 0, len(handoff.Members))
 			overlapCount := 0
-			for _, p := range players {
+			matchedIdx := make([]bool, len(players))
+			claimedNames := make(map[string]bool, len(players))
+			// Track which lobby names belong to a member WITHOUT a PUUID (only those may match by name when player has PUUID)
+			puuidlessLobbyNames := make(map[string]bool)
+			for _, m := range handoff.Members {
+				if lcu.CleanPUUID(m.PUUID) == "" {
+					if nk := normCrewName(m.GameName); nk != "" {
+						puuidlessLobbyNames[nk] = true
+					}
+					if nk := normCrewName(m.DisplayName); nk != "" {
+						puuidlessLobbyNames[nk] = true
+					}
+				}
+			}
+			// Pass 1: exact PUUID matches take priority and claim their display name
+			for i, p := range players {
+				pu := lcu.CleanPUUID(p.PUUID)
+				if pu != "" && handoff.MemberPUUIDs[pu] {
+					matchedIdx[i] = true
+					overlapCount++
+					crewPUUIDs[pu] = true
+					if nk := normCrewName(p.SummonerName); nk != "" {
+						crewNames[nk] = true
+						claimedNames[nk] = true
+					}
+					if !isSelf(pu, p.SummonerName) {
+						if dn := displayShortName(p.SummonerName); dn != "" {
+							crewDisplay = append(crewDisplay, dn)
+						}
+					}
+				}
+			}
+			// Pass 2: name fallback only when PUUID is missing on either side and name wasn't claimed
+			for i, p := range players {
+				if matchedIdx[i] {
+					continue
+				}
 				pu := lcu.CleanPUUID(p.PUUID)
 				nk := normCrewName(p.SummonerName)
-				if (pu != "" && handoff.MemberPUUIDs[pu]) || (nk != "" && handoff.MemberNames[nk]) {
+				if nk != "" && handoff.MemberNames[nk] && !claimedNames[nk] && (pu == "" || puuidlessLobbyNames[nk] || len(handoff.MemberPUUIDs) == 0) {
+					matchedIdx[i] = true
 					overlapCount++
 					if pu != "" {
 						crewPUUIDs[pu] = true
 					}
-					if nk != "" {
-						crewNames[nk] = true
-					}
+					crewNames[nk] = true
+					claimedNames[nk] = true
 					if !isSelf(pu, p.SummonerName) {
 						if dn := displayShortName(p.SummonerName); dn != "" {
 							crewDisplay = append(crewDisplay, dn)
@@ -792,17 +828,39 @@ func (e *Engine) evaluateMatchCrew(
 		crewNames := make(map[string]bool)
 		crewDisplay := make([]string, 0, 5)
 		overlapCount := 0
-		for _, p := range players {
+		matchedIdx := make([]bool, len(players))
+		claimedNames := make(map[string]bool, len(players))
+		for i, p := range players {
+			pu := lcu.CleanPUUID(p.PUUID)
+			if pu != "" && sessParty.SamePartyPUUIDs[pu] {
+				matchedIdx[i] = true
+				overlapCount++
+				crewPUUIDs[pu] = true
+				if nk := normCrewName(p.SummonerName); nk != "" {
+					crewNames[nk] = true
+					claimedNames[nk] = true
+				}
+				if !isSelf(pu, p.SummonerName) {
+					if dn := displayShortName(p.SummonerName); dn != "" {
+						crewDisplay = append(crewDisplay, dn)
+					}
+				}
+			}
+		}
+		for i, p := range players {
+			if matchedIdx[i] {
+				continue
+			}
 			pu := lcu.CleanPUUID(p.PUUID)
 			nk := normCrewName(p.SummonerName)
-			if (pu != "" && sessParty.SamePartyPUUIDs[pu]) || (nk != "" && sessParty.SamePartyNames[nk]) {
+			if nk != "" && sessParty.SamePartyNames[nk] && !claimedNames[nk] && (pu == "" || len(sessParty.SamePartyPUUIDs) == 0) {
+				matchedIdx[i] = true
 				overlapCount++
 				if pu != "" {
 					crewPUUIDs[pu] = true
 				}
-				if nk != "" {
-					crewNames[nk] = true
-				}
+				crewNames[nk] = true
+				claimedNames[nk] = true
 				if !isSelf(pu, p.SummonerName) {
 					if dn := displayShortName(p.SummonerName); dn != "" {
 						crewDisplay = append(crewDisplay, dn)
@@ -983,14 +1041,18 @@ func (e *Engine) evaluateMatchCrew(
 			continue
 		}
 
-		// L3a: Official read-only LCU friends list
+		// L3a: Official read-only LCU friends list (PUUID-strict when both sides have PUUIDs)
 		_, isFriendPUUID := friendsByPUUID[pu]
 		if pu == "" {
 			isFriendPUUID = false
 		}
-		_, isFriendName := friendsByNorm[nk]
-		if nk == "" {
-			isFriendName = false
+		isFriendName := false
+		if !isFriendPUUID && nk != "" {
+			if fr, ok := friendsByNorm[nk]; ok {
+				if pu == "" || fr.PUUID == "" || fr.PUUID == pu {
+					isFriendName = true
+				}
+			}
 		}
 		if isFriendPUUID || isFriendName {
 			friendCount++

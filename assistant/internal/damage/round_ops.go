@@ -260,7 +260,7 @@ func (e *Engine) computeTableSwitchLocked() *TableSwitchInfo {
 		if elapsed >= 2*time.Hour {
 			reason = fmt.Sprintf("距上一桌已间隔 %s，且队友变动较大（重合 %d 人）", formatGapDurationCN(elapsed), shared)
 		} else {
-			reason = fmt.Sprintf("当前房间队友变动较大（换下 %d 人、新进 %d 人），疑似已换新桌", departed, newcomers)
+			reason = fmt.Sprintf("当前房间队友变动较大（%s），疑似已换新桌", formatLobbyDeltaCN(departed, newcomers))
 		}
 	case elapsed >= 2*time.Hour && jaccard < 1.0:
 		reason = fmt.Sprintf("距上一桌已间隔 %s，且有队友调整", formatGapDurationCN(elapsed))
@@ -319,6 +319,19 @@ func (e *Engine) ContinueCurrentTable() {
 	}
 }
 
+func formatLobbyDeltaCN(departed, newcomers int) string {
+	switch {
+	case departed > 0 && newcomers > 0:
+		return fmt.Sprintf("换下 %d 人、新进 %d 人", departed, newcomers)
+	case departed > 0:
+		return fmt.Sprintf("%d 人离队", departed)
+	case newcomers > 0:
+		return fmt.Sprintf("新进 %d 人", newcomers)
+	default:
+		return "队友变动"
+	}
+}
+
 func formatGapDurationCN(d time.Duration) string {
 	mins := int(d.Minutes())
 	if mins < 60 {
@@ -327,8 +340,16 @@ func formatGapDurationCN(d time.Duration) string {
 		}
 		return fmt.Sprintf("%d 分钟", mins)
 	}
-	h := mins / 60
-	m := mins % 60
+	days := mins / (24 * 60)
+	rem := mins % (24 * 60)
+	h := rem / 60
+	m := rem % 60
+	if days > 0 {
+		if h > 0 {
+			return fmt.Sprintf("%d 天 %d 小时", days, h)
+		}
+		return fmt.Sprintf("%d 天", days)
+	}
 	if m == 0 {
 		return fmt.Sprintf("%d 小时", h)
 	}
@@ -420,29 +441,53 @@ func (e *Engine) AddKnownCrew(puuid, name, source string) {
 
 // IsLocalAcquaintance checks whether a player appears in the persistent local acquaintance book
 // (aliasMemory, non-default factorMemory > 100, or knownCrew).
+// When caller supplies a non-empty PUUID, exact PUUID keys take precedence and a display name
+// belonging to a DIFFERENT known PUUID is never false-matched (protects against duplicate Riot IDs).
 func (e *Engine) IsLocalAcquaintance(puuid, name string) (bool, string) {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 
-	keys := make([]string, 0, 4)
-	if cp := lcu.CleanPUUID(puuid); cp != "" {
-		keys = append(keys, "puuid:"+cp, "id:"+cp)
+	cp := lcu.CleanPUUID(puuid)
+	nk := normName(name)
+
+	if cp != "" {
+		for _, k := range []string{"puuid:" + cp, "id:" + cp} {
+			if alias, ok := e.aliasMemory[k]; ok && strings.TrimSpace(alias) != "" {
+				return true, "熟人备注"
+			}
+		}
+		for _, k := range []string{"puuid:" + cp, "id:" + cp} {
+			if f, ok := e.factorMemory[k]; ok && f > DefaultFactor {
+				return true, "已设系数"
+			}
+		}
+		for _, k := range []string{"puuid:" + cp, "id:" + cp} {
+			if _, ok := e.knownCrew[k]; ok {
+				return true, "曾同房车友"
+			}
+		}
 	}
-	if nk := normName(name); nk != "" {
-		keys = append(keys, "gname:"+nk, "name:"+nk)
+
+	if nk == "" {
+		return false, ""
 	}
-	for _, k := range keys {
+	if cp != "" {
+		if entry, ok := e.knownCrew["gname:"+nk]; ok && entry.PUUID != "" && entry.PUUID != cp {
+			return false, ""
+		}
+	}
+	for _, k := range []string{"gname:" + nk, "name:" + nk} {
 		if alias, ok := e.aliasMemory[k]; ok && strings.TrimSpace(alias) != "" {
 			return true, "熟人备注"
 		}
 	}
-	for _, k := range keys {
+	for _, k := range []string{"gname:" + nk, "name:" + nk} {
 		if f, ok := e.factorMemory[k]; ok && f > DefaultFactor {
 			return true, "已设系数"
 		}
 	}
-	for _, k := range keys {
-		if _, ok := e.knownCrew[k]; ok {
+	if entry, ok := e.knownCrew["gname:"+nk]; ok {
+		if cp == "" || entry.PUUID == "" || entry.PUUID == cp {
 			return true, "曾同房车友"
 		}
 	}
@@ -722,6 +767,7 @@ func (e *Engine) RestorePlayerToRound(roundID, playerID string) (*RoundResult, e
 	rebuilt.ID = orig.ID
 	rebuilt.RoundNumber = orig.RoundNumber
 	rebuilt.CreatedAt = orig.CreatedAt
+	rebuilt.PlayedAtMs = orig.PlayedAtMs
 	rebuilt.SessionDate = orig.SessionDate
 	rebuilt.CrewSummary = orig.CrewSummary
 	rebuilt.CrewSource = orig.CrewSource

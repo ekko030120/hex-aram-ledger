@@ -446,8 +446,8 @@ func (e *Engine) archiveNightLocked() error {
 		usedIDs[af.Nights[i].ID] = true
 		if af.Nights[i].Date == night.Date {
 			sameDateCount++
-			if !merged && sameTableForArchive(af.Nights[i], night) {
-				af.Nights[i] = mergeNights(af.Nights[i], night)
+			if !merged && sameTableForArchive(e.withCurrentRemarksLocked(af.Nights[i]), e.withCurrentRemarksLocked(night)) {
+				af.Nights[i] = mergeNights(e.withCurrentRemarksLocked(af.Nights[i]), night)
 				merged = true
 			}
 		}

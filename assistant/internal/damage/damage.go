@@ -2612,11 +2612,22 @@ func (e *Engine) ApplyMatchIngestWithOptions(ing cloud.MatchIngestPayload, opts 
 	}
 
 	if ing.MatchOutcome == "remake" {
+		wasEmpty := len(e.history) == 0
+		prevSessionDate := e.sessionDate
 		rr := e.recordRemakeLocked(ing.GameID, queueName, ing.GameDurationSec, "客户端判定提前重开，本局作废且不计入场次与胜场，已通过的个人系数保持不变")
-		if opts.PlayedAtMs > 0 {
-			e.stampRoundPlayedAtLocked(&rr, opts.PlayedAtMs, opts.Historical)
-			e.history[len(e.history)-1] = rr
+		e.stampRoundPlayedAtLocked(&rr, opts.PlayedAtMs, opts.Historical)
+		e.history[len(e.history)-1] = rr
+		if !opts.Historical {
+			e.sessionDate = rr.SessionDate
+		} else if wasEmpty || prevSessionDate == "" {
+			e.sessionDate = rr.SessionDate
+			if rr.SessionDate < e.todayDateStr() {
+				e.overnightDismissedDate = e.todayDateStr()
+			}
+		} else {
+			e.sessionDate = prevSessionDate
 		}
+		e.lastRoundAt = rr.CreatedAt
 		e.persistLocked()
 		return &rr, nil
 	}
@@ -3621,8 +3632,10 @@ func (e *Engine) RecomputeRound(roundID string, mode Mode, syncLiveMode bool, sy
 	rebuilt.ID = orig.ID
 	rebuilt.RoundNumber = orig.RoundNumber
 	rebuilt.CreatedAt = orig.CreatedAt
+	rebuilt.PlayedAtMs = orig.PlayedAtMs
 	rebuilt.SessionDate = orig.SessionDate
 	rebuilt.ExcludedPlayers = append([]SettledPlayer(nil), orig.ExcludedPlayers...)
+	rebuilt.LayoutsBeforeExclude = cloneLayouts(orig.LayoutsBeforeExclude)
 	rebuilt.CrewSummary = orig.CrewSummary
 	rebuilt.CrewSource = orig.CrewSource
 	rebuilt.ReportText = formatRoundReport(rebuilt)
@@ -3970,6 +3983,7 @@ func (e *Engine) ExcludePlayerFromRound(roundID, playerID string) (*RoundResult,
 	rebuilt.ID = orig.ID
 	rebuilt.RoundNumber = orig.RoundNumber
 	rebuilt.CreatedAt = orig.CreatedAt
+	rebuilt.PlayedAtMs = orig.PlayedAtMs
 	rebuilt.SessionDate = orig.SessionDate
 	rebuilt.CrewSummary = orig.CrewSummary
 	rebuilt.CrewSource = orig.CrewSource
@@ -4084,6 +4098,7 @@ func (e *Engine) recordRemakeLocked(gameID, queueName string, durSec int, reason
 		PickedMode:   e.mode,
 		DurationSec:  durSec,
 		CreatedAt:    now.Format("15:04"),
+		PlayedAtMs:   now.UnixMilli(),
 		SessionDate:  gameNightDate(now),
 		IsRemake:     true,
 		RemakeReason: reason,

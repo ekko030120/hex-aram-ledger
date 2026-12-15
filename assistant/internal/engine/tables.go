@@ -84,8 +84,9 @@ func clusterRecentMatchesIntoTables(
 	items []tableCandidate,
 ) (tables []RecentTableSummary, confirmedCount int, soloIDs []string, abortedIDs []string, tableIDByGame map[string]string) {
 	tableIDByGame = make(map[string]string, len(items))
+	tables = make([]RecentTableSummary, 0)
 	if len(items) == 0 {
-		return nil, 0, nil, nil, tableIDByGame
+		return tables, 0, nil, nil, tableIDByGame
 	}
 
 	// Separate aborted 1-person custom rooms and pure solo matched games from multiplayer table candidates.
@@ -109,7 +110,7 @@ func clusterRecentMatchesIntoTables(
 	}
 
 	if len(crewItems) == 0 {
-		return nil, 0, soloIDs, abortedIDs, tableIDByGame
+		return tables, 0, soloIDs, abortedIDs, tableIDByGame
 	}
 
 	// Sort chronologically oldest -> newest so gap & roster continuity flow forward in real time.
@@ -275,38 +276,12 @@ func clusterRecentMatchesIntoTables(
 		}
 	}
 
-	// Materialize summaries in newest-first order (Table #1 = newest) while keeping GameIDs oldest -> newest.
+	// Materialize summaries in newest-first order (Table #1 = newest confirmed table) while keeping GameIDs oldest -> newest.
 	tables = make([]RecentTableSummary, 0, len(builders))
 	for bi := len(builders) - 1; bi >= 0; bi-- {
 		tb := builders[bi]
-		tableNum := len(tables) + 1
 		first := tb.games[0]
 		last := tb.games[len(tb.games)-1]
-
-		startMs := first.CreatedAtMs
-		endMs := endMsOf(last)
-		dateLabel := ""
-		timeRange := ""
-		if startMs > 0 {
-			st := time.UnixMilli(startMs).Local()
-			dateLabel = damage.GameNightDate(st)
-			if endMs > startMs {
-				et := time.UnixMilli(endMs).Local()
-				if st.Format("01-02") == et.Format("01-02") {
-					timeRange = fmt.Sprintf("%s %s–%s", st.Format("01-02"), st.Format("15:04"), et.Format("15:04"))
-				} else {
-					timeRange = fmt.Sprintf("%s %s–%s %s", st.Format("01-02"), st.Format("15:04"), et.Format("01-02"), et.Format("15:04"))
-				}
-			} else {
-				timeRange = st.Format("01-02 15:04")
-			}
-		}
-
-		idDate := strings.ReplaceAll(dateLabel, "-", "")
-		if idDate == "" {
-			idDate = "recent"
-		}
-		tableID := fmt.Sprintf("tbl_%s_%d", idDate, tableNum)
 
 		validCount := 0
 		remakeCount := 0
@@ -322,7 +297,6 @@ func clusterRecentMatchesIntoTables(
 		gameIDs := make([]string, 0, len(tb.games))
 
 		for _, g := range tb.games {
-			tableIDByGame[g.GameID] = tableID
 			gameIDs = append(gameIDs, g.GameID)
 			if g.IsRemake {
 				remakeCount++
@@ -357,6 +331,48 @@ func clusterRecentMatchesIntoTables(
 			if g.QueueName != "" {
 				queueFreq[g.QueueName]++
 			}
+		}
+
+		// A session containing ONLY remakes (0 finished games) never completed a real table.
+		if validCount == 0 {
+			abortedIDs = append(abortedIDs, gameIDs...)
+			continue
+		}
+
+		startMs := first.CreatedAtMs
+		endMs := endMsOf(last)
+		dateLabel := ""
+		timeRange := ""
+		if startMs > 0 {
+			st := time.UnixMilli(startMs).Local()
+			dateLabel = damage.GameNightDate(st)
+			if endMs > startMs {
+				et := time.UnixMilli(endMs).Local()
+				if st.Format("01-02") == et.Format("01-02") {
+					timeRange = fmt.Sprintf("%s %s–%s", st.Format("01-02"), st.Format("15:04"), et.Format("15:04"))
+				} else {
+					timeRange = fmt.Sprintf("%s %s–%s %s", st.Format("01-02"), st.Format("15:04"), et.Format("01-02"), et.Format("15:04"))
+				}
+			} else {
+				timeRange = st.Format("01-02 15:04")
+			}
+		}
+
+		idDate := strings.ReplaceAll(dateLabel, "-", "")
+		if idDate == "" {
+			idDate = "recent"
+		}
+		tableNum := 0
+		tableID := ""
+		if isSuspected {
+			tableID = fmt.Sprintf("sus_%s_%d", idDate, len(tables)+1)
+		} else {
+			confirmedCount++
+			tableNum = confirmedCount
+			tableID = fmt.Sprintf("tbl_%s_%d", idDate, tableNum)
+		}
+		for _, gid := range gameIDs {
+			tableIDByGame[gid] = tableID
 		}
 
 		// Pick dominant queue name
@@ -422,13 +438,9 @@ func clusterRecentMatchesIntoTables(
 				suggestedMode = string(damage.Mode221)
 			}
 		} else {
-			confirmedCount++
 			if peakCrew >= 5 {
 				suggestedMode = string(damage.Mode221)
 			}
-		}
-		if isCustom && !isSuspected {
-			confirmedCount++
 		}
 
 		evidence := buildTableEvidenceLabel(kind, hasLobby, hasFriend, hasAcq, len(tb.games), len(subCrew) == 0)
@@ -596,15 +608,37 @@ func (e *Engine) ImportTable(ctx context.Context, gameIDs []string, archiveCurre
 		return nil, fmt.Errorf("未检测到运行中的英雄联盟客户端，请先启动并登录游戏客户端")
 	}
 
-	if archiveCurrentFirst && len(e.damage.Snapshot().History) > 0 {
+	// Exit Demo Mode first so archive checks and existing-round checks operate on real persisted state.
+	e.damage.ExitDemo()
+
+	preExisting := make(map[string]bool)
+	for _, r := range e.damage.Snapshot().History {
+		if r.GameID != "" {
+			preExisting[r.GameID] = true
+		}
+	}
+	hasImportable := false
+	for _, gid := range cleaned {
+		if preExisting[gid] {
+			continue
+		}
+		if _, archived := e.damage.ArchivedGameDate(gid); archived {
+			continue
+		}
+		hasImportable = true
+		break
+	}
+
+	if archiveCurrentFirst && hasImportable && len(e.damage.Snapshot().History) > 0 {
 		if err := e.damage.ResetTonight(); err != nil {
 			return nil, fmt.Errorf("归档当前桌失败，已取消导入：%w", err)
 		}
 		e.ClearLastIngestForGame("")
 	}
 
+	var modeOverride damage.Mode
 	if mode == damage.Mode221 || mode == damage.Mode22 || mode == damage.ModeSolo || mode == damage.ModeCustom10 {
-		_ = e.damage.SetMode(mode)
+		modeOverride = mode
 	}
 
 	// Ensure L3/L4 cache is warm before importing so crew-stranger stripping is accurate on every round.
@@ -627,7 +661,7 @@ func (e *Engine) ImportTable(ctx context.Context, gameIDs []string, archiveCurre
 			res.SkippedArchived++
 			continue
 		}
-		p, err := e.PullMatchByID(ctx, gid)
+		p, err := e.pullMatchByIDWithMode(ctx, gid, modeOverride)
 		if err != nil {
 			res.FailedCount++
 			res.Errors = append(res.Errors, fmt.Sprintf("%s: %v", gid, err))
@@ -640,8 +674,11 @@ func (e *Engine) ImportTable(ctx context.Context, gameIDs []string, archiveCurre
 	}
 
 	snap := e.damage.Snapshot()
-	res.Mode = snap.EffectiveMode
-	if res.Mode == "" {
+	if snap.ActiveRound != nil && snap.ActiveRound.Mode != "" {
+		res.Mode = snap.ActiveRound.Mode
+	} else if snap.EffectiveMode != "" {
+		res.Mode = snap.EffectiveMode
+	} else {
 		res.Mode = snap.Mode
 	}
 	res.Damage = snap
@@ -687,10 +724,27 @@ func (e *Engine) extractEvalTableMembers(ev CrewEvaluation, rec *lcu.MatchCoplay
 			addMember(cm.PUUID, cm.DisplayName)
 		}
 	case CrewVerdictConfirmed:
-		for _, cm := range rec.CoPlayers {
+		// Two-pass PUUID-first name claiming prevents a duplicate-name stranger from entering table CrewMembers.
+		matched := make([]bool, len(rec.CoPlayers))
+		claimedNames := make(map[string]bool, len(rec.CoPlayers))
+		for i, cm := range rec.CoPlayers {
+			pu := lcu.CleanPUUID(cm.PUUID)
+			if pu != "" && ev.CrewPUUIDs[pu] {
+				matched[i] = true
+				if nk := normCrewName(cm.DisplayName); nk != "" {
+					claimedNames[nk] = true
+				}
+				addMember(pu, cm.DisplayName)
+			}
+		}
+		for i, cm := range rec.CoPlayers {
+			if matched[i] {
+				continue
+			}
 			pu := lcu.CleanPUUID(cm.PUUID)
 			nk := normCrewName(cm.DisplayName)
-			if (pu != "" && ev.CrewPUUIDs[pu]) || (nk != "" && ev.CrewNames[nk]) {
+			if nk != "" && ev.CrewNames[nk] && !claimedNames[nk] && (pu == "" || len(ev.CrewPUUIDs) == 0) {
+				claimedNames[nk] = true
 				addMember(pu, cm.DisplayName)
 			}
 		}

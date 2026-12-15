@@ -458,3 +458,227 @@ func TestImportTableChronologicalAndArchiveCurrentFirst(t *testing.T) {
 		t.Fatalf("1p custom game must return CrewVerdictSolo/L1_custom_solo, got %+v", ev1p)
 	}
 }
+
+func TestImportTableDoesNotCorruptLiveTab0ModeOrRoster(t *testing.T) {
+	prevWeek := time.Date(2026, 11, 13, 15, 8, 0, 0, time.Local)
+	custGame := map[string]any{
+		"gameId": 11464308613, "queueId": 3270, "gameMode": "KIWI", "gameType": "CUSTOM_GAME",
+		"gameCreation": prevWeek.UnixMilli(), "gameDuration": 908,
+		"participantIdentities": []any{
+			map[string]any{"participantId": 1, "player": map[string]any{"puuid": "pu-me", "gameName": "眼泪成诗"}},
+			map[string]any{"participantId": 2, "player": map[string]any{"puuid": "pu-b2", "gameName": "蓝2"}},
+			map[string]any{"participantId": 3, "player": map[string]any{"puuid": "pu-b3", "gameName": "蓝3"}},
+			map[string]any{"participantId": 4, "player": map[string]any{"puuid": "pu-b4", "gameName": "蓝4"}},
+			map[string]any{"participantId": 5, "player": map[string]any{"puuid": "pu-b5", "gameName": "蓝5"}},
+			map[string]any{"participantId": 6, "player": map[string]any{"puuid": "pu-r1", "gameName": "红1"}},
+			map[string]any{"participantId": 7, "player": map[string]any{"puuid": "pu-r2", "gameName": "红2"}},
+			map[string]any{"participantId": 8, "player": map[string]any{"puuid": "pu-r3", "gameName": "红3"}},
+			map[string]any{"participantId": 9, "player": map[string]any{"puuid": "pu-r4", "gameName": "红4"}},
+			map[string]any{"participantId": 10, "player": map[string]any{"puuid": "pu-r5", "gameName": "红5"}},
+		},
+		"participants": []any{
+			map[string]any{"participantId": 1, "teamId": 100, "stats": map[string]any{"totalDamageDealtToChampions": 40000, "win": true}},
+			map[string]any{"participantId": 2, "teamId": 100, "stats": map[string]any{"totalDamageDealtToChampions": 30000, "win": true}},
+			map[string]any{"participantId": 3, "teamId": 100, "stats": map[string]any{"totalDamageDealtToChampions": 25000, "win": true}},
+			map[string]any{"participantId": 4, "teamId": 100, "stats": map[string]any{"totalDamageDealtToChampions": 20000, "win": true}},
+			map[string]any{"participantId": 5, "teamId": 100, "stats": map[string]any{"totalDamageDealtToChampions": 15000, "win": true}},
+			map[string]any{"participantId": 6, "teamId": 200, "stats": map[string]any{"totalDamageDealtToChampions": 35000, "win": false}},
+			map[string]any{"participantId": 7, "teamId": 200, "stats": map[string]any{"totalDamageDealtToChampions": 28000, "win": false}},
+			map[string]any{"participantId": 8, "teamId": 200, "stats": map[string]any{"totalDamageDealtToChampions": 24000, "win": false}},
+			map[string]any{"participantId": 9, "teamId": 200, "stats": map[string]any{"totalDamageDealtToChampions": 22000, "win": false}},
+			map[string]any{"participantId": 10, "teamId": 200, "stats": map[string]any{"totalDamageDealtToChampions": 18000, "win": false}},
+		},
+	}
+
+	lcuSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/lol-chat/v1/friends":
+			_ = json.NewEncoder(w).Encode([]map[string]any{})
+		case "/lol-match-history/v1/games/11464308613":
+			_ = json.NewEncoder(w).Encode(custGame)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer lcuSrv.Close()
+
+	eng := New(Options{ConfigDir: t.TempDir()})
+	eng.mu.Lock()
+	eng.localPUUID = "pu-me"
+	eng.localGameName = "眼泪成诗"
+	eng.lcuStatus = lcu.StatusConnected
+	eng.lcuClient = lcu.NewClientWithBaseURL(lcuSrv.URL, lcu.Credentials{Port: 1, Password: "p", Protocol: "http"}, 3*time.Second)
+	eng.mu.Unlock()
+
+	// Tab 0 starts with 5 players in Mode221 and locked groups
+	if err := eng.Damage().ShuffleGroups(); err != nil {
+		t.Fatal(err)
+	}
+	before := eng.Damage().Snapshot()
+	if before.Mode != damage.Mode221 || !before.GroupsLocked || len(before.Players) != 5 {
+		t.Fatalf("unexpected initial Tab 0 state: mode=%s locked=%v players=%d", before.Mode, before.GroupsLocked, len(before.Players))
+	}
+
+	// Import 10-player custom table: MUST settle round in custom10 WITHOUT mutating live Tab 0 mode, lock, or 5p roster!
+	res, err := eng.ImportTable(context.Background(), []string{"11464308613"}, false, damage.ModeCustom10)
+	if err != nil || res.ImportedCount != 1 {
+		t.Fatalf("ImportTable failed: res=%+v err=%v", res, err)
+	}
+	if res.Mode != damage.ModeCustom10 || res.Damage.ActiveRound == nil || res.Damage.ActiveRound.Mode != damage.ModeCustom10 {
+		t.Fatalf("expected imported round settled in custom10, got res.Mode=%s round=%+v", res.Mode, res.Damage.ActiveRound)
+	}
+	after := eng.Damage().Snapshot()
+	if after.Mode != damage.Mode221 || !after.GroupsLocked || len(after.Players) != 5 {
+		t.Fatalf("ImportTable must NOT mutate Tab 0 mode/lock/roster! got mode=%s locked=%v players=%d", after.Mode, after.GroupsLocked, len(after.Players))
+	}
+
+	// Re-importing the already-imported game with archiveCurrentFirst=true must be a safe no-op (not archive the open table!)
+	resNoop, err := eng.ImportTable(context.Background(), []string{"11464308613"}, true, damage.ModeCustom10)
+	if err != nil || resNoop.ImportedCount != 0 || resNoop.SkippedImported != 1 {
+		t.Fatalf("expected safe no-op skip on already-imported table, got res=%+v err=%v", resNoop, err)
+	}
+	if len(eng.Damage().Snapshot().History) != 1 {
+		t.Fatalf("no-op re-import must NOT archive/clear the current table")
+	}
+}
+
+func TestDuplicateNameStrangerBlockedAcrossL1L2L3AndTableMembers(t *testing.T) {
+	eng := New(Options{ConfigDir: t.TempDir()})
+	eng.mu.Lock()
+	eng.localPUUID = "pu-me"
+	eng.localGameName = "眼泪成诗"
+	eng.mu.Unlock()
+
+	// 1. L3a official friends: friend has pu-friend-asam; random stranger shares exact name 我就要恰阿萨姆 with pu-stranger-asam
+	eng.crew.mu.Lock()
+	eng.crew.initLocked()
+	eng.crew.friendsByPUUID["pu-friend-asam"] = lcu.FriendInfo{PUUID: "pu-friend-asam", GameName: "我就要恰阿萨姆"}
+	eng.crew.friendsByNormName["我就要恰阿萨姆"] = lcu.FriendInfo{PUUID: "pu-friend-asam", GameName: "我就要恰阿萨姆"}
+	eng.crew.friendsFetchedAt = time.Now()
+	eng.crew.mu.Unlock()
+
+	// Pure solo game matching the duplicate-name stranger -> MUST return CrewVerdictSolo!
+	evSolo := eng.evaluateMatchCrew(context.Background(), nil, "G_SOLO_DUP", time.Now().UnixMilli(), false, []cloud.MatchIngestPlayer{
+		{PUUID: "pu-me", SummonerName: "眼泪成诗#45213"},
+		{PUUID: "pu-stranger-asam", SummonerName: "我就要恰阿萨姆#22222"},
+	}, false)
+	if evSolo.Kind != CrewVerdictSolo {
+		t.Fatalf("duplicate-name stranger with different PUUID must NOT match friend list, got %+v", evSolo)
+	}
+
+	// Match with BOTH real friend AND duplicate-name stranger -> extractEvalTableMembers must include ONLY pu-friend-asam!
+	evBoth := eng.evaluateMatchCrew(context.Background(), nil, "G_BOTH_DUP", time.Now().UnixMilli(), false, []cloud.MatchIngestPlayer{
+		{PUUID: "pu-me", SummonerName: "眼泪成诗#45213"},
+		{PUUID: "pu-friend-asam", SummonerName: "我就要恰阿萨姆#11111"},
+		{PUUID: "pu-stranger-asam", SummonerName: "我就要恰阿萨姆#22222"},
+	}, false)
+	if evBoth.Kind != CrewVerdictConfirmed || evBoth.CrewSize != 2 || evBoth.CrewPUUIDs["pu-stranger-asam"] {
+		t.Fatalf("expected CrewSize=2 without stranger PUUID, got %+v", evBoth)
+	}
+	rec := &lcu.MatchCoplayRecord{
+		GameID: "G_BOTH_DUP",
+		CoPlayers: []lcu.CoplayMember{
+			{PUUID: "pu-friend-asam", DisplayName: "我就要恰阿萨姆", NormName: "我就要恰阿萨姆"},
+			{PUUID: "pu-stranger-asam", DisplayName: "我就要恰阿萨姆", NormName: "我就要恰阿萨姆"},
+		},
+	}
+	members := eng.extractEvalTableMembers(evBoth, rec)
+	if len(members) != 1 || members[0].PUUID != "pu-friend-asam" {
+		t.Fatalf("extractEvalTableMembers must exclude duplicate-name stranger, got %+v", members)
+	}
+
+	// 2. L1 lobby handoff: friend in lobby, duplicate-name stranger matched on team -> CrewSize must be 2 (not 3!)
+	eng.noteLobbyHandoff(&lcu.LobbySnapshot{
+		QueueID: 2400,
+		Members: []lcu.LobbyMember{
+			{PUUID: "pu-me", GameName: "眼泪成诗", DisplayName: "眼泪成诗"},
+			{PUUID: "pu-friend-asam", GameName: "我就要恰阿萨姆", DisplayName: "我就要恰阿萨姆"},
+		},
+	})
+	eng.latchLobbyForMatch(true)
+	eng.bindHandoffGameID("G_L1_DUP")
+	evL1 := eng.evaluateMatchCrew(context.Background(), nil, "G_L1_DUP", time.Now().UnixMilli(), false, []cloud.MatchIngestPlayer{
+		{PUUID: "pu-me", SummonerName: "眼泪成诗#45213"},
+		{PUUID: "pu-friend-asam", SummonerName: "我就要恰阿萨姆#11111"},
+		{PUUID: "pu-stranger-asam", SummonerName: "我就要恰阿萨姆#22222"},
+	}, true)
+	if evL1.Source != "L1_lobby" || evL1.CrewSize != 2 || evL1.CrewPUUIDs["pu-stranger-asam"] {
+		t.Fatalf("L1 lobby match must exclude duplicate-name stranger, got %+v", evL1)
+	}
+
+	// 3. L3b knownCrew acquaintance book: known friend pu-friend-asam must NOT match stranger pu-stranger-asam by name
+	eng.Damage().AddKnownCrew("pu-friend-asam", "我就要恰阿萨姆", "lobby")
+	if isAcq, _ := eng.Damage().IsLocalAcquaintance("pu-stranger-asam", "我就要恰阿萨姆"); isAcq {
+		t.Fatalf("IsLocalAcquaintance must NOT match duplicate-name stranger with different PUUID")
+	}
+}
+
+func TestRemakeOnlySessionAndSuspectedTableNumbering(t *testing.T) {
+	t0 := time.Date(2026, 12, 10, 20, 0, 0, 0, time.Local).UnixMilli()
+	minMs := int64(60 * 1000)
+
+	// Older confirmed table (2 games) + newer remake-only session (1 remake) + newest suspected duo (2 games)
+	cands := []tableCandidate{
+		{
+			GameID: "CONF_1", QueueName: "海克斯大乱斗", CreatedAtMs: t0, DurationSec: 900, HumanCount: 5,
+			Eval:        CrewEvaluation{Kind: CrewVerdictConfirmed, Source: "L4_coplay", CrewSize: 5},
+			CrewMembers: []tableMember{{PUUID: "p1", DisplayName: "A", PersonKey: "puuid:p1"}, {PUUID: "p2", DisplayName: "B", PersonKey: "puuid:p2"}},
+		},
+		{
+			GameID: "CONF_2", QueueName: "海克斯大乱斗", CreatedAtMs: t0 + 18*minMs, DurationSec: 900, HumanCount: 5,
+			Eval:        CrewEvaluation{Kind: CrewVerdictConfirmed, Source: "L4_coplay", CrewSize: 5},
+			CrewMembers: []tableMember{{PUUID: "p1", DisplayName: "A", PersonKey: "puuid:p1"}, {PUUID: "p2", DisplayName: "B", PersonKey: "puuid:p2"}},
+		},
+		{
+			GameID: "REMAKE_ONLY", QueueName: "海克斯大乱斗", CreatedAtMs: t0 + 240*minMs, DurationSec: 180, HumanCount: 5, IsRemake: true,
+			Eval:        CrewEvaluation{Kind: CrewVerdictConfirmed, Source: "L4_coplay", CrewSize: 5},
+			CrewMembers: []tableMember{{PUUID: "p1", DisplayName: "A", PersonKey: "puuid:p1"}, {PUUID: "p2", DisplayName: "B", PersonKey: "puuid:p2"}},
+		},
+		{
+			GameID: "SUS_1", QueueName: "海克斯大乱斗", CreatedAtMs: t0 + 480*minMs, DurationSec: 900, HumanCount: 2,
+			Eval:        CrewEvaluation{Kind: CrewVerdictSuspected, Source: "L4_suspected", CrewSize: 2},
+			CrewMembers: []tableMember{{PUUID: "p9", DisplayName: "疑似", PersonKey: "puuid:p9"}},
+		},
+		{
+			GameID: "SUS_2", QueueName: "海克斯大乱斗", CreatedAtMs: t0 + 498*minMs, DurationSec: 900, HumanCount: 2,
+			Eval:        CrewEvaluation{Kind: CrewVerdictSuspected, Source: "L4_suspected", CrewSize: 2},
+			CrewMembers: []tableMember{{PUUID: "p9", DisplayName: "疑似", PersonKey: "puuid:p9"}},
+		},
+	}
+
+	tables, confirmed, _, aborted, _ := clusterRecentMatchesIntoTables(cands)
+	if confirmed != 1 {
+		t.Fatalf("expected exactly 1 confirmed table (excluding remake-only and suspected), got %d", confirmed)
+	}
+	if len(aborted) != 1 || aborted[0] != "REMAKE_ONLY" {
+		t.Fatalf("expected REMAKE_ONLY routed into abortedIDs, got %v", aborted)
+	}
+	if len(tables) != 2 {
+		t.Fatalf("expected 2 cards (1 suspected + 1 confirmed), got %+v", tables)
+	}
+	if tables[0].Kind != "suspected" || tables[0].TableNumber != 0 {
+		t.Fatalf("suspected card must have TableNumber=0, got %+v", tables[0])
+	}
+	if tables[1].Kind != "crew" || tables[1].TableNumber != 1 {
+		t.Fatalf("confirmed table must be numbered Table #1 even when suspected card is newer, got %+v", tables[1])
+	}
+}
+
+func TestCustomGameAIBotWithEmptyPUUIDIgnoredInNormalizeMatchDetail(t *testing.T) {
+	detail := map[string]any{
+		"gameId": 9999001, "queueId": 3270, "gameMode": "KIWI", "gameType": "CUSTOM_GAME",
+		"endOfGameResult": "Abort_TooFewPlayers", "gameDuration": 240,
+		"participantIdentities": []any{
+			map[string]any{"participantId": 1, "player": map[string]any{"puuid": "pu-me", "summonerId": 1001, "gameName": "眼泪成诗"}},
+			map[string]any{"participantId": 2, "player": map[string]any{"puuid": lcu.EmptyPUUID, "summonerId": 0, "summonerName": "Garen Bot"}},
+		},
+		"participants": []any{
+			map[string]any{"participantId": 1, "teamId": 100, "stats": map[string]any{"totalDamageDealtToChampions": 1000}},
+			map[string]any{"participantId": 2, "teamId": 200, "stats": map[string]any{"totalDamageDealtToChampions": 500}},
+		},
+	}
+	p := lcu.NormalizeMatchDetail(detail, "pu-me", 1001, nil, nil, true)
+	if len(p.Players) != 1 || p.Players[0].PUUID != "pu-me" || p.MatchOutcome != "remake" {
+		t.Fatalf("custom-game AI bot with EmptyPUUID+sid=0 must be ignored, got %+v", p)
+	}
+}

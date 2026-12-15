@@ -866,6 +866,15 @@ func NormalizeMatchDetail(
 			pid = idx + 1
 		}
 		ident := identities[pid]
+		rawPU := strings.TrimSpace(firstNonEmpty(asString(p["puuid"]), asString(ident["puuid"])))
+		sid := safeInt64(p["summonerId"])
+		if sid == 0 && ident != nil {
+			sid = safeInt64(ident["summonerId"])
+		}
+		// Riot marks custom-game AI bots with EmptyPUUID + summonerId=0 even when isBot/botPlayer is omitted
+		if isCustom && rawPU == EmptyPUUID && sid == 0 {
+			continue
+		}
 		stats := asMap(p["stats"])
 		if stats == nil {
 			stats = p
@@ -895,7 +904,7 @@ func NormalizeMatchDetail(
 			}
 		}
 
-		puuid := CleanPUUID(firstNonEmpty(asString(p["puuid"]), asString(ident["puuid"])))
+		puuid := CleanPUUID(rawPU)
 
 		augments := make([]int, 0, 6)
 		seenAug := make(map[int]bool)
@@ -915,10 +924,6 @@ func NormalizeMatchDetail(
 		champID := safeInt(p["championId"])
 		champName := resolveLocalizedChampionName(champID, asString(p["championName"]), champs)
 
-		sid := safeInt64(p["summonerId"])
-		if sid == 0 && ident != nil {
-			sid = safeInt64(ident["summonerId"])
-		}
 		floor := 0
 		if localTeamID == 0 || teamID == localTeamID {
 			floor = floors.ResolveFloor(puuid, sid, displayName, champID, champName)

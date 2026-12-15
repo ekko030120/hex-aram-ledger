@@ -649,6 +649,8 @@
     .table-num-pill {
       display: inline-flex;
       align-items: center;
+      white-space: nowrap;
+      flex-shrink: 0;
       padding: 2px 8px;
       border-radius: 999px;
       font-size: 11px;
@@ -656,6 +658,11 @@
       background: var(--accent-soft);
       color: var(--accent);
       border: 1px solid var(--accent-border);
+    }
+    .table-num-pill.suspected {
+      background: var(--warn-soft);
+      color: var(--warn);
+      border-color: var(--warn-border);
     }
     .table-card-crew {
       display: flex;
@@ -1950,7 +1957,8 @@
     }
     .modal-wrap.open { display: flex; }
     .modal-box {
-      width: min(460px, 100%);
+      width: 100%;
+      max-width: 460px;
       max-height: calc(100vh - 32px);
       overflow-y: auto;
       background: var(--bg-solid);
@@ -2523,9 +2531,9 @@
   </div>
 
   <div class="modal-wrap" id="recentMatchesModal" onclick="if (event.target === this) closeRecentMatchesModal()">
-    <div class="modal-box" style="max-width:650px;">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-        <div>
+    <div class="modal-box" style="max-width:680px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+        <div style="min-width:0;flex:1;">
           <strong style="font-size:15px;">当前账号近期大乱斗战绩 · 智能分桌</strong>
           <div class="sub-tag" id="recentMatchesMeta">正在读取本机英雄联盟客户端战绩…</div>
         </div>
@@ -2535,7 +2543,7 @@
         </div>
       </div>
       <div id="recentMatchesSummary" class="table-summary-bar" style="display:none;"></div>
-      <div id="recentMatchesBody" class="recent-match-list" style="max-height:430px;"></div>
+      <div id="recentMatchesBody" class="recent-match-list" style="max-height:min(58vh, 520px);"></div>
       <div class="sub-tag" id="recentMatchesFoot" style="text-align:right;"></div>
     </div>
   </div>
@@ -5647,21 +5655,29 @@
       const tables = data.tables || [];
       const soloIds = data.soloMatches || [];
       const abortedIds = data.abortedMatches || [];
+      const pendingIds = data.pendingMatches || [];
       const matchById = {};
       matches.forEach(m => { matchById[m.gameId] = m; });
       const tableNumMap = {};
-      tables.forEach(t => { tableNumMap[t.id] = t.tableNumber; });
+      tables.forEach(t => { if (t.tableNumber > 0) tableNumMap[t.id] = t.tableNumber; });
 
       if (matches.length === 0) {
         if (sumEl) sumEl.style.display = 'none';
         bodyEl.innerHTML = '<div class="sub-tag" style="padding:18px;text-align:center;">最近 20 局里没有极地大乱斗 / 海克斯大乱斗战绩（峡谷、竞技场、人机等模式不计入）。</div>';
       } else {
-        const confirmedCnt = Number(data.confirmedTableCount || 0);
-        const tableGamesTotal = tables.reduce((acc, t) => acc + (t.gameCount || 0), 0);
+        const confirmedTables = tables.filter(t => t.kind !== 'suspected');
+        const suspectedTables = tables.filter(t => t.kind === 'suspected');
+        const confirmedCnt = Number(data.confirmedTableCount || confirmedTables.length || 0);
+        const confirmedGamesTotal = confirmedTables.reduce((acc, t) => acc + (t.gameCount || 0), 0);
+        const suspectedGamesTotal = suspectedTables.reduce((acc, t) => acc + (t.gameCount || 0), 0);
         if (sumEl) {
-          const parts = [`坐过 <strong>${confirmedCnt}</strong> 桌（${tableGamesTotal} 局）`];
+          const parts = [confirmedCnt > 0
+            ? `坐过 <strong>${confirmedCnt}</strong> 桌（${confirmedGamesTotal} 局）`
+            : `坐过 <strong>0</strong> 桌`];
+          if (suspectedTables.length) parts.push(`疑似车友 ${suspectedTables.length} 组（${suspectedGamesTotal} 局）`);
           if (soloIds.length) parts.push(`纯单排 ${soloIds.length} 局`);
-          if (abortedIds.length) parts.push(`单人空房中止 ${abortedIds.length} 局`);
+          if (abortedIds.length) parts.push(`未成桌/空房 ${abortedIds.length} 局`);
+          if (pendingIds.length) parts.push(`分析中 ${pendingIds.length} 局`);
           if (data.skippedOtherCount > 0) parts.push(`过滤非大乱斗 ${data.skippedOtherCount} 局`);
           sumEl.style.display = 'flex';
           sumEl.innerHTML = `
@@ -5673,10 +5689,14 @@
           `;
         }
 
-        if (state.recentViewMode === 'tables' && (tables.length > 0 || soloIds.length > 0 || abortedIds.length > 0)) {
-          const curHist = state.damage?.history || [];
+        if (state.recentViewMode === 'tables' && (tables.length > 0 || soloIds.length > 0 || abortedIds.length > 0 || pendingIds.length > 0)) {
+          const curHist = (!state.damage?.isDemo && state.damage?.history) ? state.damage.history : [];
           const curHistIds = new Set(curHist.map(r => r.gameId).filter(Boolean));
           const cards = [];
+
+          if (tables.length === 0) {
+            cards.push(`<div class="sub-tag" style="padding:10px 12px;border-radius:10px;background:var(--bg-recess);border:1px solid var(--border);text-align:center;">近期 20 局内暂未检测到多人成桌的大乱斗开黑记录，下方已按原因归类展示。</div>`);
+          }
 
           tables.forEach(t => {
             const totalInTable = (t.gameIds || []).length;
@@ -5706,13 +5726,17 @@
               ? `<div class="table-games-sub">${(t.gameIds || []).slice().reverse().map(gid => matchById[gid] ? renderRecentMatchRowHtml(matchById[gid], null) : '').join('')}</div>`
               : '';
             const badgeKind = t.kind === 'custom' ? 'custom' : (t.kind === 'suspected' ? 'suspected' : 'crew');
+            const tablePillHtml = t.tableNumber > 0
+              ? `<span class="table-num-pill">第 ${t.tableNumber} 桌</span>`
+              : `<span class="table-num-pill suspected">疑似车友</span>`;
+            const crewLabelTxt = t.kind === 'custom' ? '同桌玩家：' : '同玩车友：';
 
             cards.push(`
               <div class="table-card ${esc(t.kind || 'crew')}">
                 <div class="table-card-head">
-                  <div>
+                  <div style="flex:1 1 240px;min-width:0;">
                     <div class="table-card-title">
-                      <span class="table-num-pill">第 ${t.tableNumber} 桌</span>
+                      ${tablePillHtml}
                       <span>${esc(t.title)}</span>
                       <span class="crew-badge ${badgeKind}">${esc(t.evidenceLabel)}</span>
                     </div>
@@ -5726,7 +5750,7 @@
                   </div>
                 </div>
                 <div class="table-card-crew">
-                  <span class="sub-tag">同玩车友：</span>${crewChips || '<span class="sub-tag">无</span>'}${subChips}
+                  <span class="sub-tag">${crewLabelTxt}</span>${crewChips || '<span class="sub-tag">无</span>'}${subChips}
                 </div>
                 <div class="table-card-meta">
                   ${t.mergeNote ? `<div>同桌依据：${esc(t.mergeNote)}</div>` : ''}
@@ -5737,8 +5761,21 @@
             `);
           });
 
+          if (pendingIds.length > 0) {
+            const openPend = state.expandedBuckets.has('pending') || tables.length === 0;
+            cards.push(`
+              <div class="table-bucket-card">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                  <div><strong>后台分桌索引中（${pendingIds.length} 局）</strong> · 正在读取对局详情，完成后自动刷新</div>
+                  <button type="button" class="btn btn-sm" data-action="toggle-recent-bucket" data-bucket="pending">${openPend ? '收起 ▴' : '展开查看 ▾'}</button>
+                </div>
+                ${openPend ? `<div class="table-games-sub">${pendingIds.map(gid => matchById[gid] ? renderRecentMatchRowHtml(matchById[gid], null) : '').join('')}</div>` : ''}
+              </div>
+            `);
+          }
+
           if (soloIds.length > 0) {
-            const openSolo = state.expandedBuckets.has('solo');
+            const openSolo = state.expandedBuckets.has('solo') || (tables.length === 0 && !state.expandedBuckets.has('solo:closed'));
             cards.push(`
               <div class="table-bucket-card">
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
@@ -5751,11 +5788,11 @@
           }
 
           if (abortedIds.length > 0) {
-            const openAb = state.expandedBuckets.has('aborted');
+            const openAb = state.expandedBuckets.has('aborted') || (tables.length === 0 && !state.expandedBuckets.has('aborted:closed'));
             cards.push(`
               <div class="table-bucket-card">
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-                  <div><strong>未成桌 / 单人中止空房（${abortedIds.length} 局）</strong> · 仅 1 名玩家或人数不足中止，已自动排除</div>
+                  <div><strong>未成桌 / 空房中止或仅重开（${abortedIds.length} 局）</strong> · 仅 1 名玩家、人数不足中止或无有效完赛局，已自动排除</div>
                   <button type="button" class="btn btn-sm" data-action="toggle-recent-bucket" data-bucket="aborted">${openAb ? '收起 ▴' : '展开查看 ▾'}</button>
                 </div>
                 ${openAb ? `<div class="table-games-sub">${abortedIds.map(gid => matchById[gid] ? renderRecentMatchRowHtml(matchById[gid], null) : '').join('')}</div>` : ''}
@@ -5818,7 +5855,7 @@
         const res = await postJSON('/api/import-table', {
           gameIds: tbl.gameIds,
           archiveCurrentFirst: Boolean(archiveCurrentFirst),
-          mode: tbl.suggestedMode || ''
+          mode: tbl.kind === 'custom' ? (tbl.suggestedMode || 'custom10') : ''
         });
         if (res.damage) {
           state.damage = res.damage;
@@ -5828,9 +5865,11 @@
         await refreshData();
         loadArchive(false);
         switchTab(2);
-        const parts = [`已导入第 ${tbl.tableNumber} 桌共 ${res.importedCount || 0} 局`];
+        const tblName = tbl.tableNumber > 0 ? `第 ${tbl.tableNumber} 桌` : '该疑似车友组';
+        const parts = [`已导入${tblName}共 ${res.importedCount || 0} 局`];
         if (res.skippedImported) parts.push(`跳过已导入 ${res.skippedImported} 局`);
         if (res.skippedArchived) parts.push(`跳过已存档 ${res.skippedArchived} 局`);
+        if (res.failedCount) parts.push(`失败 ${res.failedCount} 局`);
         showToast(parts.join(' · '));
       } catch (e) {
         showToast(e.message);
@@ -6451,11 +6490,20 @@
         if (nextSys && mySeq > live.appliedSysSeq) {
           live.appliedSysSeq = mySeq;
           live.lastOkAt = Date.now();
+          const prevWarming = Boolean(state.sys?.crewStats?.warming);
+          const prevCoplay = Number(state.sys?.crewStats?.coplayGamesCount || 0);
           const sysKey = JSON.stringify(nextSys);
           if (sysKey !== live.lastSysKey) {
             live.lastSysKey = sysKey;
             state.sys = nextSys;
             changed = true;
+            const modalOpen = document.getElementById('recentMatchesModal')?.classList.contains('open');
+            const hasPending = (state.recentMatchesData?.pendingMatches || []).length > 0;
+            const nextWarming = Boolean(nextSys?.crewStats?.warming);
+            const nextCoplay = Number(nextSys?.crewStats?.coplayGamesCount || 0);
+            if (modalOpen && hasPending && ((prevWarming && !nextWarming) || nextCoplay > prevCoplay)) {
+              loadRecentMatchesList();
+            }
           }
         }
 
@@ -6525,8 +6573,15 @@
       } else if (act === 'toggle-recent-bucket') {
         ev.stopPropagation();
         const b = el.dataset.bucket;
-        if (state.expandedBuckets.has(b)) state.expandedBuckets.delete(b);
-        else state.expandedBuckets.add(b);
+        const noTables = (state.recentMatchesData?.tables || []).length === 0;
+        const isOpen = state.expandedBuckets.has(b) || (noTables && (b === 'solo' || b === 'aborted') && !state.expandedBuckets.has(b + ':closed'));
+        if (isOpen) {
+          state.expandedBuckets.delete(b);
+          if (noTables) state.expandedBuckets.add(b + ':closed');
+        } else {
+          state.expandedBuckets.add(b);
+          state.expandedBuckets.delete(b + ':closed');
+        }
         renderRecentMatchesView();
       } else if (act === 'view-imported-round') {
         ev.stopPropagation();

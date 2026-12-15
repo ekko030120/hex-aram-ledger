@@ -142,6 +142,7 @@ type RecentMatchesResult struct {
 	ConfirmedTableCount int                  `json:"confirmedTableCount"`
 	SoloMatches         []string             `json:"soloMatches,omitempty"`
 	AbortedMatches      []string             `json:"abortedMatches,omitempty"`
+	PendingMatches      []string             `json:"pendingMatches,omitempty"`
 	SkippedOtherCount   int                  `json:"skippedOtherCount"`
 	SkippedSummary      string               `json:"skippedSummary,omitempty"`
 }
@@ -866,6 +867,7 @@ func (e *Engine) ListRecentMatches(ctx context.Context) (*RecentMatchesResult, e
 
 	matches := make([]RecentMatchSummary, 0, len(rawGames))
 	tableCands := make([]tableCandidate, 0, len(rawGames))
+	pendingIDs := make([]string, 0)
 	skippedOther := 0
 	skippedByLabel := make(map[string]int)
 
@@ -1007,6 +1009,8 @@ func (e *Engine) ListRecentMatches(ctx context.Context) (*RecentMatchesResult, e
 				AlreadyImported: impRID != "",
 				ArchivedDate:    archDate,
 			})
+		} else {
+			pendingIDs = append(pendingIDs, gid)
 		}
 
 		matches = append(matches, RecentMatchSummary{
@@ -1076,6 +1080,7 @@ func (e *Engine) ListRecentMatches(ctx context.Context) (*RecentMatchesResult, e
 		ConfirmedTableCount: confirmedTables,
 		SoloMatches:         soloIDs,
 		AbortedMatches:      abortedIDs,
+		PendingMatches:      pendingIDs,
 		SkippedOtherCount:   skippedOther,
 		SkippedSummary:      skippedSummary,
 	}, nil
@@ -1084,6 +1089,10 @@ func (e *Engine) ListRecentMatches(ctx context.Context) (*RecentMatchesResult, e
 // PullMatchByID fetches a specific ARAM / Hextech ARAM game from the local LCU match history,
 // settles it locally under the currently selected mode, and pushes it to cloud if bound.
 func (e *Engine) PullMatchByID(ctx context.Context, gameID string) (*cloud.MatchIngestPayload, error) {
+	return e.pullMatchByIDWithMode(ctx, gameID, "")
+}
+
+func (e *Engine) pullMatchByIDWithMode(ctx context.Context, gameID string, modeOverride damage.Mode) (*cloud.MatchIngestPayload, error) {
 	gid := strings.TrimSpace(gameID)
 	if gid == "" || gid == "0" {
 		return e.PullLatestMatch(ctx)
@@ -1111,7 +1120,7 @@ func (e *Engine) PullMatchByID(ctx context.Context, gameID string) (*cloud.Match
 	puuid := e.localPUUID
 	sid := e.localSummonerID
 	floors := e.floors
-	includeAll := e.cfg.IncludeAllTeams || e.damage.Mode() == damage.ModeCustom10
+	includeAll := e.cfg.IncludeAllTeams || e.damage.Mode() == damage.ModeCustom10 || modeOverride == damage.ModeCustom10
 	e.mu.RUnlock()
 
 	dCtx, dCancel := context.WithTimeout(ctx, 5*time.Second)
@@ -1139,7 +1148,7 @@ func (e *Engine) PullMatchByID(ctx context.Context, gameID string) (*cloud.Match
 		return nil, fmt.Errorf("这局已经存进「按日期」里 %s 那晚，不会重复计算", date)
 	}
 	e.addLog("info", fmt.Sprintf("手动导入历史战绩：%s (gameId=%s · %d人)", p.QueueName, p.GameID, len(p.Players)))
-	e.deliverMatchIngestFull(ctx, client, p, true, lcu.ExtractGameCreationMs(detail))
+	e.deliverMatchIngestFullWithMode(ctx, client, p, true, lcu.ExtractGameCreationMs(detail), modeOverride)
 	cp := p
 	return &cp, nil
 }
@@ -3004,6 +3013,10 @@ func (e *Engine) recordCoplayFromIngest(payload cloud.MatchIngestPayload, create
 }
 
 func (e *Engine) deliverMatchIngestFull(ctx context.Context, client *lcu.Client, payload cloud.MatchIngestPayload, allowAlreadySeen bool, createdAtMs int64) {
+	e.deliverMatchIngestFullWithMode(ctx, client, payload, allowAlreadySeen, createdAtMs, "")
+}
+
+func (e *Engine) deliverMatchIngestFullWithMode(ctx context.Context, client *lcu.Client, payload cloud.MatchIngestPayload, allowAlreadySeen bool, createdAtMs int64, modeOverride damage.Mode) {
 	if len(payload.Players) == 0 && payload.MatchOutcome != "remake" {
 		return
 	}
@@ -3039,6 +3052,7 @@ func (e *Engine) deliverMatchIngestFull(ctx context.Context, client *lcu.Client,
 
 	var ingestOpts damage.IngestOptions
 	ingestOpts.PlayedAtMs = createdAtMs
+	ingestOpts.ModeOverride = modeOverride
 	isManualImport := allowAlreadySeen
 	if isManualImport {
 		ingestOpts.Historical = true
