@@ -355,9 +355,16 @@ func TestCustom10ReturnToAramDemoExitOnRealIngestAndDuplicateRiotIDs(t *testing.
 	if afterReal.IsDemo {
 		t.Fatal("expected real LCU ingest to leave demo mode")
 	}
-	// Real persisted round DUP_1 MUST be preserved (not wiped!) alongside REAL_AFTER_DEMO, with ZERO DEMO_* rounds
-	if len(afterReal.History) != 2 || afterReal.History[0].GameID != "DUP_1" || afterReal.History[1].GameID != "REAL_AFTER_DEMO" || afterReal.Players[0].Name != "真实玩家A" {
-		t.Fatalf("expected demo history cleared while preserving real DUP_1 + REAL_AFTER_DEMO, got hist=%d (%+v) p0=%+v", len(afterReal.History), afterReal.History, afterReal.Players[0])
+	// Real persisted round DUP_1 MUST be preserved (not wiped!) alongside REAL_AFTER_DEMO, with ZERO DEMO_* rounds.
+	// Tab 0's live lobby roster (u1..u5) stays decoupled and is NOT overwritten by the finished match.
+	if len(afterReal.History) != 2 || afterReal.History[0].GameID != "DUP_1" || afterReal.History[1].GameID != "REAL_AFTER_DEMO" {
+		t.Fatalf("expected demo history cleared while preserving real DUP_1 + REAL_AFTER_DEMO, got hist=%d (%+v)", len(afterReal.History), afterReal.History)
+	}
+	if len(afterReal.History[1].Groups) != 2 || afterReal.History[1].Groups[0].Players[0].Name != "真实玩家A" {
+		t.Fatalf("expected REAL_AFTER_DEMO settled directly from ingest players, got %+v", afterReal.History[1].Groups)
+	}
+	if len(afterReal.Players) != 5 || afterReal.Players[0].PUUID != "u1" {
+		t.Fatalf("expected Tab 0 live lobby roster u1..u5 preserved intact, got %+v", afterReal.Players)
 	}
 }
 
@@ -636,11 +643,26 @@ func TestSoloLobbyAdoptsFullFivePlayerMatchRosterOnIngest(t *testing.T) {
 		t.Fatal(err)
 	}
 	snap := eng.Snapshot()
-	if len(snap.Players) != 5 {
-		t.Fatalf("expected solo lobby to adopt all 5 match teammates on ingest, got %d", len(snap.Players))
+	// Live lobby stays honestly at 1 solo player (never overwritten by historical/post-game 5 teammates)
+	if len(snap.Players) != 1 || snap.Players[0].PUUID != "solo-p1" {
+		t.Fatalf("expected solo lobby Tab 0 to stay at 1 real player, got %+v", snap.Players)
 	}
-	if snap.Players[0].Factor != 150 {
-		t.Fatalf("expected solo player's 1.50x factor preserved, got %d", snap.Players[0].Factor)
+	// Settled round contains all 5 match teammates and preserves solo player's 1.50x factor
+	roundPlayers := 0
+	var soloFactor Factor
+	for _, g := range rr.Groups {
+		for _, sp := range g.Players {
+			roundPlayers++
+			if sp.PlayerID == "solo-p1" {
+				soloFactor = sp.PersonalFactor
+			}
+		}
+	}
+	if roundPlayers != 5 {
+		t.Fatalf("expected settled round to contain all 5 match teammates, got %d", roundPlayers)
+	}
+	if soloFactor != 150 {
+		t.Fatalf("expected solo player's 1.50x factor preserved in settled round, got %d", soloFactor)
 	}
 	if len(rr.BannedAugments) != 1 || rr.BannedAugments[0].AugmentID != 1310 {
 		t.Fatalf("expected banned augment 1310 attributed, got %+v", rr.BannedAugments)
@@ -685,11 +707,24 @@ func TestStaleLCURosterReplacedOnDisjointMatchWhilePreservingManualRoster(t *tes
 		t.Fatal(err)
 	}
 	snap := eng.Snapshot()
-	if snap.Players[0].Name != "新队友A" || snap.GroupsLocked || snap.ActiveVote != nil {
-		t.Fatalf("expected disjoint LCU ingest to adopt new roster and reset lock/vote, got p0=%q locked=%v vote=%+v", snap.Players[0].Name, snap.GroupsLocked, snap.ActiveVote)
+	// Disjoint match MUST settle directly from ing.Players (never Pass 4 onto stale lobby names!)
+	// while Tab 0 keeps its live lobby until LCU lobby updates/clears.
+	if len(snap.Players) != 5 || snap.Players[0].Name != "旧队友一" {
+		t.Fatalf("expected Tab 0 live lobby unchanged until LCU lobby updates, got %+v", snap.Players)
 	}
-	if rr.Groups[0].Players[0].Name == "旧队友一" {
-		t.Fatalf("stale LCU roster names must not receive disjoint match damages: %+v", rr.Groups)
+	foundNewA := false
+	for _, g := range rr.Groups {
+		for _, sp := range g.Players {
+			if sp.Name == "旧队友一" {
+				t.Fatalf("stale LCU roster names must not receive disjoint match damages: %+v", rr.Groups)
+			}
+			if sp.Name == "新队友A" && sp.RawDamage == 61000 {
+				foundNewA = true
+			}
+		}
+	}
+	if !foundNewA {
+		t.Fatalf("expected disjoint match settled directly with 新队友A (61000), got %+v", rr.Groups)
 	}
 
 	// 2. Manual custom nicknames MUST still be preserved (not overwritten) on ingest
@@ -1289,8 +1324,8 @@ func TestEditHookOpponentsAndSwapNeverCorruptsHistoricalLeaderboardWins(t *testi
 	}
 }
 
-func TestPulledMatchRosterSurvivesSoloLobbyReReadAndReleasesOnAccountSwitchOrFriendJoin(t *testing.T) {
-	storePath := filepath.Join(t.TempDir(), "solo_pull_pin.json")
+func TestSoloLobbyStaysDecoupledFromPulledHistoryAndUpdatesLive(t *testing.T) {
+	storePath := filepath.Join(t.TempDir(), "solo_pull_decoupled.json")
 	eng := NewEngine(storePath)
 
 	// 1. User sits alone in an ARAM lobby
@@ -1307,8 +1342,8 @@ func TestPulledMatchRosterSurvivesSoloLobbyReReadAndReleasesOnAccountSwitchOrFri
 		t.Fatalf("expected 1 solo player initially, got %d", len(eng.Snapshot().Players))
 	}
 
-	// 2. User pulls their latest 5-player Hextech ARAM game -> roster adopts 5 players
-	rr, err := eng.ApplyMatchIngest(cloud.MatchIngestPayload{
+	// 2. User pulls their latest 5-player Hextech ARAM game -> Round 1 has 5 players, Tab 0 stays honestly at 1!
+	rr, err := eng.ApplyMatchIngestWithOptions(cloud.MatchIngestPayload{
 		Source:       "lcu",
 		GameID:       "301097254101",
 		QueueName:    "海克斯大乱斗",
@@ -1320,32 +1355,21 @@ func TestPulledMatchRosterSurvivesSoloLobbyReReadAndReleasesOnAccountSwitchOrFri
 			{PUUID: "me-puuid", SummonerName: "鹿渊迢迢#46381", ChampionName: "含羞蓓蕾", Damage: 67989},
 			{PUUID: "f5", SummonerName: "无敌提莫队长#94578", ChampionName: "荣耀行刑官", Damage: 34223},
 		},
-	})
+	}, IngestOptions{Historical: true})
 	if err != nil || rr == nil {
-		t.Fatalf("ApplyMatchIngest failed: %v", err)
+		t.Fatalf("ApplyMatchIngestWithOptions failed: %v", err)
 	}
-	if len(eng.Snapshot().Players) != 5 {
-		t.Fatalf("expected 5 adopted match players, got %d", len(eng.Snapshot().Players))
-	}
-
-	// 3. Repeated 1-person lobby polls (same account) MUST NOT wipe the 5-player match roster!
-	for i := 0; i < 3; i++ {
-		if eng.SyncLobbyMembers(soloMe) {
-			t.Fatal("solo lobby poll must not overwrite pulled 5-player match roster")
-		}
-	}
-	if got := len(eng.Snapshot().Players); got != 5 {
-		t.Fatalf("pulled 5-player match roster was wiped to %d players on solo lobby re-read", got)
+	if len(eng.Snapshot().Players) != 1 {
+		t.Fatalf("Tab 0 live solo lobby must NOT be overwritten to 5 players on historical import, got %d", len(eng.Snapshot().Players))
 	}
 
-	// Reload from disk -> matchRosterPinned persists across restarts too
+	// 3. Reload from disk -> Tab 0 still reflects real 1-person lobby (no legacy 5-player ghost self-heal!)
 	reloaded := NewEngine(storePath)
-	reloaded.SyncLobbyMembers(soloMe)
-	if got := len(reloaded.Snapshot().Players); got != 5 {
-		t.Fatalf("reloaded engine wiped pulled 5-player roster to %d on solo lobby poll", got)
+	if got := len(reloaded.Snapshot().Players); got != 1 {
+		t.Fatalf("reloaded engine must keep honest 1-player lobby, got %d", got)
 	}
 
-	// 4. A friend joins the lobby -> real multiplayer lobby cleanly takes over!
+	// 4. A friend joins the lobby -> real multiplayer lobby updates Tab 0 to 2 players!
 	duoLobby := &lcu.LobbySnapshot{
 		QueueID:  2400,
 		GameMode: "KIWI",
@@ -1362,7 +1386,15 @@ func TestPulledMatchRosterSurvivesSoloLobbyReReadAndReleasesOnAccountSwitchOrFri
 		t.Fatalf("expected 2 players after friend joined, got %d", got)
 	}
 
-	// 5. Account switch: a different account sitting alone in a solo lobby releases old pinned match roster!
+	// 5. Leaving the lobby clears Tab 0 LCU roster cleanly!
+	if !reloaded.ClearLiveLobby() {
+		t.Fatal("ClearLiveLobby must clear LCU roster on lobby exit")
+	}
+	if got := len(reloaded.Snapshot().Players); got != 0 {
+		t.Fatalf("expected 0 players after leaving lobby, got %d", got)
+	}
+
+	// 6. Account switch into solo lobby shows the new account alone
 	otherSolo := &lcu.LobbySnapshot{
 		QueueID:  450,
 		GameMode: "ARAM",
@@ -1372,7 +1404,7 @@ func TestPulledMatchRosterSurvivesSoloLobbyReReadAndReleasesOnAccountSwitchOrFri
 		},
 	}
 	if !eng.SyncLobbyMembers(otherSolo) {
-		t.Fatal("different account solo lobby should release previous account's pinned match roster")
+		t.Fatal("different account solo lobby should update Tab 0")
 	}
 	if snap := eng.Snapshot(); len(snap.Players) != 1 || snap.Players[0].PUUID != "other-acc" {
 		t.Fatalf("expected new account solo roster, got %+v", snap.Players)
@@ -1498,8 +1530,20 @@ func TestRecomputeRoundSwitchesModesAndAutoCompletesSingleRoundPackageHooks(t *t
 
 func TestPulledConsecutiveMatchesWithDifferentRandomTeammatesNeverMisattributeBannedAugments(t *testing.T) {
 	eng := NewEngine(filepath.Join(t.TempDir(), "diff_strangers.json"))
+	// Real 2-friend lobby on Tab 0
+	eng.SyncLobbyMembers(&lcu.LobbySnapshot{
+		QueueID: 2400,
+		Members: []lcu.LobbyMember{
+			{PUUID: "me", GameName: "鹿渊迢迢", DisplayName: "鹿渊迢迢", TagLine: "46381", IsLeader: true},
+			{PUUID: "fr", GameName: "愿梦中唯有暮光i", DisplayName: "愿梦中唯有暮光i", TagLine: "45329"},
+		},
+	})
+	// Add a hook between the two returning friends (me vs fr)
+	if _, err := eng.AddHook("me", "fr", 100, 100, false, "好友把挂"); err != nil {
+		t.Fatal(err)
+	}
 	// Pull Game 1 (me + friend + 3 strangers A/B/C)
-	if _, err := eng.ApplyMatchIngest(cloud.MatchIngestPayload{
+	if _, err := eng.ApplyMatchIngestWithOptions(cloud.MatchIngestPayload{
 		Source:       "lcu",
 		GameID:       "G1",
 		MatchOutcome: "win",
@@ -1510,16 +1554,12 @@ func TestPulledConsecutiveMatchesWithDifferentRandomTeammatesNeverMisattributeBa
 			{PUUID: "s2", SummonerName: "毒一样得男人#37077", Damage: 25000},
 			{PUUID: "s3", SummonerName: "无敌提莫队长#94578", Damage: 20000},
 		},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	// Add a hook between the two returning friends (me vs fr)
-	if _, err := eng.AddHook("me", "fr", 100, 100, false, "好友把挂"); err != nil {
+	}, IngestOptions{Historical: true}); err != nil {
 		t.Fatal(err)
 	}
 
 	// Pull Game 2 (me + friend + 3 NEW strangers, one picked banned augment 1310 小丑学院)
-	r2, err := eng.ApplyMatchIngest(cloud.MatchIngestPayload{
+	r2, err := eng.ApplyMatchIngestWithOptions(cloud.MatchIngestPayload{
 		Source:       "lcu",
 		GameID:       "G2",
 		MatchOutcome: "loss",
@@ -1533,7 +1573,7 @@ func TestPulledConsecutiveMatchesWithDifferentRandomTeammatesNeverMisattributeBa
 		BannedAugmentsDetected: []cloud.BannedAugmentHit{
 			{SummonerName: "天上掉下个琳妹妹#11111", PUUID: "lin", AugmentID: 1310, CNName: "小丑学院"},
 		},
-	})
+	}, IngestOptions{Historical: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1545,13 +1585,12 @@ func TestPulledConsecutiveMatchesWithDifferentRandomTeammatesNeverMisattributeBa
 	}
 }
 
-func TestLegacyOnePlayerSessionSelfHealsFromHistoryAndSupportsExcludeAndDuplicatePull(t *testing.T) {
+func TestLegacyOnePlayerSessionDoesNotSelfHealGhostsAndSupportsTab1RoundOperations(t *testing.T) {
 	storePath := filepath.Join(t.TempDir(), "legacy_v200.json")
-	// Simulate exact real user v2.0.0 session: mode=solo, players collapsed to 1, history has 5-player Round 1
+	// Simulate legacy session: mode=solo, live lobby has 1 player, history has 5-player Round 1
 	legacyJSON := `{
 		"mode": "solo",
 		"rosterSource": "lcu",
-		"matchRosterPinned": false,
 		"players": [
 			{"id":"11111111-1111-1111-1111-111111111111","puuid":"11111111-1111-1111-1111-111111111111","name":"鹿渊迢迢","gameName":"鹿渊迢迢","tagLine":"46381","isHost":true,"factor":100}
 		],
@@ -1584,34 +1623,37 @@ func TestLegacyOnePlayerSessionSelfHealsFromHistoryAndSupportsExcludeAndDuplicat
 
 	eng := NewEngine(storePath)
 	snap := eng.Snapshot()
-	if len(snap.Players) != 5 {
-		t.Fatalf("legacy 1-player session must self-heal to 5 players from history, got %d", len(snap.Players))
+	// Tab 0 MUST stay honestly at 1 solo player (NO selfHealRosterFromHistoryLocked pulling 5 ghosts!)
+	if len(snap.Players) != 1 || snap.Players[0].Name != "鹿渊迢迢" {
+		t.Fatalf("1-player session must NOT self-heal 5 historical ghosts onto Tab 0, got %+v", snap.Players)
 	}
-	if snap.Mode != ModeSolo || len(snap.Groups) != 5 {
-		t.Fatalf("self-healed session must preserve solo mode and build 5 solo groups, got mode=%s groups=%d", snap.Mode, len(snap.Groups))
+	// Even while sitting alone on Tab 0, Tab 1 round operations work seamlessly in-place:
+	// 1. Add a round hook directly on Round 1
+	rrHook, err := eng.AddRoundHook("round_1", "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222", 100, 100, false, true, "补挂单局")
+	if err != nil || len(rrHook.HookResults) != 1 || rrHook.HookResults[0].WinnerName != "鹿渊迢迢" {
+		t.Fatalf("AddRoundHook while solo on Tab 0 failed: err=%v rr=%+v", err, rrHook)
 	}
-	// Solo lobby polling must NOT collapse the self-healed 5-player roster back to 1
-	if changed := eng.SyncLobbyMembers(&lcu.LobbySnapshot{
-		Members: []lcu.LobbyMember{{PUUID: "11111111-1111-1111-1111-111111111111", DisplayName: "鹿渊迢迢"}},
-	}); changed {
-		t.Fatalf("solo lobby poll must not overwrite self-healed pinned 5-player roster")
-	}
-	if len(eng.Snapshot().Players) != 5 {
-		t.Fatalf("expected 5 players preserved after solo lobby poll, got %d", len(eng.Snapshot().Players))
-	}
-	// Excluding 路人丁 from Round 1 must succeed and drop Round 1 to 4 players
+	// 2. Exclude 路人丁 from Round 1 -> saves full SettledPlayer in ExcludedPlayers
 	rr, err := eng.ExcludePlayerFromRound("round_1", "44444444-4444-4444-4444-444444444444")
 	if err != nil {
-		t.Fatalf("ExcludePlayerFromRound on self-healed round failed: %v", err)
+		t.Fatalf("ExcludePlayerFromRound failed: %v", err)
 	}
-	if len(rr.ExcludedNames) != 1 || rr.ExcludedNames[0] != "路人丁" {
-		t.Fatalf("expected 路人丁 recorded in ExcludedNames, got %+v", rr.ExcludedNames)
+	if len(rr.ExcludedNames) != 1 || rr.ExcludedNames[0] != "路人丁" || len(rr.ExcludedPlayers) != 1 || rr.ExcludedPlayers[0].RawDamage != 20000 {
+		t.Fatalf("expected 路人丁 recorded in ExcludedNames and ExcludedPlayers with 20000 dmg, got names=%+v players=%+v", rr.ExcludedNames, rr.ExcludedPlayers)
+	}
+	// 3. Restore 路人丁 losslessly back into Round 1!
+	restored, err := eng.RestorePlayerToRound("round_1", "44444444-4444-4444-4444-444444444444")
+	if err != nil {
+		t.Fatalf("RestorePlayerToRound failed: %v", err)
+	}
+	if len(restored.ExcludedPlayers) != 0 || len(restored.ExcludedNames) != 0 {
+		t.Fatalf("expected restored round to have 0 excluded players, got %+v / %+v", restored.ExcludedPlayers, restored.ExcludedNames)
 	}
 }
 
 func TestExcludeHistoricalOffRosterPlayerPreservesSingleRoundHookAndOtherTeammates(t *testing.T) {
 	eng := NewEngine(filepath.Join(t.TempDir(), "hist_exclude.json"))
-	// Game 1: me + f1 + f2 + s1 + s2 with a single-round package between me & f1
+	// Game 1: me + f1 + f2 + s1 + s2 with a single-round package between me & f1 added in-place on Round 1
 	if _, err := eng.ApplyMatchIngest(cloud.MatchIngestPayload{
 		Source: "lcu", GameID: "H1", MatchOutcome: "win",
 		Players: []cloud.MatchIngestPlayer{
@@ -1625,14 +1667,11 @@ func TestExcludeHistoricalOffRosterPlayerPreservesSingleRoundHookAndOtherTeammat
 		t.Fatal(err)
 	}
 	r1ID := eng.Snapshot().History[0].ID
-	if _, err := eng.AddHookWithOptions("me", "f1", 100, 100, false, true, "第一局挂包"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := eng.RecomputeRound(r1ID, Mode221, true, true); err != nil {
+	if _, err := eng.AddRoundHook(r1ID, "me", "f1", 100, 100, false, true, "第一局挂包"); err != nil {
 		t.Fatal(err)
 	}
 
-	// Game 2 replaces roster with completely different teammates (so s1/s2/f2 are no longer in live e.players!)
+	// Game 2 with completely different teammates
 	if _, err := eng.ApplyMatchIngest(cloud.MatchIngestPayload{
 		Source: "lcu", GameID: "H2", MatchOutcome: "win",
 		Players: []cloud.MatchIngestPlayer{
@@ -1701,6 +1740,16 @@ func TestLeaderboardSeparatesPersistentHookAndSingleRoundPackageForSamePair(t *t
 
 func TestRecomputePreservesCustomGroupsWithExcludedStrangerAndSingleSideCustomPreservesMode(t *testing.T) {
 	eng := NewEngine(filepath.Join(t.TempDir(), "custom_and_excluded.json"))
+	eng.SyncLobbyMembers(&lcu.LobbySnapshot{
+		QueueID: 2400,
+		Members: []lcu.LobbyMember{
+			{PUUID: "p1", GameName: "一", DisplayName: "一", IsLeader: true},
+			{PUUID: "p2", GameName: "二", DisplayName: "二"},
+			{PUUID: "p3", GameName: "三", DisplayName: "三"},
+			{PUUID: "p4", GameName: "四", DisplayName: "四"},
+			{PUUID: "p5", GameName: "路人五", DisplayName: "路人五"},
+		},
+	})
 	if err := eng.SetMode(ModeSolo); err != nil {
 		t.Fatal(err)
 	}

@@ -371,6 +371,108 @@
       font-size: 12.5px;
     }
     .updated-strip.show { display: flex; }
+    .overnight-strip,
+    .crew-confirm-strip,
+    .solo-skip-strip {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px 12px;
+      padding: 10px 16px;
+      border-radius: 12px;
+      color: var(--text);
+      font-size: 12.5px;
+    }
+    .overnight-strip {
+      background: var(--warn-soft);
+      border: 1px solid var(--warn-border);
+    }
+    .crew-confirm-strip {
+      background: linear-gradient(135deg, var(--warn-soft), var(--accent-soft));
+      border: 1px solid var(--warn-border);
+    }
+    .solo-skip-strip {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-strong);
+    }
+    .overnight-strip.show,
+    .crew-confirm-strip.show,
+    .solo-skip-strip.show { display: flex; }
+    .crew-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-recess);
+      color: var(--text-sec);
+      white-space: nowrap;
+    }
+    .crew-badge.crew {
+      background: var(--ok-soft);
+      border-color: var(--ok-border);
+      color: var(--ok);
+    }
+    .crew-badge.custom {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: var(--accent);
+    }
+    .crew-badge.suspected {
+      background: var(--warn-soft);
+      border-color: var(--warn-border);
+      color: var(--warn);
+    }
+    .crew-badge.solo {
+      background: var(--bg-recess);
+      border-color: var(--border);
+      color: var(--text-muted);
+    }
+    .solo-lobby-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      box-shadow: var(--shadow-sm);
+    }
+    .solo-lobby-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .live-pause-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      background: var(--warn-soft);
+      border: 1px solid var(--warn-border);
+      color: var(--warn);
+    }
+    .excluded-round-bar {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 10px 14px;
+      margin-bottom: 10px;
+      border-radius: 12px;
+      background: var(--warn-soft);
+      border: 1px dashed var(--warn-border);
+      font-size: 12px;
+    }
     .update-ver-row {
       display: flex;
       align-items: center;
@@ -1896,6 +1998,33 @@
         </div>
       </div>
 
+      <!-- Overnight ledger prompt (prevents mixing yesterday's rounds with tonight's session) -->
+      <div class="overnight-strip" id="overnightStrip" role="status">
+        <div id="overnightText" style="min-width:0;flex:1;"></div>
+        <div class="btn-row">
+          <button type="button" class="btn btn-sm" onclick="continueOvernightLedger()">继续沿用</button>
+          <button type="button" class="btn btn-primary btn-sm" onclick="startNewTonightFromOvernight()">开启今晚新局</button>
+        </div>
+      </div>
+
+      <!-- Non-blocking suspected crew confirmation bar (single non-friend met 2 consecutive games <= 2h) -->
+      <div class="crew-confirm-strip" id="crewConfirmStrip" role="status">
+        <div id="crewConfirmText" style="min-width:0;flex:1;"></div>
+        <div class="btn-row">
+          <button type="button" class="btn btn-primary btn-sm" onclick="resolveCrewConfirm('accept')">是车友，入账</button>
+          <button type="button" class="btn btn-sm" onclick="resolveCrewConfirm('ignore')">路人忽略</button>
+        </div>
+      </div>
+
+      <!-- Lightweight dismissible notice when a pure solo random game was intercepted -->
+      <div class="solo-skip-strip" id="soloSkipStrip" role="status">
+        <div id="soloSkipText" style="min-width:0;flex:1;"></div>
+        <div class="btn-row">
+          <button type="button" class="btn btn-sm" onclick="openRecentMatchesModal()">导入近期战绩</button>
+          <button type="button" class="btn btn-sm" onclick="dismissSoloSkipNotice()">知道了</button>
+        </div>
+      </div>
+
       <!-- TAB 0: 对局 -->
       <section class="tab-pane active" id="pane0">
         <div class="stage-header">
@@ -1986,13 +2115,15 @@
             <span class="sub-tag" id="settleSubtitle">赛后自动抓取对英雄伤害并按系数计分</span>
           </div>
           <div class="btn-row">
-            <button type="button" class="btn" id="settleJumpHooksBtn" onclick="openHooksFromSettlement()" title="前往新增持续把挂或单局挂包，支持直接补算到本局">⚔️ 补挂把挂 / 挂包</button>
+            <button type="button" class="btn" id="settleJumpHooksBtn" onclick="openHooksFromSettlement()" title="直接在当前结算局原地补挂把挂或单局挂包，无需切回对局页">⚔️ 补挂把挂 / 挂包</button>
             <button type="button" class="btn" id="settleRecentBtn" onclick="openRecentMatchesModal()" style="display:none;">选近期战绩</button>
             <button type="button" class="btn" onclick="openSettleModal()">录入 / 重开</button>
+            <button type="button" class="btn" id="deleteRoundBtn" onclick="deleteActiveRound()" style="display:none;" title="从今晚账本中删除当前查看的这一局">删除本局</button>
             <button type="button" class="btn btn-primary" id="copyReportBtn" onclick="copyReport()">复制战绩</button>
           </div>
         </div>
 
+        <div id="roundHookFormWrap"></div>
         <div id="settleBody"></div>
       </section>
 
@@ -2142,6 +2273,10 @@
           <button type="button" class="btn btn-sm" onclick="repushLast()">补推最近战绩</button>
           <button type="button" class="btn btn-danger btn-sm" id="unbindCloudBtn" onclick="unbindCloudRoom()" style="display:none;">断开云端同步</button>
         </div>
+        <label class="update-opt-row" style="padding-top:6px;border-top:1px dashed var(--border);">
+          <span>单排路人局也自动记账与推送云端（默认关闭）</span>
+          <input type="checkbox" id="autoRecordSoloChk" onchange="toggleAutoRecordSolo(this.checked)" style="width:auto;accent-color:var(--accent);cursor:pointer;" />
+        </label>
       </div>
 
       <!-- 6. Version & Auto-Update -->
@@ -2151,7 +2286,7 @@
           <span class="sub-tag" id="sideUpdateStatusTag">检测中</span>
         </div>
         <div style="font-size:12px;color:var(--text-sec);" id="sideUpdateSummary">
-          当前版本 v2.2.0 · 支持内置校验与一键热更新
+          当前版本 v2.3.0 · 支持内置校验与一键热更新
         </div>
         <div class="btn-row">
           <button type="button" class="btn btn-sm" id="sideCheckUpdateBtn" onclick="checkForUpdates(true)">检查更新</button>
@@ -2171,13 +2306,14 @@
       <div class="side-sec">
         <div class="side-sec-title">
           <span>客户端连接诊断</span>
-          <span class="sub-tag" id="verTag">v2.2.0</span>
+          <span class="sub-tag" id="verTag">v2.3.0</span>
         </div>
         <div class="diag-row"><span>本机客户端 (LCU)</span><strong id="diagLcu">检测中</strong></div>
         <div class="diag-row"><span>WebSocket 实时流</span><strong id="diagWs">待机</strong></div>
         <div class="diag-row"><span>对局实时接口 (2999)</span><strong id="diagLive">待机</strong></div>
         <div class="diag-row"><span>运行权限 (WeGame 适配)</span><strong id="diagElev">标准权限</strong></div>
         <div class="diag-row"><span>当前登录召唤师</span><strong id="diagSummoner">未读取</strong></div>
+        <div class="diag-row"><span>好友与车队索引</span><strong id="diagCrew">待机</strong></div>
         <div class="diag-row"><span>界面实时同步</span><strong id="diagSync">连接中</strong></div>
         <div class="btn-row" id="diagActions">
           <button type="button" class="btn btn-primary btn-sm" id="pullLatestBtn" onclick="pullLatestMatch()">拉取最近战绩</button>
@@ -2292,6 +2428,19 @@
         ratioB: 150,
         usePersonalFactor: false,
         singleRound: false,
+        note: ''
+      },
+      deleteRoundArmed: false,
+      deleteRoundTimer: null,
+      roundHookFormOpen: false,
+      roundHookRoundId: '',
+      roundHookDraft: {
+        playerAId: '',
+        playerBId: '',
+        ratioA: 100,
+        ratioB: 150,
+        usePersonalFactor: false,
+        singleRound: true,
         note: ''
       }
     };
@@ -2604,9 +2753,53 @@
       const exitBtn = document.getElementById('exitDemoBtn');
       if (exitBtn) exitBtn.style.display = dmg?.isDemo ? 'inline-flex' : 'none';
 
+      // Overnight ledger prompt (yesterday's rounds detected on startup)
+      const overnightStrip = document.getElementById('overnightStrip');
+      if (overnightStrip) {
+        const ov = (!dmg?.isDemo && dmg?.overnightLedger) ? dmg.overnightLedger : null;
+        overnightStrip.classList.toggle('show', Boolean(ov));
+        if (ov) {
+          const dtLbl = ov.dateLabel || ov.sessionDate || '昨日';
+          const cnt = ov.roundCount || 0;
+          const timePart = ov.lastTime ? ` · 最后一局 ${ov.lastTime}` : '';
+          setHTML(
+            document.getElementById('overnightText'),
+            `<strong>检测到${esc(dtLbl)}账本（共 ${cnt} 局${esc(timePart)}）</strong><span style="color:var(--text-sec);margin-left:6px;">继续沿用这份账本，还是清空开启今晚新局？</span>`
+          );
+        }
+      }
+
+      // Non-blocking suspected crew confirmation bar (single non-friend met 2 consecutive games <= 2h)
+      const crewStrip = document.getElementById('crewConfirmStrip');
+      if (crewStrip) {
+        const pc = sys?.pendingCrewConfirm || null;
+        crewStrip.classList.toggle('show', Boolean(pc));
+        if (pc) {
+          const names = (pc.suspectedNames || []).join('、') || '同队玩家';
+          setHTML(
+            document.getElementById('crewConfirmText'),
+            `<strong>疑似车友 · ${esc(names)}</strong><span style="color:var(--text-sec);margin-left:6px;">${esc(pc.reason || '近 20 局内连同 2 场，是否作为车友计入今晚账本？')}</span>`
+          );
+        }
+      }
+
+      // Lightweight dismissible notice when pure solo random game was intercepted
+      const soloStrip = document.getElementById('soloSkipStrip');
+      if (soloStrip) {
+        const skipMsg = sys?.lastSoloSkipNotice || '';
+        soloStrip.classList.toggle('show', Boolean(skipMsg));
+        if (skipMsg) {
+          setHTML(
+            document.getElementById('soloSkipText'),
+            `<strong>单排保护</strong><span style="color:var(--text-sec);margin-left:6px;">${esc(skipMsg)}</span>`
+          );
+        }
+      }
+
       const qs = document.getElementById('quickStart');
       if (qs) {
-        const showQs = Boolean(dmg) && !dmg.isDemo && (dmg.placeholder || (dmg.players || []).length === 0);
+        const isLcuEmpty = Boolean(dmg && !dmg.isDemo && !dmg.placeholder && dmg.rosterSource === 'lcu' && (dmg.players || []).length === 0);
+        const showQs = Boolean(dmg) && !dmg.isDemo && !isLcuEmpty && (dmg.placeholder || (dmg.players || []).length === 0);
         qs.classList.toggle('show', showQs);
         if (showQs) {
           const s1 = document.getElementById('qsStep1');
@@ -2761,6 +2954,9 @@
       const rightNote = t.damageAvailable
         ? '官方只读接口实时同步'
         : '只读 127.0.0.1:2999 实时 KDA/装备经济 · 局末自动结算精准对英雄伤害';
+      const cloudPausedBadge = (sys?.liveTelemetryCloudPaused && sys?.cloudStatus === 'connected')
+        ? `<span class="live-pause-pill" title="${esc(sys.liveTelemetryCloudPauseReason || '纯单排不打扰好友共用房间')}">单排 · 仅本机显示（已暂停推送云端）</span>`
+        : '';
 
       const cards = t.players.slice(0, 10).map((pl, idx) => {
         const prefix = is10p
@@ -2806,6 +3002,7 @@
           <div class="live-tel-left">
             <span class="live-badge"><span class="dot"></span>${esc(badgeLabel)}</span>
             <span style="font-weight:700;font-size:12.5px;">${esc(t.mapName || '嚎哭深渊 · 海克斯大乱斗')}</span>
+            ${cloudPausedBadge}
             ${latestEv ? `<span class="live-event-pill">${esc(latestEv.summary)}</span>` : ''}
           </div>
           <span class="sub-tag">${esc(rightNote)}</span>
@@ -2850,8 +3047,12 @@
         formulaTextEl.textContent = dmg.modeFormula || '原始对英雄伤害 × 个人系数';
       }
 
+      const allPlayers = dmg.players || [];
+      const activePlayers = allPlayers.filter(p => !p.excluded);
+      const excludedPlayers = allPlayers.filter(p => p.excluded);
+
       const groupActionBtns = document.getElementById('groupActionBtns');
-      if (groupActionBtns) groupActionBtns.style.display = isSoloMode ? 'none' : 'flex';
+      if (groupActionBtns) groupActionBtns.style.display = (isSoloMode || activePlayers.length < 2) ? 'none' : 'flex';
 
       const lcuConnected = state.sys?.lcuStatus === 'connected';
       const matchRecentBtn = document.getElementById('matchRecentBtn');
@@ -2868,7 +3069,7 @@
       const unlockBtn = document.getElementById('unlockBtn');
       unlockBtn.textContent = dmg.groupsLocked ? '解除锁定' : '已解锁分组';
       unlockBtn.disabled = !dmg.groupsLocked;
-      document.getElementById('swapHint').style.display = (!isSoloMode && !dmg.groupsLocked) ? 'block' : 'none';
+      document.getElementById('swapHint').style.display = (!isSoloMode && activePlayers.length >= 2 && !dmg.groupsLocked) ? 'block' : 'none';
 
       const step = dmg.currentStep || 1;
       document.querySelectorAll('#stepsBar .step-chip').forEach(el => {
@@ -2877,9 +3078,6 @@
         el.classList.toggle('current', n === step);
       });
 
-      const allPlayers = dmg.players || [];
-      const activePlayers = allPlayers.filter(p => !p.excluded);
-      const excludedPlayers = allPlayers.filter(p => p.excluded);
       if (matchRecentBtn) {
         matchRecentBtn.classList.toggle('btn-primary', lcuConnected && activePlayers.length < 2);
       }
@@ -2943,7 +3141,51 @@
         };
 
         const container = document.getElementById('groupsContainer');
-        if (isSoloMode) {
+        const isLcuSolo = dmg.rosterSource === 'lcu' && !dmg.isDemo && !dmg.placeholder && activePlayers.length === 1;
+        const isLcuEmpty = dmg.rosterSource === 'lcu' && !dmg.isDemo && !dmg.placeholder && allPlayers.length === 0;
+        const histCount = (dmg.history || []).length;
+
+        if (isLcuSolo) {
+          container.className = '';
+          const soloRow = renderPlayerRowHtml(activePlayers[0], false, false);
+          setHTML(container, `
+            <div class="solo-lobby-card">
+              <div class="solo-lobby-head">
+                <div>
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:15px;font-weight:700;">
+                    <span>当前仅你 1 人，等待车友进房</span>
+                    <span class="crew-badge solo">单排防污染已开启</span>
+                  </div>
+                  <div class="sub-tag" style="margin-top:4px;">单排路人局不会自动入账，也不会向好友共用云端房间推送局内状态（仅本机 HUD 显示）；车友进房后名单将自动同步。</div>
+                </div>
+                <div class="btn-row">
+                  ${histCount > 0 ? `<button type="button" class="btn btn-sm" onclick="switchTab(1)">去结算页复盘历史局 (${histCount}局)</button>` : ''}
+                  ${lcuConnected ? `<button type="button" class="btn btn-primary btn-sm" onclick="openRecentMatchesModal()">导入近期战绩</button>` : ''}
+                </div>
+              </div>
+              <div class="player-list">${soloRow}</div>
+            </div>
+          `);
+        } else if (isLcuEmpty) {
+          container.className = '';
+          setHTML(container, `
+            <div class="solo-lobby-card">
+              <div class="solo-lobby-head">
+                <div>
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:15px;font-weight:700;">
+                    <span>当前未加入客户端游戏房间</span>
+                    <span class="crew-badge solo">大厅空闲</span>
+                  </div>
+                  <div class="sub-tag" style="margin-top:4px;">在英雄联盟客户端创建或加入大乱斗房间后，真实成员名单将自动同步到这里；如需复盘昨晚对局可直接去「结算」页原地操作。</div>
+                </div>
+                <div class="btn-row">
+                  ${histCount > 0 ? `<button type="button" class="btn btn-sm" onclick="switchTab(1)">去结算页复盘历史局 (${histCount}局)</button>` : ''}
+                  ${lcuConnected ? `<button type="button" class="btn btn-primary btn-sm" onclick="openRecentMatchesModal()">导入近期战绩</button>` : ''}
+                </div>
+              </div>
+            </div>
+          `);
+        } else if (isSoloMode) {
           container.className = '';
           const soloRows = activePlayers.map(p => renderPlayerRowHtml(p, false, false)).join('');
           setHTML(container, `
@@ -3406,8 +3648,26 @@
       const title = document.getElementById('settleTitle');
       const sub = document.getElementById('settleSubtitle');
       const copyBtn = document.getElementById('copyReportBtn');
+      const delRoundBtn = document.getElementById('deleteRoundBtn');
+      const jumpHooksBtn = document.getElementById('settleJumpHooksBtn');
 
       const r = dmg?.activeRound || null;
+      if (state.roundHookFormOpen && (!r || r.isRemake || (state.roundHookRoundId && state.roundHookRoundId !== r.id))) {
+        closeRoundHookForm();
+      }
+      if (delRoundBtn) {
+        delRoundBtn.style.display = r ? 'inline-flex' : 'none';
+        if (!r && state.deleteRoundArmed) {
+          state.deleteRoundArmed = false;
+          clearTimeout(state.deleteRoundTimer);
+          delRoundBtn.textContent = '删除本局';
+          delRoundBtn.classList.remove('btn-danger');
+        }
+      }
+      if (jumpHooksBtn) {
+        jumpHooksBtn.disabled = !r || Boolean(r.isRemake);
+      }
+
       if (!r) {
         title.textContent = '本局伤害结算';
         sub.textContent = '赛后自动同步对英雄伤害并展示双层对比';
@@ -3447,7 +3707,10 @@
 
       const roundMode = r.mode || '2+2+1';
       const liveMode = dmg.mode || '2+2+1';
-      const modeMismatch = roundMode !== liveMode;
+      const liveActiveCount = (!dmg.placeholder && !dmg.isDemo)
+        ? (dmg.players || []).filter(p => !p.excluded).length
+        : 0;
+      const modeMismatch = liveActiveCount >= 2 && roundMode !== liveMode;
       const settleModeBarHtml = `
         <div class="settle-mode-bar ${modeMismatch ? 'mismatch' : ''}">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
@@ -3463,24 +3726,48 @@
                  <span style="color:var(--text);">「对局」页当前是 <strong>${esc(modeDisplayLabel(liveMode))}</strong></span>
                  <button type="button" class="btn btn-primary btn-sm" data-action="recompute-mode" data-rid="${esc(r.id)}" data-mode="${esc(liveMode)}">按「${esc(modeDisplayLabel(liveMode))}」重算本局</button>
                </div>`
-            : `<span class="sub-tag">已与「对局」页模式同步 · 点左侧可随时切换本局结算方式</span>`}
+            : `<span class="sub-tag">点左侧可随时切换本局结算方式，原地重算不影响实时大厅</span>`}
         </div>
       `;
 
-      const infoMetaHtml = settleModeBarHtml + ((r.formulaSummary || (r.excludedNames && r.excludedNames.length)) ? `
+      const crewTagHtml = r.crewSummary
+        ? `<span class="crew-badge ${r.crewSource === 'L1_custom' ? 'custom' : (r.crewSource === 'solo' || r.crewSource === 'solo_override' ? 'solo' : 'crew')}">${esc(r.crewSummary)}</span>`
+        : '';
+
+      const excludedPlayersList = r.excludedPlayers || [];
+      let excludedBarHtml = '';
+      if (excludedPlayersList.length > 0) {
+        excludedBarHtml = `
+          <div class="excluded-round-bar">
+            <strong style="color:var(--warn);">已排除路人（不计本局排行，可一键恢复）：</strong>
+            ${excludedPlayersList.map(ep => `
+              <button type="button" class="excluded-chip" data-action="restore-round-player" data-rid="${esc(r.id)}" data-pid="${esc(ep.playerId)}" title="点击将该玩家连同原始伤害恢复计入本局">
+                <span>${esc(ep.name)}${ep.championName ? ` (${esc(ep.championName)})` : ''} · ${fmtNum(ep.rawDamage)}</span>
+                <strong style="color:var(--accent);">↺ 恢复计入</strong>
+              </button>
+            `).join('')}
+          </div>
+        `;
+      } else if (r.excludedNames && r.excludedNames.length) {
+        excludedBarHtml = `
+          <div class="excluded-round-bar">
+            <span style="color:var(--warn);">已排除路人：${esc(r.excludedNames.join('、'))}</span>
+          </div>
+        `;
+      }
+
+      const infoMetaHtml = settleModeBarHtml + ((r.formulaSummary || crewTagHtml) ? `
         <div class="formula-bar" style="margin-bottom:10px;">
           ${r.formulaSummary ? `<span><strong>计分口径：</strong>${esc(r.formulaSummary)}</span>` : '<span></span>'}
-          ${(r.excludedNames && r.excludedNames.length)
-            ? `<span class="factor-chip" style="background:var(--warn-soft);color:var(--warn);border:1px dashed var(--warn-border);">已排除路人：${esc(r.excludedNames.join('、'))}</span>`
-            : ''}
+          ${crewTagHtml}
         </div>
-      ` : '');
+      ` : '') + excludedBarHtml;
 
       const hooksHtml = (r.hookResults && r.hookResults.length) ? `
         <div class="hooks-panel" style="margin-top:12px;">
           <div class="panel-head" style="margin-bottom:0;">
             <span class="panel-title">⚔️ 本局独立把挂 / 挂包结算（几比几透明计算）</span>
-            <span class="sub-tag">独立于主盘胜负，按约定比例逐条验算</span>
+            <span class="sub-tag">独立于主盘胜负，支持原地补挂或删除</span>
           </div>
           <div class="hooks-list">
             ${r.hookResults.map(hk => {
@@ -3501,7 +3788,10 @@
                       ${hk.usePersonalFactor ? '<span class="factor-chip">含个人系数</span>' : ''}
                       ${hk.note ? `<span class="sub-tag">· ${esc(hk.note)}</span>` : ''}
                     </div>
-                    ${winBadge}
+                    <div style="display:flex;align-items:center;gap:6px;">
+                      ${winBadge}
+                      ${hk.hookId ? `<button type="button" class="mini-icon-btn danger-soft" data-action="round-hook-delete" data-rid="${esc(r.id)}" data-hid="${esc(hk.hookId)}" title="从本局移除该条把挂">删除</button>` : ''}
+                    </div>
                   </div>
                   <div class="hook-formula" style="color:var(--text);font-weight:600;">${esc(hk.formulaText)}</div>
                   <div class="hook-formula">${esc(hk.ruleSummary)}</div>
@@ -3848,7 +4138,20 @@
     function renderSideDiagnostics() {
       const sys = state.sys;
       if (!sys) return;
-      document.getElementById('verTag').textContent = 'v' + (sys.version || '2.2.0');
+      document.getElementById('verTag').textContent = 'v' + (sys.version || '2.3.0');
+      const autoSoloChk = document.getElementById('autoRecordSoloChk');
+      if (autoSoloChk) autoSoloChk.checked = Boolean(sys.autoRecordSolo);
+      const crewDiagEl = document.getElementById('diagCrew');
+      if (crewDiagEl) {
+        const cs = sys.crewStats;
+        if (sys.lcuStatus !== 'connected') {
+          crewDiagEl.textContent = '等待客户端连接';
+        } else if (cs) {
+          crewDiagEl.textContent = `${cs.friendsCount || 0} 好友 · 近 ${cs.coplayGamesCount || 0} 局共现${cs.warming ? '（后台索引中）' : ''}`;
+        } else {
+          crewDiagEl.textContent = '待机';
+        }
+      }
       const meEl = document.getElementById('diagSummoner');
       if (meEl) {
         meEl.textContent = sys.summoner?.name
@@ -4168,16 +4471,316 @@
       renderHookForm();
     }
 
+    function getActiveRoundSettledPlayers(r) {
+      if (!r || r.isRemake) return [];
+      const seen = new Set();
+      const out = [];
+      const push = (sp) => {
+        if (!sp || !sp.playerId || seen.has(sp.playerId)) return;
+        seen.add(sp.playerId);
+        out.push(sp);
+      };
+      (r.groups || []).forEach(g => (g.players || []).forEach(push));
+      (r.outsidePlayers || []).forEach(push);
+      return out;
+    }
+
     function openHooksFromSettlement() {
-      switchTab(0);
-      const activePlayers = (state.damage?.players || []).filter(p => !p.excluded);
-      if (activePlayers.length >= 2) {
-        openHookForm(null, true);
-      } else {
-        showToast('当前名单不足 2 人，先导入近期战绩或添加玩家后即可挂把挂 / 挂包');
+      const r = state.damage?.activeRound;
+      if (!r || r.isRemake) {
+        showToast('请先在结算页选中一局有效对局');
+        return;
       }
-      const panel = document.getElementById('hooksPanel');
-      if (panel) setTimeout(() => panel.scrollIntoView({ behavior: 'smooth', block: 'center' }), 40);
+      const players = getActiveRoundSettledPlayers(r);
+      if (players.length < 2) {
+        showToast('本局有效参战玩家不足 2 人，无法补挂把挂');
+        return;
+      }
+      if (state.roundHookFormOpen && state.roundHookRoundId === r.id) {
+        closeRoundHookForm();
+        return;
+      }
+      state.roundHookFormOpen = true;
+      state.roundHookRoundId = r.id;
+      state.roundHookDraft = {
+        playerAId: players[0].playerId,
+        playerBId: players[1].playerId,
+        ratioA: 100,
+        ratioB: 150,
+        usePersonalFactor: false,
+        singleRound: true,
+        note: ''
+      };
+      renderRoundHookForm();
+      const wrap = document.getElementById('roundHookFormWrap');
+      if (wrap) wrap.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+
+    function closeRoundHookForm() {
+      state.roundHookFormOpen = false;
+      state.roundHookRoundId = '';
+      const wrap = document.getElementById('roundHookFormWrap');
+      if (wrap) wrap.innerHTML = '';
+    }
+
+    function renderRoundHookForm() {
+      const wrap = document.getElementById('roundHookFormWrap');
+      if (!wrap) return;
+      if (!state.roundHookFormOpen) {
+        wrap.innerHTML = '';
+        return;
+      }
+      const r = state.damage?.activeRound;
+      const players = getActiveRoundSettledPlayers(r);
+      if (!r || r.isRemake || players.length < 2) {
+        closeRoundHookForm();
+        return;
+      }
+      const d = state.roundHookDraft;
+      if (!players.some(p => p.playerId === d.playerAId)) d.playerAId = players[0].playerId;
+      if (!players.some(p => p.playerId === d.playerBId) || d.playerBId === d.playerAId) {
+        d.playerBId = (players.find(p => p.playerId !== d.playerAId) || players[0]).playerId;
+      }
+      const optsFor = (selectedId) => players.map(p =>
+        `<option value="${esc(p.playerId)}" ${p.playerId === selectedId ? 'selected' : ''}>${esc(p.name)}${p.championName ? ` · ${esc(p.championName)}` : ''} (${fmtNum(p.rawDamage)})</option>`
+      ).join('');
+      const pA = players.find(p => p.playerId === d.playerAId) || players[0];
+      const pB = players.find(p => p.playerId === d.playerBId) || players[1];
+      const preview = buildHookPreviewText(pA.name, pB.name, d.ratioA, d.ratioB, d.usePersonalFactor);
+      const presets = [[100, 100], [100, 120], [100, 150], [100, 200], [150, 100], [200, 100]];
+
+      wrap.innerHTML = `
+        <div class="hook-form" style="margin-bottom:12px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <strong style="font-size:13px;">⚔️ 原地补挂 · 第 ${r.roundNumber} 局（直接按本局实际伤害计算，不改动「对局」实时大厅）</strong>
+            <button type="button" class="btn btn-sm" onclick="closeRoundHookForm()">收起</button>
+          </div>
+          <div class="hook-kind-row" role="group" aria-label="补挂类型">
+            <button type="button" class="hook-kind-pill ${d.singleRound ? 'active' : ''}" onclick="setRoundHookDraftKind(true)">🎁 单局挂包 / 补挂（仅记这一局）</button>
+            <button type="button" class="hook-kind-pill ${!d.singleRound ? 'active' : ''}" onclick="setRoundHookDraftKind(false)">⚔️ 计入持续把挂累计</button>
+          </div>
+          <div class="hook-form-grid">
+            <div>
+              <div class="sub-tag" style="margin-bottom:4px;">玩家 A（本局参战）</div>
+              <select id="rHookSelA" onchange="onRoundHookFormChange()">${optsFor(d.playerAId)}</select>
+            </div>
+            <div style="text-align:center;padding-top:16px;">
+              <button type="button" class="mini-icon-btn" onclick="swapRoundHookDraft()" title="对调 A / B">⇄</button>
+            </div>
+            <div>
+              <div class="sub-tag" style="margin-bottom:4px;">玩家 B（本局参战）</div>
+              <select id="rHookSelB" onchange="onRoundHookFormChange()">${optsFor(d.playerBId)}</select>
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span class="sub-tag">快捷比例：</span>
+            ${presets.map(([ra, rb]) =>
+              `<button type="button" class="preset-chip ${(d.ratioA === ra && d.ratioB === rb) ? 'active' : ''}" onclick="setRoundHookPreset(${ra}, ${rb})">${fmtHookRatio(ra, rb)}</button>`
+            ).join('')}
+          </div>
+          <div style="display:grid;grid-template-columns:1fr auto 1fr 1.2fr;gap:8px;align-items:center;">
+            <input type="number" id="rHookRatioA" min="0.1" max="10" step="0.1" value="${(d.ratioA / 100).toFixed(2).replace(/\.?0+$/, '')}" oninput="onRoundHookFormChange()" />
+            <span style="font-weight:700;color:var(--text-sec);">:</span>
+            <input type="number" id="rHookRatioB" min="0.1" max="10" step="0.1" value="${(d.ratioB / 100).toFixed(2).replace(/\.?0+$/, '')}" oninput="onRoundHookFormChange()" />
+            <input type="text" id="rHookNote" maxlength="24" value="${esc(d.note || '')}" placeholder="备注（如：昨晚补挂）" oninput="onRoundHookFormChange()" />
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+            <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text-sec);cursor:pointer;">
+              <input type="checkbox" id="rHookUseFactor" ${d.usePersonalFactor ? 'checked' : ''} onchange="onRoundHookFormChange()" style="width:auto;accent-color:var(--accent);" />
+              <span>同时叠加双方本局个人系数</span>
+            </label>
+            <div class="btn-row">
+              <button type="button" class="btn btn-sm" onclick="closeRoundHookForm()">取消</button>
+              <button type="button" class="btn btn-primary btn-sm" onclick="submitRoundHookForm()">立即计算并写入本局</button>
+            </div>
+          </div>
+          <div class="hook-formula" id="rHookPreview">规则预览：${esc(preview)}</div>
+        </div>
+      `;
+    }
+
+    function setRoundHookDraftKind(singleRound) {
+      state.roundHookDraft.singleRound = Boolean(singleRound);
+      renderRoundHookForm();
+    }
+
+    function setRoundHookPreset(ra, rb) {
+      state.roundHookDraft.ratioA = ra;
+      state.roundHookDraft.ratioB = rb;
+      renderRoundHookForm();
+    }
+
+    function swapRoundHookDraft() {
+      const d = state.roundHookDraft;
+      [d.playerAId, d.playerBId] = [d.playerBId, d.playerAId];
+      [d.ratioA, d.ratioB] = [d.ratioB, d.ratioA];
+      renderRoundHookForm();
+    }
+
+    function onRoundHookFormChange() {
+      const selA = document.getElementById('rHookSelA');
+      const selB = document.getElementById('rHookSelB');
+      const inpA = document.getElementById('rHookRatioA');
+      const inpB = document.getElementById('rHookRatioB');
+      const noteEl = document.getElementById('rHookNote');
+      const facEl = document.getElementById('rHookUseFactor');
+      const d = state.roundHookDraft;
+      if (selA) d.playerAId = selA.value;
+      if (selB) d.playerBId = selB.value;
+      if (inpA) {
+        const v = Math.round((Number(inpA.value) || 1) * 100);
+        if (v >= 10 && v <= 1000) d.ratioA = v;
+      }
+      if (inpB) {
+        const v = Math.round((Number(inpB.value) || 1) * 100);
+        if (v >= 10 && v <= 1000) d.ratioB = v;
+      }
+      if (noteEl) d.note = noteEl.value;
+      if (facEl) d.usePersonalFactor = facEl.checked;
+      const r = state.damage?.activeRound;
+      const players = getActiveRoundSettledPlayers(r);
+      const pA = players.find(p => p.playerId === d.playerAId);
+      const pB = players.find(p => p.playerId === d.playerBId);
+      const pv = document.getElementById('rHookPreview');
+      if (pv && pA && pB) {
+        pv.textContent = '规则预览：' + buildHookPreviewText(pA.name, pB.name, d.ratioA, d.ratioB, d.usePersonalFactor);
+      }
+    }
+
+    async function submitRoundHookForm() {
+      onRoundHookFormChange();
+      const d = state.roundHookDraft;
+      const roundId = state.roundHookRoundId || state.damage?.activeRound?.id || '';
+      if (!roundId) return;
+      if (!d.playerAId || !d.playerBId || d.playerAId === d.playerBId) {
+        showToast('请选择本局中两位不同的参战玩家');
+        return;
+      }
+      try {
+        state.damage = await postJSON('/api/damage/round/hook/add', {
+          roundId,
+          playerAId: d.playerAId,
+          playerBId: d.playerBId,
+          ratioA: d.ratioA,
+          ratioB: d.ratioB,
+          usePersonalFactor: d.usePersonalFactor,
+          singleRound: d.singleRound,
+          note: d.note
+        });
+        syncKnownRoundFromDamage(state.damage);
+        closeRoundHookForm();
+        renderAll();
+        showToast('已在本局原地完成把挂补算');
+      } catch (e) { showToast(e.message); }
+    }
+
+    async function deleteRoundHook(roundId, hookId) {
+      if (!roundId || !hookId) return;
+      try {
+        state.damage = await postJSON('/api/damage/round/hook/delete', { roundId, hookId });
+        syncKnownRoundFromDamage(state.damage);
+        renderAll();
+        showToast('已从本局移除该条把挂');
+      } catch (e) { showToast(e.message); }
+    }
+
+    async function restoreRoundPlayer(roundId, playerId) {
+      if (!roundId || !playerId) return;
+      try {
+        state.damage = await postJSON('/api/damage/round/restore-player', { roundId, playerId });
+        syncKnownRoundFromDamage(state.damage);
+        renderAll();
+        showToast('已将该玩家恢复计入本局并重算');
+      } catch (e) { showToast(e.message); }
+    }
+
+    async function deleteActiveRound() {
+      const r = state.damage?.activeRound;
+      if (!r) return;
+      const btn = document.getElementById('deleteRoundBtn');
+      if (!state.deleteRoundArmed) {
+        state.deleteRoundArmed = true;
+        if (btn) {
+          btn.textContent = `确认删除第 ${r.roundNumber} 局？`;
+          btn.classList.add('btn-danger');
+        }
+        clearTimeout(state.deleteRoundTimer);
+        state.deleteRoundTimer = setTimeout(() => {
+          state.deleteRoundArmed = false;
+          if (btn) {
+            btn.textContent = '删除本局';
+            btn.classList.remove('btn-danger');
+          }
+        }, 3200);
+        return;
+      }
+      state.deleteRoundArmed = false;
+      clearTimeout(state.deleteRoundTimer);
+      if (btn) {
+        btn.textContent = '删除本局';
+        btn.classList.remove('btn-danger');
+      }
+      try {
+        state.damage = await postJSON('/api/damage/round/delete', { roundId: r.id });
+        syncKnownRoundFromDamage(state.damage);
+        closeRoundHookForm();
+        renderAll();
+        showToast('已从账本删除该局记录');
+      } catch (e) { showToast(e.message); }
+    }
+
+    async function continueOvernightLedger() {
+      try {
+        state.damage = await postJSON('/api/damage/overnight/continue', {});
+        renderAll();
+        showToast('已继续沿用昨日账本');
+      } catch (e) { showToast(e.message); }
+    }
+
+    async function startNewTonightFromOvernight() {
+      try {
+        state.damage = await postJSON('/api/damage/reset-tonight', {});
+        syncKnownRoundFromDamage(state.damage);
+        renderAll();
+        showToast('已清空昨日记录，开启今晚新局');
+      } catch (e) { showToast(e.message); }
+    }
+
+    async function resolveCrewConfirm(action) {
+      const pc = state.sys?.pendingCrewConfirm;
+      if (!pc) return;
+      try {
+        const res = await postJSON('/api/crew/confirm', { gameId: pc.gameId, action });
+        if (res.status) state.sys = res.status;
+        if (res.damage) {
+          state.damage = res.damage;
+          syncKnownRoundFromDamage(res.damage);
+        }
+        renderAll();
+        if (action === 'accept') {
+          if (state.autoSwitchSettle) switchTab(1);
+          showToast('已确认车友并计入今晚账本');
+        } else {
+          showToast('已按路人忽略本局，未计入今晚账本');
+        }
+      } catch (e) { showToast(e.message); }
+    }
+
+    async function dismissSoloSkipNotice() {
+      try {
+        state.sys = await postJSON('/api/crew/dismiss-solo-notice', {});
+        renderAll();
+      } catch (e) { showToast(e.message); }
+    }
+
+    async function toggleAutoRecordSolo(enabled) {
+      try {
+        state.sys = await postJSON('/api/prefs/solo-guard', { autoRecordSolo: Boolean(enabled) });
+        renderAll();
+        showToast(enabled
+          ? '已开启：单排路人局也会自动入账并推送云端'
+          : '已恢复单排防污染门禁：纯单排仅本机 HUD 显示，不自动入账与推云端');
+      } catch (e) { showToast(e.message); }
     }
 
     function jumpToHookCreator() {
@@ -4375,10 +4978,14 @@
 
     async function recomputeActiveRound(roundId, mode, syncCurrentHooks = false) {
       try {
+        const dmg = state.damage;
+        const activeLiveCount = (dmg && !dmg.placeholder && !dmg.isDemo)
+          ? (dmg.players || []).filter(p => !p.excluded).length
+          : 0;
         state.damage = await postJSON('/api/damage/round/recompute', {
           roundId: roundId || state.damage?.activeRound?.id || '',
           mode: mode || state.damage?.mode || '2+2+1',
-          syncLiveMode: true,
+          syncLiveMode: activeLiveCount >= 2,
           syncCurrentHooks: Boolean(syncCurrentHooks)
         });
         syncKnownRoundFromDamage(state.damage);
@@ -4431,6 +5038,16 @@
             const champIcon = m.championId
               ? `<img src="/api/lcu-asset/champion-icon/${m.championId}" alt="" style="width:36px;height:36px;border-radius:10px;object-fit:cover;background:var(--bg-elevated);flex-shrink:0;" onerror="this.style.display='none'" />`
               : '';
+            const crewBadgeHtml = m.crewLabel
+              ? `<span class="crew-badge ${esc(m.crewBadgeKind || 'solo')}">${esc(m.crewLabel)}</span>`
+              : '';
+            const crewNamesHtml = (m.crewNames && m.crewNames.length)
+              ? `<div class="rm-sub" style="color:var(--text-sec);">识别车友：${esc(m.crewNames.join('、'))}</div>`
+              : '';
+            const isDirectView = Boolean(m.alreadyImported && m.importedRoundId);
+            const actionBtn = isDirectView
+              ? `<button type="button" class="btn btn-sm" data-action="view-imported-round" data-rid="${esc(m.importedRoundId)}">查看本局</button>`
+              : `<button type="button" class="btn ${m.alreadyImported ? '' : 'btn-primary'} btn-sm" data-action="import-recent-match" data-gid="${esc(m.gameId)}">${m.alreadyImported ? '重新导入' : '导入结算'}</button>`;
             return `
               <div class="recent-match-row">
                 <div class="rm-left">
@@ -4440,14 +5057,16 @@
                       <span>${esc(m.championName || ('英雄 #' + m.championId))}</span>
                       <span class="${m.win ? 'win-tag' : 'loss-tag'}">${m.win ? '胜' : '负'}</span>
                       <span class="factor-chip">${esc(m.queueName)}</span>
+                      ${crewBadgeHtml}
                       ${m.alreadyImported ? '<span class="factor-chip boosted">已导入</span>' : ''}
                     </div>
                     <div class="rm-sub">
                       ${m.kills}/${m.deaths}/${m.assists} · 对英雄伤害 <strong>${fmtNum(m.damage)}</strong> · 时长 ${fmtDur(m.durationSec)}${m.createdAt ? ' · ' + esc(m.createdAt) : ''}
                     </div>
+                    ${crewNamesHtml}
                   </div>
                 </div>
-                <button type="button" class="btn ${m.alreadyImported ? '' : 'btn-primary'} btn-sm" data-action="import-recent-match" data-gid="${esc(m.gameId)}">${m.alreadyImported ? '查看本局' : '导入结算'}</button>
+                ${actionBtn}
               </div>
             `;
           }).join('');
@@ -4862,7 +5481,7 @@
         }
       }
       if (sideSum) {
-        const curV = u.currentVersion || sys.version || '2.2.0';
+        const curV = u.currentVersion || sys.version || '2.3.0';
         const checked = u.checkedAt ? ` · 上次检查 ${u.checkedAt}` : '';
         if (u.updateAvailable && u.latestVersion) {
           sideSum.textContent = `当前 v${curV} → 最新 v${u.latestVersion}${u.downloadSize ? ' (' + fmtMB(u.downloadSize) + ')' : ''}${checked}`;
@@ -5002,7 +5621,7 @@
         } else if (res.phase === 'error') {
           showToast('检查更新失败：' + (res.error || '网络异常'));
         } else {
-          showToast(`当前 v${res.currentVersion || state.sys?.version || '2.2.0'} 已是最新版本`);
+          showToast(`当前 v${res.currentVersion || state.sys?.version || '2.3.0'} 已是最新版本`);
         }
       } catch (e) {
         showToast('检查更新失败：' + e.message);
@@ -5132,6 +5751,16 @@
       } else if (act === 'import-recent-match') {
         ev.stopPropagation();
         importRecentMatch(el.dataset.gid, el);
+      } else if (act === 'view-imported-round') {
+        ev.stopPropagation();
+        closeRecentMatchesModal();
+        inspectRound(el.dataset.rid);
+      } else if (act === 'restore-round-player') {
+        ev.stopPropagation();
+        restoreRoundPlayer(el.dataset.rid, el.dataset.pid);
+      } else if (act === 'round-hook-delete') {
+        ev.stopPropagation();
+        deleteRoundHook(el.dataset.rid, el.dataset.hid);
       } else if (act === 'rename-start') {
         ev.stopPropagation();
         startRenamePlayer(el.dataset.pid);
@@ -5188,6 +5817,8 @@
         toggleSideDrawer(false);
       } else if (document.getElementById('factorDrawer').classList.contains('open')) {
         closeFactorDrawer();
+      } else if (state.roundHookFormOpen) {
+        closeRoundHookForm();
       } else if (state.hookFormOpen) {
         closeHookForm();
       }

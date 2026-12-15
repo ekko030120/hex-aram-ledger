@@ -34,6 +34,7 @@ type LobbyMember struct {
 
 // LobbySnapshot holds normalized roster info from `/lol-lobby/v2/lobby`.
 type LobbySnapshot struct {
+	PartyID  string        `json:"partyId,omitempty"`
 	Members  []LobbyMember `json:"members"`
 	IsCustom bool          `json:"isCustom"`
 	QueueID  int           `json:"queueId"`
@@ -90,6 +91,10 @@ func ExtractLobbySnapshot(lobby map[string]any) *LobbySnapshot {
 		return nil
 	}
 	gc := asMap(lobby["gameConfig"])
+	partyID := strings.TrimSpace(firstNonEmpty(
+		asString(lobby["partyId"]),
+		asString(asMap(lobby["localMember"])["partyId"]),
+	))
 	queueID := safeInt(gc["queueId"])
 	isCustom := asBool(gc["isCustom"])
 	gameMode := strings.TrimSpace(asString(gc["gameMode"]))
@@ -177,6 +182,7 @@ func ExtractLobbySnapshot(lobby map[string]any) *LobbySnapshot {
 		appendTeam(team200, 200)
 		if len(combined) > 0 {
 			return &LobbySnapshot{
+				PartyID:  partyID,
 				Members:  combined,
 				IsCustom: true,
 				QueueID:  queueID,
@@ -190,6 +196,7 @@ func ExtractLobbySnapshot(lobby map[string]any) *LobbySnapshot {
 		return nil
 	}
 	return &LobbySnapshot{
+		PartyID:  partyID,
 		Members:  standardMembers,
 		IsCustom: isCustom,
 		QueueID:  queueID,

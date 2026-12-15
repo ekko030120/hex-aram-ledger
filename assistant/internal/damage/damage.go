@@ -177,7 +177,9 @@ type FactorVote struct {
 // SettledPlayer holds one player's exact raw & scored damage breakdown for a finished round.
 type SettledPlayer struct {
 	PlayerID        string                   `json:"playerId"`
+	PUUID           string                   `json:"puuid,omitempty"`
 	Name            string                   `json:"name"`
+	GameName        string                   `json:"gameName,omitempty"`
 	ProfileIconID   int                      `json:"profileIconId,omitempty"`
 	AvatarColor     string                   `json:"avatarColor"`
 	ChampionID      int                      `json:"championId,omitempty"`
@@ -212,28 +214,32 @@ type SettledGroup struct {
 
 // RoundResult stores a complete settled (or remake-voided) damage match round.
 type RoundResult struct {
-	ID             string                        `json:"id"`
-	RoundNumber    int                           `json:"roundNumber"`
-	GameID         string                        `json:"gameId,omitempty"`
-	QueueName      string                        `json:"queueName"`
-	Mode           Mode                          `json:"mode"`
-	FormulaSummary string                        `json:"formulaSummary,omitempty"`
-	DurationSec    int                           `json:"durationSec"`
-	CreatedAt      string                        `json:"createdAt"`
-	IsRemake       bool                          `json:"isRemake"`
-	RemakeReason   string                        `json:"remakeReason,omitempty"`
-	ScaleMaxPct    float64                       `json:"scaleMaxPct"`
-	TotalRawDamage int64                         `json:"totalRawDamage"`
-	TotalScored    int64                         `json:"totalScored"`
-	WinnerLabels   []string                      `json:"winnerLabels"`
-	Groups         []SettledGroup                `json:"groups"`
-	SoloRanking    []SettledSoloPlayer           `json:"soloRanking,omitempty"`
-	OutsidePlayers []SettledPlayer               `json:"outsidePlayers,omitempty"`
-	HookResults    []SettledHook                 `json:"hookResults,omitempty"`
-	ExcludedNames  []string                      `json:"excludedNames,omitempty"`
-	BannedAugments []cloud.BannedAugmentHit      `json:"bannedAugments,omitempty"`
-	RawInputs      map[string]ManualSettlePlayer `json:"rawInputs,omitempty"`
-	ReportText     string                        `json:"reportText"`
+	ID              string                        `json:"id"`
+	RoundNumber     int                           `json:"roundNumber"`
+	GameID          string                        `json:"gameId,omitempty"`
+	QueueName       string                        `json:"queueName"`
+	Mode            Mode                          `json:"mode"`
+	FormulaSummary  string                        `json:"formulaSummary,omitempty"`
+	DurationSec     int                           `json:"durationSec"`
+	CreatedAt       string                        `json:"createdAt"`
+	SessionDate     string                        `json:"sessionDate,omitempty"`
+	IsRemake        bool                          `json:"isRemake"`
+	RemakeReason    string                        `json:"remakeReason,omitempty"`
+	ScaleMaxPct     float64                       `json:"scaleMaxPct"`
+	TotalRawDamage  int64                         `json:"totalRawDamage"`
+	TotalScored     int64                         `json:"totalScored"`
+	WinnerLabels    []string                      `json:"winnerLabels"`
+	Groups          []SettledGroup                `json:"groups"`
+	SoloRanking     []SettledSoloPlayer           `json:"soloRanking,omitempty"`
+	OutsidePlayers  []SettledPlayer               `json:"outsidePlayers,omitempty"`
+	HookResults     []SettledHook                 `json:"hookResults,omitempty"`
+	ExcludedNames   []string                      `json:"excludedNames,omitempty"`
+	ExcludedPlayers []SettledPlayer               `json:"excludedPlayers,omitempty"`
+	CrewSummary     string                        `json:"crewSummary,omitempty"`
+	CrewSource      string                        `json:"crewSource,omitempty"`
+	BannedAugments  []cloud.BannedAugmentHit      `json:"bannedAugments,omitempty"`
+	RawInputs       map[string]ManualSettlePlayer `json:"rawInputs,omitempty"`
+	ReportText      string                        `json:"reportText"`
 }
 
 // LeaderboardEntry summarizes one player's performance across tonight's valid rounds.
@@ -293,24 +299,25 @@ type LeaderboardSummary struct {
 
 // StateSnapshot is returned by GET /api/damage/state to drive the 3-tab desktop UI.
 type StateSnapshot struct {
-	Rev           uint64             `json:"rev"`      // monotonic state revision (drop older snapshots)
-	Instance      string             `json:"instance"` // process-run nonce (rev restarts after relaunch)
-	Mode          Mode               `json:"mode"`
-	ModeFormula   string             `json:"modeFormula"`
-	RosterSource  string             `json:"rosterSource"` // lcu, manual, demo
-	IsDemo        bool               `json:"isDemo"`
-	DemoPreset    string             `json:"demoPreset,omitempty"`
-	Placeholder   bool               `json:"placeholder"` // untouched "1号玩家..5号玩家" waiting slots (not real players yet)
-	GroupsLocked  bool               `json:"groupsLocked"`
-	CurrentStep   int                `json:"currentStep"` // 1..4 breadcrumb
-	Players       []Player           `json:"players"`
-	Groups        []Group            `json:"groups"`
-	Hooks         []SideHook         `json:"hooks"`
-	ActiveVote    *FactorVote        `json:"activeVote,omitempty"`
-	ActiveRoundID string             `json:"activeRoundId,omitempty"`
-	ActiveRound   *RoundResult       `json:"activeRound,omitempty"`
-	History       []RoundResult      `json:"history"`
-	Leaderboard   LeaderboardSummary `json:"leaderboard"`
+	Rev             uint64               `json:"rev"`      // monotonic state revision (drop older snapshots)
+	Instance        string               `json:"instance"` // process-run nonce (rev restarts after relaunch)
+	Mode            Mode                 `json:"mode"`
+	ModeFormula     string               `json:"modeFormula"`
+	RosterSource    string               `json:"rosterSource"` // lcu, manual, demo
+	IsDemo          bool                 `json:"isDemo"`
+	DemoPreset      string               `json:"demoPreset,omitempty"`
+	Placeholder     bool                 `json:"placeholder"` // untouched "1号玩家..5号玩家" waiting slots (not real players yet)
+	GroupsLocked    bool                 `json:"groupsLocked"`
+	CurrentStep     int                  `json:"currentStep"` // 1..4 breadcrumb
+	Players         []Player             `json:"players"`
+	Groups          []Group              `json:"groups"`
+	Hooks           []SideHook           `json:"hooks"`
+	ActiveVote      *FactorVote          `json:"activeVote,omitempty"`
+	ActiveRoundID   string               `json:"activeRoundId,omitempty"`
+	ActiveRound     *RoundResult         `json:"activeRound,omitempty"`
+	History         []RoundResult        `json:"history"`
+	Leaderboard     LeaderboardSummary   `json:"leaderboard"`
+	OvernightLedger *OvernightLedgerInfo `json:"overnightLedger,omitempty"`
 }
 
 // ManualSettlePlayer supplies one player's raw damage when settling manually/offline.
@@ -334,57 +341,68 @@ type ManualSettleInput struct {
 }
 
 type persistedSession struct {
-	Mode           Mode              `json:"mode"`
-	RosterSource   string            `json:"rosterSource"`
-	GroupsLocked   bool              `json:"groupsLocked"`
-	Players        []Player          `json:"players"`
-	Groups         []Group           `json:"groups"`
-	Hooks          []SideHook        `json:"hooks,omitempty"`
-	AliasMemory       map[string]string `json:"aliasMemory,omitempty"`
-	ExcludedMemory    map[string]bool   `json:"excludedMemory,omitempty"`
-	History           []RoundResult     `json:"history"`
-	LobbySig          string            `json:"lobbySig,omitempty"`
-	MatchRosterPinned bool              `json:"matchRosterPinned,omitempty"`
+	Mode                   Mode                      `json:"mode"`
+	RosterSource           string                    `json:"rosterSource"`
+	GroupsLocked           bool                      `json:"groupsLocked"`
+	Players                []Player                  `json:"players"`
+	Groups                 []Group                   `json:"groups"`
+	Hooks                  []SideHook                `json:"hooks,omitempty"`
+	FactorMemory           map[string]Factor         `json:"factorMemory,omitempty"`
+	AliasMemory            map[string]string         `json:"aliasMemory,omitempty"`
+	ExcludedMemory         map[string]bool           `json:"excludedMemory,omitempty"`
+	KnownCrew              map[string]KnownCrewEntry `json:"knownCrew,omitempty"`
+	History                []RoundResult             `json:"history"`
+	LobbySig               string                    `json:"lobbySig,omitempty"`
+	SessionDate            string                    `json:"sessionDate,omitempty"`
+	LastRoundAt            string                    `json:"lastRoundAt,omitempty"`
+	OvernightDismissedDate string                    `json:"overnightDismissedDate,omitempty"`
 }
 
 type realSessionStash struct {
-	mode              Mode
-	rosterSource      string
-	groupsLocked      bool
-	matchRosterPinned bool
-	players           []Player
-	groups            []Group
-	hooks             []SideHook
-	history           []RoundResult
-	activeRoundID     string
-	factorMemory      map[string]Factor
-	aliasMemory       map[string]string
-	excludedMemory    map[string]bool
+	mode                   Mode
+	rosterSource           string
+	groupsLocked           bool
+	players                []Player
+	groups                 []Group
+	hooks                  []SideHook
+	history                []RoundResult
+	activeRoundID          string
+	factorMemory           map[string]Factor
+	aliasMemory            map[string]string
+	excludedMemory         map[string]bool
+	knownCrew              map[string]KnownCrewEntry
+	sessionDate            string
+	lastRoundAt            string
+	overnightDismissedDate string
 }
 
 // Engine owns authoritative damage-match state (roster, factors, votes, groups, hooks, settlement, tonight's leaderboard).
 type Engine struct {
-	mu             sync.RWMutex
-	storagePath    string
-	mode           Mode
-	rosterSource   string
-	isDemo         bool
-	demoPreset     string
-	groupsLocked   bool
-	players        []Player
-	groups         []Group
-	hooks          []SideHook
-	activeVote     *FactorVote
-	history        []RoundResult
-	activeRoundID  string
-	factorMemory   map[string]Factor // keyed by normalized identity (puuid / sid / gameName / name)
-	aliasMemory    map[string]string // preserves streamer custom nicknames across LCU syncs
-	excludedMemory map[string]bool   // preserves "路人不算" flags across LCU syncs
-	realStash         *realSessionStash // preserves real tonight's session while previewing demo presets
-	lobbySig          string            // who was in the client lobby the last time it was read (join / leave / team swap changes it)
-	matchRosterPinned bool              // true when roster was adopted from a pulled/settled match; solo lobby polls must not wipe it
-	rng               *rand.Rand
-	seq            uint64
+	mu                     sync.RWMutex
+	storagePath            string
+	mode                   Mode
+	rosterSource           string
+	isDemo                 bool
+	demoPreset             string
+	groupsLocked           bool
+	players                []Player
+	groups                 []Group
+	hooks                  []SideHook
+	activeVote             *FactorVote
+	history                []RoundResult
+	activeRoundID          string
+	factorMemory           map[string]Factor         // keyed by normalized identity (puuid / sid / gameName / name)
+	aliasMemory            map[string]string         // preserves streamer custom nicknames across LCU syncs
+	excludedMemory         map[string]bool           // preserves "路人不算" flags across LCU syncs
+	knownCrew              map[string]KnownCrewEntry // persistent local acquaintance book (multiplayer lobby / manual confirm / restored)
+	realStash              *realSessionStash         // preserves real tonight's session while previewing demo presets
+	lobbySig               string                    // who was in the client lobby the last time it was read (join / leave / team swap changes it)
+	sessionDate            string                    // local YYYY-MM-DD when history was last recorded
+	lastRoundAt            string                    // HH:MM of last recorded round
+	overnightDismissedDate string                    // YYYY-MM-DD when user chose "继续沿用"
+	nowFn                  func() time.Time
+	rng                    *rand.Rand
+	seq                    uint64
 
 	// rev increases on every state change so UIs can drop stale poll responses, and
 	// changeCh (buffered 1) wakes listeners (HUD / local UI push / cloud setup sync).
@@ -443,6 +461,7 @@ func NewEngine(storagePath string) *Engine {
 		factorMemory:   make(map[string]Factor),
 		aliasMemory:    make(map[string]string),
 		excludedMemory: make(map[string]bool),
+		knownCrew:      make(map[string]KnownCrewEntry),
 		rng:            rand.New(rand.NewSource(time.Now().UnixNano())),
 		instance:       fmt.Sprintf("%x", time.Now().UnixNano()),
 		changeCh:       make(chan struct{}, 1),
@@ -451,7 +470,7 @@ func NewEngine(storagePath string) *Engine {
 	if storagePath != "" {
 		e.loadFromDisk()
 	}
-	if len(e.players) == 0 {
+	if len(e.players) == 0 && e.rosterSource != "lcu" {
 		e.seedDefaultWaitingRosterLocked()
 	}
 	return e
@@ -763,8 +782,15 @@ func (e *Engine) loadFromDisk() {
 		e.rosterSource = ps.RosterSource
 	}
 	e.lobbySig = ps.LobbySig
-	e.matchRosterPinned = ps.MatchRosterPinned
 	e.groupsLocked = ps.GroupsLocked
+	e.sessionDate = strings.TrimSpace(ps.SessionDate)
+	e.lastRoundAt = strings.TrimSpace(ps.LastRoundAt)
+	e.overnightDismissedDate = strings.TrimSpace(ps.OvernightDismissedDate)
+	for k, v := range ps.FactorMemory {
+		if v >= MinFactor && v <= MaxFactor {
+			e.factorMemory[k] = clampFactor(v)
+		}
+	}
 	for k, v := range ps.AliasMemory {
 		if strings.TrimSpace(v) != "" {
 			e.aliasMemory[k] = strings.TrimSpace(v)
@@ -774,6 +800,9 @@ func (e *Engine) loadFromDisk() {
 		if v {
 			e.excludedMemory[k] = true
 		}
+	}
+	for k, v := range ps.KnownCrew {
+		e.knownCrew[k] = v
 	}
 	if len(ps.Players) > 0 {
 		e.players = ps.Players
@@ -808,11 +837,23 @@ func (e *Engine) loadFromDisk() {
 	if len(ps.History) > 0 {
 		e.history = ps.History
 		e.activeRoundID = e.history[len(e.history)-1].ID
-	}
-	// Self-heal legacy v2.0.0 sessions where solo lobby polling previously collapsed a pulled
-	// 5-player roster down to 1 player while tonight's settled round still holds the full roster.
-	if len(e.players) < 2 && len(e.history) > 0 {
-		e.selfHealRosterFromHistoryLocked()
+		if e.sessionDate == "" {
+			// Legacy session file without explicit sessionDate: infer from last round or file ModTime
+			for i := len(e.history) - 1; i >= 0; i-- {
+				if sd := strings.TrimSpace(e.history[i].SessionDate); sd != "" {
+					e.sessionDate = sd
+					break
+				}
+			}
+			if e.sessionDate == "" {
+				if info, sErr := os.Stat(e.storagePath); sErr == nil {
+					e.sessionDate = info.ModTime().Local().Format("2006-01-02")
+				}
+			}
+		}
+		if e.lastRoundAt == "" {
+			e.lastRoundAt = e.history[len(e.history)-1].CreatedAt
+		}
 	}
 }
 
@@ -829,144 +870,6 @@ func isLikelyPUUID(id string) bool {
 	return true
 }
 
-func (e *Engine) selfHealRosterFromHistoryLocked() {
-	var solo *Player
-	if len(e.players) == 1 {
-		cp := e.players[0]
-		solo = &cp
-	}
-	for i := len(e.history) - 1; i >= 0; i-- {
-		r := e.history[i]
-		if r.IsRemake {
-			continue
-		}
-		type spWithTeam struct {
-			sp     SettledPlayer
-			teamID int
-		}
-		collected := make([]spWithTeam, 0, 10)
-		seen := make(map[string]bool, 10)
-		add := func(sp SettledPlayer, tid int) {
-			if sp.PlayerID == "" || seen[sp.PlayerID] {
-				return
-			}
-			seen[sp.PlayerID] = true
-			collected = append(collected, spWithTeam{sp: sp, teamID: tid})
-		}
-		for _, g := range r.Groups {
-			tid := 0
-			if g.ID == "BLUE" {
-				tid = 100
-			} else if g.ID == "RED" {
-				tid = 200
-			}
-			for _, sp := range g.Players {
-				add(sp, tid)
-			}
-		}
-		for _, sp := range r.OutsidePlayers {
-			add(sp, 0)
-		}
-		if len(collected) < 2 {
-			continue
-		}
-		if solo != nil {
-			soloFound := false
-			soloNorm := normName(solo.Name)
-			soloGameNorm := normName(solo.GameName)
-			for _, item := range collected {
-				if item.sp.PlayerID == solo.ID || (solo.PUUID != "" && item.sp.PlayerID == solo.PUUID) {
-					soloFound = true
-					break
-				}
-				spNorm := normName(item.sp.Name)
-				if spNorm != "" && (spNorm == soloNorm || (soloGameNorm != "" && spNorm == soloGameNorm)) {
-					soloFound = true
-					break
-				}
-			}
-			if !soloFound {
-				continue
-			}
-		}
-		restored := make([]Player, 0, len(collected))
-		hasHost := false
-		for idx, item := range collected {
-			sp := item.sp
-			if solo != nil && (sp.PlayerID == solo.ID || (solo.PUUID != "" && sp.PlayerID == solo.PUUID) ||
-				(normName(sp.Name) != "" && (normName(sp.Name) == normName(solo.Name) || (solo.GameName != "" && normName(sp.Name) == normName(solo.GameName))))) {
-				p := *solo
-				p.ID = sp.PlayerID
-				if p.PUUID == "" && isLikelyPUUID(sp.PlayerID) {
-					p.PUUID = lcu.CleanPUUID(sp.PlayerID)
-				}
-				if p.ProfileIconID == 0 && sp.ProfileIconID > 0 {
-					p.ProfileIconID = sp.ProfileIconID
-				}
-				if p.ChampionID == 0 && sp.ChampionID > 0 {
-					p.ChampionID = sp.ChampionID
-					p.ChampionName = sp.ChampionName
-				}
-				if p.TeamID == 0 && item.teamID != 0 {
-					p.TeamID = item.teamID
-				}
-				if p.AvatarColor == "" {
-					p.AvatarColor = sp.AvatarColor
-				}
-				if p.AvatarColor == "" {
-					p.AvatarColor = avatarPalette[idx%len(avatarPalette)]
-				}
-				p.Excluded = false
-				if p.IsHost {
-					hasHost = true
-				}
-				restored = append(restored, p)
-				continue
-			}
-			puuid := ""
-			if isLikelyPUUID(sp.PlayerID) {
-				puuid = lcu.CleanPUUID(sp.PlayerID)
-			}
-			f := sp.PersonalFactor
-			if f <= 0 {
-				f = DefaultFactor
-			}
-			col := sp.AvatarColor
-			if col == "" {
-				col = avatarPalette[idx%len(avatarPalette)]
-			}
-			p := Player{
-				ID:            sp.PlayerID,
-				PUUID:         puuid,
-				Name:          sp.Name,
-				GameName:      sp.Name,
-				ProfileIconID: sp.ProfileIconID,
-				ChampionID:    sp.ChampionID,
-				ChampionName:  sp.ChampionName,
-				TeamID:        item.teamID,
-				Factor:        clampFactor(f),
-				AvatarColor:   col,
-			}
-			if alias := e.recallAliasLocked(p); alias != "" {
-				p.CustomName = alias
-				p.Name = alias
-			}
-			if recalled := e.recallFactorLocked(p); recalled != DefaultFactor {
-				p.Factor = recalled
-			}
-			restored = append(restored, p)
-		}
-		if !hasHost && len(restored) > 0 {
-			restored[0].IsHost = true
-		}
-		e.players = restored
-		e.matchRosterPinned = true
-		e.groupsLocked = false
-		e.buildDefaultGroupsLocked(false)
-		return
-	}
-}
-
 func (e *Engine) persistLocked() {
 	e.bumpLocked()
 	if e.storagePath == "" || e.isDemo {
@@ -974,17 +877,21 @@ func (e *Engine) persistLocked() {
 	}
 	_ = os.MkdirAll(filepath.Dir(e.storagePath), 0o755)
 	ps := persistedSession{
-		Mode:           e.mode,
-		RosterSource:   e.rosterSource,
-		GroupsLocked:   e.groupsLocked,
-		Players:        e.players,
-		Groups:         e.groups,
-		Hooks:          e.hooks,
-		AliasMemory:       e.aliasMemory,
-		ExcludedMemory:    e.excludedMemory,
-		History:           e.history,
-		LobbySig:          e.lobbySig,
-		MatchRosterPinned: e.matchRosterPinned,
+		Mode:                   e.mode,
+		RosterSource:           e.rosterSource,
+		GroupsLocked:           e.groupsLocked,
+		Players:                e.players,
+		Groups:                 e.groups,
+		Hooks:                  e.hooks,
+		FactorMemory:           e.factorMemory,
+		AliasMemory:            e.aliasMemory,
+		ExcludedMemory:         e.excludedMemory,
+		KnownCrew:              e.knownCrew,
+		History:                e.history,
+		LobbySig:               e.lobbySig,
+		SessionDate:            e.sessionDate,
+		LastRoundAt:            e.lastRoundAt,
+		OvernightDismissedDate: e.overnightDismissedDate,
 	}
 	raw, err := json.MarshalIndent(ps, "", "  ")
 	if err != nil {
@@ -1049,18 +956,21 @@ func (e *Engine) stashRealSessionLocked() {
 		}
 	}
 	e.realStash = &realSessionStash{
-		mode:              e.mode,
-		rosterSource:      e.rosterSource,
-		groupsLocked:      e.groupsLocked,
-		matchRosterPinned: e.matchRosterPinned,
-		players:           append([]Player(nil), e.players...),
-		groups:            cloneGroupsSlice(e.groups),
-		hooks:             append([]SideHook(nil), e.hooks...),
-		history:           append([]RoundResult(nil), e.history...),
-		activeRoundID:     e.activeRoundID,
-		factorMemory:      cloneFactorMemory(e.factorMemory),
-		aliasMemory:       cloneAliasMemory(e.aliasMemory),
-		excludedMemory:    cloneExcludedMemory(e.excludedMemory),
+		mode:                   e.mode,
+		rosterSource:           e.rosterSource,
+		groupsLocked:           e.groupsLocked,
+		players:                append([]Player(nil), e.players...),
+		groups:                 cloneGroupsSlice(e.groups),
+		hooks:                  append([]SideHook(nil), e.hooks...),
+		history:                append([]RoundResult(nil), e.history...),
+		activeRoundID:          e.activeRoundID,
+		factorMemory:           cloneFactorMemory(e.factorMemory),
+		aliasMemory:            cloneAliasMemory(e.aliasMemory),
+		excludedMemory:         cloneExcludedMemory(e.excludedMemory),
+		knownCrew:              cloneKnownCrew(e.knownCrew),
+		sessionDate:            e.sessionDate,
+		lastRoundAt:            e.lastRoundAt,
+		overnightDismissedDate: e.overnightDismissedDate,
 	}
 }
 
@@ -1092,7 +1002,6 @@ func (e *Engine) exitDemoLocked() {
 		e.mode = st.mode
 		e.rosterSource = st.rosterSource
 		e.groupsLocked = st.groupsLocked
-		e.matchRosterPinned = st.matchRosterPinned
 		e.players = append([]Player(nil), st.players...)
 		e.groups = cloneGroupsSlice(st.groups)
 		e.hooks = append([]SideHook(nil), st.hooks...)
@@ -1101,6 +1010,10 @@ func (e *Engine) exitDemoLocked() {
 		e.factorMemory = cloneFactorMemory(st.factorMemory)
 		e.aliasMemory = cloneAliasMemory(st.aliasMemory)
 		e.excludedMemory = cloneExcludedMemory(st.excludedMemory)
+		e.knownCrew = cloneKnownCrew(st.knownCrew)
+		e.sessionDate = st.sessionDate
+		e.lastRoundAt = st.lastRoundAt
+		e.overnightDismissedDate = st.overnightDismissedDate
 		return
 	}
 
@@ -1110,13 +1023,17 @@ func (e *Engine) exitDemoLocked() {
 	e.factorMemory = make(map[string]Factor)
 	e.aliasMemory = make(map[string]string)
 	e.excludedMemory = make(map[string]bool)
+	e.knownCrew = make(map[string]KnownCrewEntry)
+	e.sessionDate = ""
+	e.lastRoundAt = ""
+	e.overnightDismissedDate = ""
 	e.players = nil
 	e.groups = nil
 	e.hooks = nil
 	if e.storagePath != "" {
 		e.loadFromDisk()
 	}
-	if len(e.players) == 0 {
+	if len(e.players) == 0 && e.rosterSource != "lcu" {
 		e.seedDefaultWaitingRosterLocked()
 	}
 }
@@ -1153,19 +1070,6 @@ func (e *Engine) SyncLobbyMembers(snap *lcu.LobbySnapshot) bool {
 			return false
 		}
 	}
-	if e.matchRosterPinned && len(snap.Members) < 2 && len(e.activePlayersLocked()) >= 2 {
-		if lobbyMemberInRoster(snap.Members[0], e.players) {
-			// Host sitting alone in a lobby right after pulling/finishing a 5p match must not have
-			// those 5 teammates wiped back to 1 lonely player; lobby resumes once a friend joins.
-			e.lobbySig = sig
-			return false
-		}
-		// A different account logged into a solo lobby: release the previous account's match roster.
-		e.matchRosterPinned = false
-	}
-	if len(snap.Members) >= 2 {
-		e.matchRosterPinned = false
-	}
 
 	// Preserve existing factors, custom nicknames, and excluded flags in memory
 	for _, p := range e.players {
@@ -1175,6 +1079,19 @@ func (e *Engine) SyncLobbyMembers(snap *lcu.LobbySnapshot) bool {
 		}
 		if p.Excluded {
 			e.rememberExcludedLocked(p)
+		}
+	}
+
+	// When a real multiplayer / custom lobby changes (!sameLobby), every member sitting in the lobby
+	// is confirmed crew: automatically lift any historical excludedMemory ban and remember in knownCrew.
+	if !sameLobby && (len(snap.Members) >= 2 || snap.IsCustom) {
+		for _, m := range snap.Members {
+			mName := strings.TrimSpace(m.GameName)
+			if mName == "" {
+				mName = strings.TrimSpace(m.DisplayName)
+			}
+			e.clearExcludedForMemberLocked(m.PUUID, m.SummonerID, mName)
+			e.rememberKnownCrewLocked(m.PUUID, mName, "lobby")
 		}
 	}
 
@@ -1294,26 +1211,6 @@ func (e *Engine) SyncLobbyMembers(snap *lcu.LobbySnapshot) bool {
 	}
 	e.persistLocked()
 	return rosterChanged
-}
-
-func lobbyMemberInRoster(m lcu.LobbyMember, roster []Player) bool {
-	puuid := lcu.CleanPUUID(m.PUUID)
-	mName := normName(m.GameName)
-	if mName == "" {
-		mName = normName(m.DisplayName)
-	}
-	for _, p := range roster {
-		if puuid != "" && p.PUUID != "" && p.PUUID == puuid {
-			return true
-		}
-		if m.SummonerID > 0 && p.SummonerID > 0 && p.SummonerID == m.SummonerID {
-			return true
-		}
-		if mName != "" && ((p.GameName != "" && normName(p.GameName) == mName) || normName(p.Name) == mName) {
-			return true
-		}
-	}
-	return false
 }
 
 // lobbyMembershipSig identifies who is in the client lobby (and on which team), ignoring order.
@@ -1805,6 +1702,13 @@ func (e *Engine) SetPlayerExcluded(playerID string, excluded bool) error {
 
 	e.players[idx].Excluded = excluded
 	e.rememberExcludedLocked(e.players[idx])
+	if !excluded {
+		baseName := e.players[idx].GameName
+		if baseName == "" {
+			baseName = e.players[idx].Name
+		}
+		e.rememberKnownCrewLocked(e.players[idx].PUUID, baseName, "manual")
+	}
 
 	if excluded && e.players[idx].IsHost {
 		e.players[idx].IsHost = false
@@ -2420,7 +2324,6 @@ func (e *Engine) SetManualRoster(names []string, hostIndex int) error {
 		e.rememberFactorLocked(p)
 	}
 	e.rosterSource = "manual"
-	e.matchRosterPinned = false
 	e.activeVote = nil
 	e.groupsLocked = false
 
@@ -2633,9 +2536,15 @@ func cloneVote(v *FactorVote) *FactorVote {
 	return &cp
 }
 
-// ApplyMatchIngest automatically settles an LCU post-game MatchIngestPayload against active groups & factors.
+// ApplyMatchIngest settles an LCU post-game MatchIngestPayload without ever overwriting Tab 0's live lobby roster.
 // Remakes are recorded cleanly as void without touching tonight's games/wins or approved factors.
 func (e *Engine) ApplyMatchIngest(ing cloud.MatchIngestPayload) (*RoundResult, error) {
+	return e.ApplyMatchIngestWithOptions(ing, IngestOptions{})
+}
+
+// ApplyMatchIngestWithOptions settles a post-game or historical MatchIngestPayload with full crew/stranger
+// isolation and complete decoupling from Tab 0's live lobby roster.
+func (e *Engine) ApplyMatchIngestWithOptions(ing cloud.MatchIngestPayload, opts IngestOptions) (*RoundResult, error) {
 	if len(ing.Players) == 0 && ing.MatchOutcome != "remake" {
 		return nil, fmt.Errorf("战绩中没有玩家数据")
 	}
@@ -2643,190 +2552,20 @@ func (e *Engine) ApplyMatchIngest(ing cloud.MatchIngestPayload) (*RoundResult, e
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	// Avoid duplicating the same gameId before touching active roster (demo mode checks again after restoring real history)
-	if !e.isDemo && ing.GameID != "" {
-		for i := range e.history {
-			if e.history[i].GameID == ing.GameID {
-				e.activeRoundID = e.history[i].ID
-				if len(ing.Players) >= 2 && (len(e.players) < 2 || e.isUntouchedDefaultSlotRosterLocked()) {
-					e.adoptRosterFromIngestLocked(ing)
-					if ing.Source == "lcu" {
-						e.rosterSource = "lcu"
-					}
-					e.persistLocked()
-				} else {
-					e.bumpLocked()
-				}
-				cp := e.history[i]
-				return &cp, nil
-			}
-		}
-	}
-
 	// If a real LCU game finishes while the UI is still showing a demo showcase,
 	// restore tonight's real persisted history & factors before settling.
 	if ing.Source == "lcu" && e.isDemo {
 		e.exitDemoLocked()
-		// Re-check duplicate gameId against restored real history
-		if ing.GameID != "" {
-			for i := range e.history {
-				if e.history[i].GameID == ing.GameID {
-					e.activeRoundID = e.history[i].ID
-					if len(ing.Players) >= 2 && (len(e.players) < 2 || e.isUntouchedDefaultSlotRosterLocked()) {
-						e.adoptRosterFromIngestLocked(ing)
-						e.rosterSource = "lcu"
-						e.persistLocked()
-					} else {
-						e.bumpLocked()
-					}
-					cp := e.history[i]
-					return &cp, nil
-				}
-			}
-		}
-		if len(ing.Players) >= 2 && (e.isUntouchedDefaultSlotRosterLocked() || !rosterOverlapsIngest(e.players, ing.Players) || (e.matchRosterPinned && !rosterMatchesIngestPUUIDs(e.players, ing.Players))) {
-			e.adoptRosterFromIngestLocked(ing)
-			e.rosterSource = "lcu"
-		}
-	} else if !e.isDemo && len(ing.Players) >= 2 && (len(e.players) < 2 || e.isUntouchedDefaultSlotRosterLocked() || (e.rosterSource == "lcu" && !rosterOverlapsIngest(e.players, ing.Players)) || (e.matchRosterPinned && !rosterMatchesIngestPUUIDs(e.players, ing.Players))) {
-		e.adoptRosterFromIngestLocked(ing)
-		if ing.Source == "lcu" {
-			e.rosterSource = "lcu"
-		}
 	}
 
-	// Match each ingest player to a roster player (matching both active and excluded players in Passes 1-3
-	// so known excluded strangers consume their own ingest slots and never hijack active teammates).
-	matchedByPlayerID := make(map[string]cloud.MatchIngestPlayer, len(ing.Players))
-	usedIngestIdx := make(map[int]bool, len(ing.Players))
-
-	// Pass 1: PUUID match
-	for _, p := range e.players {
-		if p.PUUID == "" {
-			continue
-		}
-		for idx, ip := range ing.Players {
-			if usedIngestIdx[idx] {
-				continue
-			}
-			if ip.PUUID != "" && ip.PUUID == p.PUUID {
-				matchedByPlayerID[p.ID] = ip
-				usedIngestIdx[idx] = true
-				break
-			}
-		}
-	}
-	// Pass 2: Exact full Riot ID (gameName#tagLine) match against GameName or Name before stripped gameName
-	for _, p := range e.players {
-		if _, ok := matchedByPlayerID[p.ID]; ok {
-			continue
-		}
-		candidates := make([]string, 0, 4)
-		addCand := func(base string) {
-			b := strings.ToLower(strings.TrimSpace(base))
-			if b == "" {
-				return
-			}
-			candidates = append(candidates, b)
-			if p.TagLine != "" && !strings.Contains(b, "#") {
-				candidates = append(candidates, strings.ToLower(strings.TrimSpace(base+"#"+p.TagLine)))
-			}
-		}
-		addCand(p.GameName)
-		addCand(p.Name)
-		if len(candidates) == 0 {
-			continue
-		}
-		for idx, ip := range ing.Players {
-			if usedIngestIdx[idx] {
-				continue
-			}
-			exactIP := strings.ToLower(strings.TrimSpace(ip.SummonerName))
-			if exactIP == "" {
-				continue
-			}
-			hit := false
-			for _, c := range candidates {
-				if exactIP == c {
-					hit = true
-					break
-				}
-			}
-			if hit {
-				matchedByPlayerID[p.ID] = ip
-				usedIngestIdx[idx] = true
-				break
-			}
-		}
-	}
-	// Pass 3: Normalized summoner name match (GameName preferred, then Name)
-	for _, p := range e.players {
-		if _, ok := matchedByPlayerID[p.ID]; ok {
-			continue
-		}
-		nkGame := normName(p.GameName)
-		nkName := normName(p.Name)
-		for idx, ip := range ing.Players {
-			if usedIngestIdx[idx] {
-				continue
-			}
-			ipNorm := normName(ip.SummonerName)
-			if ipNorm != "" && ((nkGame != "" && ipNorm == nkGame) || (nkName != "" && ipNorm == nkName)) {
-				matchedByPlayerID[p.ID] = ip
-				usedIngestIdx[idx] = true
-				break
-			}
-		}
-	}
-	// Pass 4: Remaining index order fallback (active players first so excluded slots never steal active slots)
-	for _, p := range e.players {
-		if p.Excluded {
-			continue
-		}
-		if _, ok := matchedByPlayerID[p.ID]; ok {
-			continue
-		}
-		for idx, ip := range ing.Players {
-			if !usedIngestIdx[idx] {
-				matchedByPlayerID[p.ID] = ip
-				usedIngestIdx[idx] = true
-				break
-			}
-		}
-	}
-
-	// Collect any unmatched ingest teammates (e.g., 5th random matched stranger when 4 friends queued together)
-	extraExcluded := make([]string, 0)
-	for idx, ip := range ing.Players {
-		if !usedIngestIdx[idx] {
-			n := strings.TrimSpace(ip.SummonerName)
-			if hashIdx := strings.Index(n, "#"); hashIdx > 0 {
-				n = strings.TrimSpace(n[:hashIdx])
-			}
-			if n == "" {
-				if champ := strings.TrimSpace(ip.ChampionName); champ != "" {
-					n = fmt.Sprintf("路人(%s)", champ)
-				} else {
-					n = "路人"
-				}
-			}
-			if n != "" {
-				extraExcluded = append(extraExcluded, n)
-			}
-		}
-	}
-
-	// Update latest champion / icon metadata on roster players (never overwriting CustomName)
-	for i := range e.players {
-		if ip, ok := matchedByPlayerID[e.players[i].ID]; ok {
-			if ip.ChampionID > 0 {
-				e.players[i].ChampionID = ip.ChampionID
-			}
-			if ip.ChampionName != "" {
-				e.players[i].ChampionName = ip.ChampionName
-			}
-			if ip.ProfileIconID > 0 {
-				e.players[i].ProfileIconID = ip.ProfileIconID
+	// Avoid duplicating the same gameId; simply select the existing round without touching Tab 0 live lobby.
+	if !e.isDemo && ing.GameID != "" {
+		for i := range e.history {
+			if e.history[i].GameID == ing.GameID {
+				e.activeRoundID = e.history[i].ID
+				e.bumpLocked()
+				cp := e.history[i]
+				return &cp, nil
 			}
 		}
 	}
@@ -2842,115 +2581,80 @@ func (e *Engine) ApplyMatchIngest(ing cloud.MatchIngestPayload) (*RoundResult, e
 		return &rr, nil
 	}
 
-	// Attribute banned augments by exact matched PlayerID / PUUID (only for active non-excluded players)
-	bannedByPlayerID := make(map[string][]cloud.BannedAugmentHit, len(e.players))
-	bannedSeenByPID := make(map[string]map[int]bool, len(e.players))
-	addBannedForPlayer := func(pid string, hit cloud.BannedAugmentHit) {
-		if bannedSeenByPID[pid] == nil {
-			bannedSeenByPID[pid] = make(map[int]bool)
+	// Remember live factors/aliases so self-contained rounds recall them accurately.
+	for _, p := range e.players {
+		e.rememberFactorLocked(p)
+		if p.CustomName != "" {
+			e.rememberAliasLocked(p)
 		}
-		if bannedSeenByPID[pid][hit.AugmentID] {
+	}
+
+	// Determine whether we can match against Tab 0's live roster (preserving locked groups, custom swaps,
+	// manual offline nicknames, and live hooks) OR settle self-contained directly from ing.Players.
+	// Historical imports and LCU live lobbies that do not match the ingest NEVER use Pass 4 index fallback
+	// and NEVER overwrite Tab 0!
+	useLiveRoster := false
+	isManualNonPlaceholder := e.rosterSource == "manual" && !e.isUntouchedDefaultSlotRosterLocked() && len(e.activePlayersLocked()) >= 2
+	if !opts.Historical && !opts.KeepLiveRoster && len(e.activePlayersLocked()) >= 2 && !e.isUntouchedDefaultSlotRosterLocked() {
+		if isManualNonPlaceholder {
+			useLiveRoster = true
+		} else if e.rosterSource == "lcu" && liveActiveRosterMatchesIngest(e.players, ing.Players) {
+			useLiveRoster = true
+		}
+	}
+
+	if !useLiveRoster {
+		return e.settleDecoupledIngestLocked(ing, queueName, opts)
+	}
+
+	// Live-roster settlement path: match ingest players to live Tab 0 e.players.
+	// Pass 4 index fallback is strictly restricted to manual offline rosters (never LCU rosters).
+	matchedByPlayerID, usedIngestIdx := matchRosterToIngest(e.players, ing.Players, isManualNonPlaceholder)
+
+	// Build full ExcludedPlayers for both live-excluded roster slots and unmatched random strangers
+	// (e.g. 5th random matched teammate when 4 friends queued together).
+	excludedPlayers := make([]SettledPlayer, 0)
+	excludedNames := make([]string, 0)
+	excludedSeenPID := make(map[string]bool)
+	appendExcludedSP := func(sp SettledPlayer) {
+		key := sp.PlayerID
+		if key == "" {
+			key = "name:" + normName(sp.Name)
+		}
+		if excludedSeenPID[key] {
 			return
 		}
-		bannedSeenByPID[pid][hit.AugmentID] = true
-		bannedByPlayerID[pid] = append(bannedByPlayerID[pid], hit)
+		excludedSeenPID[key] = true
+		excludedPlayers = append(excludedPlayers, sp)
+		if sp.Name != "" {
+			excludedNames = append(excludedNames, sp.Name)
+		}
 	}
 
-	// Pass A: derive directly from each matched active player's exact Augment IDs
-	allBanned := make([]cloud.BannedAugmentHit, 0, len(ing.BannedAugmentsDetected))
-	allBannedSeen := make(map[string]bool)
-	recordAllBanned := func(pid string, hit cloud.BannedAugmentHit) {
-		key := fmt.Sprintf("%s:%d", pid, hit.AugmentID)
-		if !allBannedSeen[key] {
-			allBannedSeen[key] = true
-			allBanned = append(allBanned, hit)
+	for idx, ip := range ing.Players {
+		if usedIngestIdx[idx] {
+			continue
 		}
+		sp := buildExcludedSettledPlayerFromIngest(ip, idx)
+		appendExcludedSP(sp)
 	}
-	for _, p := range e.players {
-		if p.Excluded {
-			continue
-		}
-		ip, matched := matchedByPlayerID[p.ID]
-		if !matched {
-			continue
-		}
-		for _, aid := range ip.Augments {
-			if info, ok := lcu.BannedHextechAugments[aid]; ok {
-				hit := cloud.BannedAugmentHit{
-					SummonerName: p.Name,
-					PUUID:        p.PUUID,
-					AugmentID:    aid,
-					CNName:       info.CNName,
-				}
-				addBannedForPlayer(p.ID, hit)
-				recordAllBanned(p.ID, hit)
+
+	// Update latest champion / icon metadata on matched live roster players (never overwriting CustomName)
+	for i := range e.players {
+		if ip, ok := matchedByPlayerID[e.players[i].ID]; ok {
+			if ip.ChampionID > 0 {
+				e.players[i].ChampionID = ip.ChampionID
+			}
+			if ip.ChampionName != "" {
+				e.players[i].ChampionName = ip.ChampionName
+			}
+			if ip.ProfileIconID > 0 {
+				e.players[i].ProfileIconID = ip.ProfileIconID
 			}
 		}
 	}
 
-	// Pass B: attribute explicit BannedAugmentsDetected entries by PUUID -> exact full name -> unique normName
-	for _, b := range ing.BannedAugmentsDetected {
-		targetPID := ""
-		targetExcluded := false
-		bPUUID := lcu.CleanPUUID(b.PUUID)
-		if bPUUID != "" {
-			for _, p := range e.players {
-				if p.PUUID != "" && p.PUUID == bPUUID {
-					targetPID = p.ID
-					targetExcluded = p.Excluded
-					break
-				}
-			}
-		}
-		if targetPID == "" {
-			bExact := strings.ToLower(strings.TrimSpace(b.SummonerName))
-			if bExact != "" {
-				for _, p := range e.players {
-					ip := matchedByPlayerID[p.ID]
-					if strings.ToLower(strings.TrimSpace(ip.SummonerName)) == bExact ||
-						strings.ToLower(strings.TrimSpace(p.GameName)) == bExact ||
-						strings.ToLower(strings.TrimSpace(p.Name)) == bExact ||
-						(p.TagLine != "" && (strings.ToLower(strings.TrimSpace(p.GameName+"#"+p.TagLine)) == bExact || strings.ToLower(strings.TrimSpace(p.Name+"#"+p.TagLine)) == bExact)) {
-						targetPID = p.ID
-						targetExcluded = p.Excluded
-						break
-					}
-				}
-			}
-		}
-		if targetPID == "" {
-			bnk := normName(b.SummonerName)
-			if bnk != "" {
-				var matchedPlayers []Player
-				for _, p := range e.players {
-					if (p.GameName != "" && normName(p.GameName) == bnk) || normName(p.Name) == bnk {
-						matchedPlayers = append(matchedPlayers, p)
-					}
-				}
-				if len(matchedPlayers) == 1 {
-					targetPID = matchedPlayers[0].ID
-					targetExcluded = matchedPlayers[0].Excluded
-				}
-			}
-		}
-		if targetExcluded {
-			continue
-		}
-		if targetPID != "" {
-			// Display current nickname in hit
-			hitCopy := b
-			for _, p := range e.players {
-				if p.ID == targetPID {
-					hitCopy.SummonerName = p.Name
-					break
-				}
-			}
-			addBannedForPlayer(targetPID, hitCopy)
-			recordAllBanned(targetPID, hitCopy)
-		} else {
-			recordAllBanned("unmatched:"+b.SummonerName, b)
-		}
-	}
+	bannedByPlayerID, allBanned := attributeIngestBannedAugments(e.players, matchedByPlayerID, ing.BannedAugmentsDetected)
 
 	inputs := make(map[string]ManualSettlePlayer, len(e.players))
 	for _, p := range e.players {
@@ -2965,127 +2669,69 @@ func (e *Engine) ApplyMatchIngest(ing cloud.MatchIngestPayload) (*RoundResult, e
 			Deaths:       ip.Deaths,
 			Assists:      ip.Assists,
 		}
+		if p.Excluded {
+			if _, ok := matchedByPlayerID[p.ID]; ok {
+				appendExcludedSP(SettledPlayer{
+					PlayerID:        p.ID,
+					PUUID:           p.PUUID,
+					Name:            p.Name,
+					GameName:        p.GameName,
+					ProfileIconID:   firstPositiveIntLocal(ip.ProfileIconID, p.ProfileIconID),
+					AvatarColor:     p.AvatarColor,
+					ChampionID:      firstPositiveIntLocal(ip.ChampionID, p.ChampionID),
+					ChampionName:    firstNonEmptyLocal(ip.ChampionName, p.ChampionName),
+					RawDamage:       ip.Damage,
+					PersonalFactor:  p.Factor,
+					GroupMultiplier: 1,
+					EffectivePct:    int(p.Factor),
+					ScoredDamage:    ComputeScoredDamage(ip.Damage, p.Factor, 1),
+					Kills:           ip.Kills,
+					Deaths:          ip.Deaths,
+					Assists:         ip.Assists,
+				})
+			}
+		}
 	}
 
-	rr := e.buildSettledRoundLocked(ing.GameID, queueName, ing.GameDurationSec, inputs, bannedByPlayerID, allBanned, extraExcluded)
+	savedMode := e.mode
+	if opts.ModeOverride != "" && opts.ModeOverride != e.mode {
+		e.mode = opts.ModeOverride
+	}
+	rr := e.buildSettledRoundLocked(ing.GameID, queueName, ing.GameDurationSec, inputs, bannedByPlayerID, allBanned, excludedNames)
+	e.mode = savedMode
+	rr.ExcludedPlayers = excludedPlayers
+	rr.CrewSummary = strings.TrimSpace(opts.CrewSummary)
+	rr.CrewSource = strings.TrimSpace(opts.CrewSource)
+	rr.ReportText = formatRoundReport(rr)
+
 	e.completeSingleRoundHooksLocked(rr.HookResults)
 	e.history = append(e.history, rr)
 	e.activeRoundID = rr.ID
+	e.sessionDate = e.todayDateStr()
+	e.lastRoundAt = rr.CreatedAt
 	e.persistLocked()
 	return &rr, nil
 }
 
-func (e *Engine) completeSingleRoundHooksLocked(settled []SettledHook) {
-	if len(settled) == 0 || len(e.hooks) == 0 {
-		return
-	}
-	doneIDs := make(map[string]bool)
-	for _, sh := range settled {
-		if sh.SingleRound && sh.HookID != "" {
-			doneIDs[sh.HookID] = true
-		}
-	}
-	if len(doneIDs) == 0 {
-		return
-	}
-	for i := range e.hooks {
-		if e.hooks[i].SingleRound && doneIDs[e.hooks[i].ID] {
-			e.hooks[i].Active = false
-		}
-	}
-}
-
-func rosterOverlapsIngest(roster []Player, ingPlayers []cloud.MatchIngestPlayer) bool {
-	if len(roster) == 0 || len(ingPlayers) == 0 {
-		return false
-	}
-	for _, p := range roster {
-		nkName := normName(p.Name)
-		nkGame := normName(p.GameName)
-		for _, ip := range ingPlayers {
-			if p.PUUID != "" && ip.PUUID != "" && p.PUUID == ip.PUUID {
-				return true
-			}
-			ipNorm := normName(ip.SummonerName)
-			if ipNorm != "" && ((nkGame != "" && ipNorm == nkGame) || (nkName != "" && ipNorm == nkName)) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// rosterMatchesIngestPUUIDs reports whether every active roster member with a known PUUID
-// actually appears in ingPlayers. Used when switching between pulled historical matches so
-// random teammates from Game 1 never hijack different random teammates in Game 2.
-func rosterMatchesIngestPUUIDs(roster []Player, ingPlayers []cloud.MatchIngestPlayer) bool {
-	ingPUUIDs := make(map[string]bool, len(ingPlayers))
-	for _, ip := range ingPlayers {
-		if pu := lcu.CleanPUUID(ip.PUUID); pu != "" {
-			ingPUUIDs[pu] = true
-		}
-	}
-	if len(ingPUUIDs) == 0 {
-		return true
-	}
-	checked := 0
-	for _, p := range roster {
-		if p.Excluded || p.PUUID == "" {
-			continue
-		}
-		checked++
-		if !ingPUUIDs[p.PUUID] {
-			return false
-		}
-	}
-	return checked > 0
-}
-
-func (e *Engine) isUntouchedDefaultSlotRosterLocked() bool {
-	if len(e.players) == 0 {
-		return true
-	}
-	if e.rosterSource != "manual" || e.groupsLocked || len(e.hooks) > 0 || len(e.history) > 0 {
-		return false
-	}
-	for i, p := range e.players {
-		if !strings.HasPrefix(p.ID, "slot_") {
-			return false
-		}
-		if p.CustomName != "" || p.Excluded || p.Factor != DefaultFactor {
-			return false
-		}
-		if strings.TrimSpace(p.Name) != fmt.Sprintf("%d号玩家", i+1) {
-			return false
-		}
-	}
-	return true
-}
-
-func (e *Engine) pruneOrphanedHooksLocked() {
-	if len(e.hooks) == 0 {
-		return
-	}
-	valid := make(map[string]bool, len(e.players))
-	for _, p := range e.players {
-		valid[p.ID] = true
-	}
-	kept := make([]SideHook, 0, len(e.hooks))
-	for _, h := range e.hooks {
-		if valid[h.PlayerAID] && valid[h.PlayerBID] {
-			kept = append(kept, h)
-		}
-	}
-	e.hooks = kept
-}
-
-func (e *Engine) adoptRosterFromIngestLocked(ing cloud.MatchIngestPayload) {
-	for _, oldP := range e.players {
-		e.rememberFactorLocked(oldP)
-		e.rememberAliasLocked(oldP)
-		e.rememberExcludedLocked(oldP)
-	}
+func (e *Engine) settleDecoupledIngestLocked(ing cloud.MatchIngestPayload, queueName string, opts IngestOptions) (*RoundResult, error) {
 	players := make([]Player, 0, len(ing.Players))
+	matchedByPlayerID := make(map[string]cloud.MatchIngestPlayer, len(ing.Players))
+
+	hasCrewFilter := len(opts.CrewPUUIDs) > 0 || len(opts.CrewNames) > 0
+	crewMatchCount := 0
+	inCrew := make([]bool, len(ing.Players))
+	if hasCrewFilter {
+		for i, ip := range ing.Players {
+			pu := lcu.CleanPUUID(ip.PUUID)
+			nk := normName(ip.SummonerName)
+			if (pu != "" && opts.CrewPUUIDs[pu]) || (nk != "" && opts.CrewNames[nk]) {
+				inCrew[i] = true
+				crewMatchCount++
+			}
+		}
+	}
+	applyCrewFilter := hasCrewFilter && crewMatchCount >= 2
+
 	for i, ip := range ing.Players {
 		name := strings.TrimSpace(ip.SummonerName)
 		tagLine := ""
@@ -3124,10 +2770,16 @@ func (e *Engine) adoptRosterFromIngestLocked(ing cloud.MatchIngestPayload) {
 			p.CustomName = alias
 			p.Name = alias
 		}
-		p.Excluded = e.recallExcludedLocked(p)
 		p.Factor = e.recallFactorLocked(p)
+		if applyCrewFilter {
+			p.Excluded = !inCrew[i]
+		} else if !opts.Historical {
+			p.Excluded = e.recallExcludedLocked(p)
+		}
 		players = append(players, p)
+		matchedByPlayerID[p.ID] = ip
 	}
+
 	// Ensure at least 2 active players if excluded flags would drop below 2
 	activeCnt := 0
 	for _, p := range players {
@@ -3139,7 +2791,9 @@ func (e *Engine) adoptRosterFromIngestLocked(ing cloud.MatchIngestPayload) {
 		for i := range players {
 			players[i].Excluded = false
 		}
+		activeCnt = len(players)
 	}
+
 	// Disambiguate duplicate display names using #tagLine when available
 	nameCounts := make(map[string]int, len(players))
 	for _, p := range players {
@@ -3151,30 +2805,69 @@ func (e *Engine) adoptRosterFromIngestLocked(ing cloud.MatchIngestPayload) {
 			players[i].GameName = players[i].Name
 		}
 	}
-	// Ensure host is an active player
-	hasActiveHost := false
+
+	// Collect full SettledPlayer records for excluded teammates so one-click RestorePlayerToRound works losslessly
+	excludedPlayers := make([]SettledPlayer, 0)
+	excludedNames := make([]string, 0)
 	for _, p := range players {
-		if p.IsHost && !p.Excluded {
-			hasActiveHost = true
-			break
+		if !p.Excluded {
+			continue
 		}
-	}
-	if !hasActiveHost {
-		for i := range players {
-			players[i].IsHost = false
-		}
-		for i := range players {
-			if !players[i].Excluded {
-				players[i].IsHost = true
-				break
+		ip := matchedByPlayerID[p.ID]
+		var exBanned []cloud.BannedAugmentHit
+		for _, aid := range ip.Augments {
+			if info, ok := lcu.BannedHextechAugments[aid]; ok {
+				exBanned = append(exBanned, cloud.BannedAugmentHit{
+					SummonerName: p.Name,
+					PUUID:        p.PUUID,
+					AugmentID:    aid,
+					CNName:       info.CNName,
+				})
 			}
 		}
+		excludedPlayers = append(excludedPlayers, SettledPlayer{
+			PlayerID:        p.ID,
+			PUUID:           p.PUUID,
+			Name:            p.Name,
+			GameName:        p.GameName,
+			ProfileIconID:   p.ProfileIconID,
+			AvatarColor:     p.AvatarColor,
+			ChampionID:      ip.ChampionID,
+			ChampionName:    ip.ChampionName,
+			RawDamage:       ip.Damage,
+			PersonalFactor:  p.Factor,
+			GroupMultiplier: 1,
+			EffectivePct:    int(p.Factor),
+			ScoredDamage:    ComputeScoredDamage(ip.Damage, p.Factor, 1),
+			Kills:           ip.Kills,
+			Deaths:          ip.Deaths,
+			Assists:         ip.Assists,
+			BannedAugments:  exBanned,
+		})
+		excludedNames = append(excludedNames, p.Name)
 	}
-	e.players = players
-	e.matchRosterPinned = true
-	e.pruneOrphanedHooksLocked()
-	e.groupsLocked = false
-	e.activeVote = nil
+
+	bannedByPlayerID, allBanned := attributeIngestBannedAugments(players, matchedByPlayerID, ing.BannedAugmentsDetected)
+
+	inputs := make(map[string]ManualSettlePlayer, len(players))
+	for _, p := range players {
+		ip := matchedByPlayerID[p.ID]
+		inputs[p.ID] = ManualSettlePlayer{
+			PlayerID:     p.ID,
+			Name:         p.Name,
+			ChampionID:   ip.ChampionID,
+			ChampionName: ip.ChampionName,
+			RawDamage:    ip.Damage,
+			Kills:        ip.Kills,
+			Deaths:       ip.Deaths,
+			Assists:      ip.Assists,
+		}
+	}
+
+	targetMode := opts.ModeOverride
+	if targetMode == "" {
+		targetMode = e.mode
+	}
 	hasBlue, hasRed := false, false
 	for _, ip := range ing.Players {
 		if ip.Team10p == "blue" {
@@ -3183,12 +2876,400 @@ func (e *Engine) adoptRosterFromIngestLocked(ing cloud.MatchIngestPayload) {
 			hasRed = true
 		}
 	}
-	if len(e.activePlayersLocked()) > 5 || (ing.MatchOutcome == "custom" && hasBlue && hasRed) {
-		e.mode = ModeCustom10
-	} else if e.mode == ModeCustom10 {
-		e.mode = Mode221
+	if activeCnt > 5 || (ing.MatchOutcome == "custom" && hasBlue && hasRed) {
+		targetMode = ModeCustom10
+	} else if targetMode == ModeCustom10 {
+		targetMode = Mode221
 	}
+
+	// Collect any active Tab 0 hooks whose BOTH players exist in this round's active players
+	activeRoundByID := make(map[string]bool, len(players))
+	for _, p := range players {
+		if !p.Excluded {
+			activeRoundByID[p.ID] = true
+		}
+	}
+	roundHooks := make([]SideHook, 0, len(e.hooks))
+	for _, h := range e.hooks {
+		if h.Active && activeRoundByID[h.PlayerAID] && activeRoundByID[h.PlayerBID] {
+			roundHooks = append(roundHooks, h)
+		}
+	}
+
+	// Save Tab 0 live state, compute round cleanly, then restore Tab 0 live state completely untouched!
+	savedMode := e.mode
+	savedPlayers := append([]Player(nil), e.players...)
+	savedGroups := cloneGroupsSlice(e.groups)
+	savedHooks := append([]SideHook(nil), e.hooks...)
+
+	e.mode = targetMode
+	e.players = players
+	e.hooks = roundHooks
 	e.buildDefaultGroupsLocked(false)
+
+	rr := e.buildSettledRoundLocked(ing.GameID, queueName, ing.GameDurationSec, inputs, bannedByPlayerID, allBanned, excludedNames)
+	rr.ExcludedPlayers = excludedPlayers
+	rr.CrewSummary = strings.TrimSpace(opts.CrewSummary)
+	rr.CrewSource = strings.TrimSpace(opts.CrewSource)
+	rr.ReportText = formatRoundReport(rr)
+
+	e.mode = savedMode
+	e.players = savedPlayers
+	e.groups = savedGroups
+	e.hooks = savedHooks
+
+	if !opts.Historical {
+		e.completeSingleRoundHooksLocked(rr.HookResults)
+	}
+	e.history = append(e.history, rr)
+	e.activeRoundID = rr.ID
+	e.sessionDate = e.todayDateStr()
+	e.lastRoundAt = rr.CreatedAt
+	e.persistLocked()
+	return &rr, nil
+}
+
+func firstPositiveIntLocal(vals ...int) int {
+	for _, v := range vals {
+		if v > 0 {
+			return v
+		}
+	}
+	return 0
+}
+
+func firstNonEmptyLocal(vals ...string) string {
+	for _, s := range vals {
+		if strings.TrimSpace(s) != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+func buildExcludedSettledPlayerFromIngest(ip cloud.MatchIngestPlayer, idx int) SettledPlayer {
+	name := strings.TrimSpace(ip.SummonerName)
+	if hashIdx := strings.Index(name, "#"); hashIdx > 0 {
+		name = strings.TrimSpace(name[:hashIdx])
+	}
+	if name == "" {
+		if champ := strings.TrimSpace(ip.ChampionName); champ != "" {
+			name = fmt.Sprintf("路人(%s)", champ)
+		} else {
+			name = fmt.Sprintf("路人%d", idx+1)
+		}
+	}
+	puuid := lcu.CleanPUUID(ip.PUUID)
+	id := puuid
+	if id == "" {
+		id = fmt.Sprintf("ing_%d_%s", idx+1, normName(name))
+	}
+	var exBanned []cloud.BannedAugmentHit
+	for _, aid := range ip.Augments {
+		if info, ok := lcu.BannedHextechAugments[aid]; ok {
+			exBanned = append(exBanned, cloud.BannedAugmentHit{
+				SummonerName: name,
+				PUUID:        puuid,
+				AugmentID:    aid,
+				CNName:       info.CNName,
+			})
+		}
+	}
+	return SettledPlayer{
+		PlayerID:        id,
+		PUUID:           puuid,
+		Name:            name,
+		GameName:        name,
+		ProfileIconID:   ip.ProfileIconID,
+		AvatarColor:     avatarPalette[idx%len(avatarPalette)],
+		ChampionID:      ip.ChampionID,
+		ChampionName:    ip.ChampionName,
+		RawDamage:       ip.Damage,
+		PersonalFactor:  DefaultFactor,
+		GroupMultiplier: 1,
+		EffectivePct:    int(DefaultFactor),
+		ScoredDamage:    ComputeScoredDamage(ip.Damage, DefaultFactor, 1),
+		Kills:           ip.Kills,
+		Deaths:          ip.Deaths,
+		Assists:         ip.Assists,
+		BannedAugments:  exBanned,
+	}
+}
+
+// matchRosterToIngest maps roster players onto ingPlayers by PUUID -> Exact Riot ID -> Normalized Name.
+// Pass 4 index fallback is ONLY enabled when allowIndexFallback is true (manual offline rosters).
+func matchRosterToIngest(roster []Player, ingPlayers []cloud.MatchIngestPlayer, allowIndexFallback bool) (map[string]cloud.MatchIngestPlayer, map[int]bool) {
+	matchedByPlayerID := make(map[string]cloud.MatchIngestPlayer, len(ingPlayers))
+	usedIngestIdx := make(map[int]bool, len(ingPlayers))
+
+	// Pass 1: PUUID match
+	for _, p := range roster {
+		if p.PUUID == "" {
+			continue
+		}
+		for idx, ip := range ingPlayers {
+			if usedIngestIdx[idx] {
+				continue
+			}
+			if ip.PUUID != "" && ip.PUUID == p.PUUID {
+				matchedByPlayerID[p.ID] = ip
+				usedIngestIdx[idx] = true
+				break
+			}
+		}
+	}
+	// Pass 2: Exact full Riot ID (gameName#tagLine) match against GameName or Name before stripped gameName
+	for _, p := range roster {
+		if _, ok := matchedByPlayerID[p.ID]; ok {
+			continue
+		}
+		candidates := make([]string, 0, 4)
+		addCand := func(base string) {
+			b := strings.ToLower(strings.TrimSpace(base))
+			if b == "" {
+				return
+			}
+			candidates = append(candidates, b)
+			if p.TagLine != "" && !strings.Contains(b, "#") {
+				candidates = append(candidates, strings.ToLower(strings.TrimSpace(base+"#"+p.TagLine)))
+			}
+		}
+		addCand(p.GameName)
+		addCand(p.Name)
+		if len(candidates) == 0 {
+			continue
+		}
+		for idx, ip := range ingPlayers {
+			if usedIngestIdx[idx] {
+				continue
+			}
+			exactIP := strings.ToLower(strings.TrimSpace(ip.SummonerName))
+			if exactIP == "" {
+				continue
+			}
+			hit := false
+			for _, c := range candidates {
+				if exactIP == c {
+					hit = true
+					break
+				}
+			}
+			if hit {
+				matchedByPlayerID[p.ID] = ip
+				usedIngestIdx[idx] = true
+				break
+			}
+		}
+	}
+	// Pass 3: Normalized summoner name match (GameName preferred, then Name)
+	for _, p := range roster {
+		if _, ok := matchedByPlayerID[p.ID]; ok {
+			continue
+		}
+		nkGame := normName(p.GameName)
+		nkName := normName(p.Name)
+		for idx, ip := range ingPlayers {
+			if usedIngestIdx[idx] {
+				continue
+			}
+			ipNorm := normName(ip.SummonerName)
+			if ipNorm != "" && ((nkGame != "" && ipNorm == nkGame) || (nkName != "" && ipNorm == nkName)) {
+				matchedByPlayerID[p.ID] = ip
+				usedIngestIdx[idx] = true
+				break
+			}
+		}
+	}
+	// Pass 4: Index order fallback STRICTLY for manual offline rosters (never LCU / historical)
+	if allowIndexFallback {
+		for _, p := range roster {
+			if p.Excluded {
+				continue
+			}
+			if _, ok := matchedByPlayerID[p.ID]; ok {
+				continue
+			}
+			for idx, ip := range ingPlayers {
+				if !usedIngestIdx[idx] {
+					matchedByPlayerID[p.ID] = ip
+					usedIngestIdx[idx] = true
+					break
+				}
+			}
+		}
+	}
+	return matchedByPlayerID, usedIngestIdx
+}
+
+// liveActiveRosterMatchesIngest verifies that every active player in the live LCU lobby
+// actually appears in ingPlayers by PUUID/Name (no Pass 4 guessing).
+func liveActiveRosterMatchesIngest(roster []Player, ingPlayers []cloud.MatchIngestPlayer) bool {
+	matched, _ := matchRosterToIngest(roster, ingPlayers, false)
+	activeCnt := 0
+	for _, p := range roster {
+		if p.Excluded {
+			continue
+		}
+		activeCnt++
+		if _, ok := matched[p.ID]; !ok {
+			return false
+		}
+	}
+	return activeCnt >= 2
+}
+
+func attributeIngestBannedAugments(
+	players []Player,
+	matchedByPlayerID map[string]cloud.MatchIngestPlayer,
+	detected []cloud.BannedAugmentHit,
+) (map[string][]cloud.BannedAugmentHit, []cloud.BannedAugmentHit) {
+	bannedByPlayerID := make(map[string][]cloud.BannedAugmentHit, len(players))
+	bannedSeenByPID := make(map[string]map[int]bool, len(players))
+	addBannedForPlayer := func(pid string, hit cloud.BannedAugmentHit) {
+		if bannedSeenByPID[pid] == nil {
+			bannedSeenByPID[pid] = make(map[int]bool)
+		}
+		if bannedSeenByPID[pid][hit.AugmentID] {
+			return
+		}
+		bannedSeenByPID[pid][hit.AugmentID] = true
+		bannedByPlayerID[pid] = append(bannedByPlayerID[pid], hit)
+	}
+
+	allBanned := make([]cloud.BannedAugmentHit, 0, len(detected))
+	allBannedSeen := make(map[string]bool)
+	recordAllBanned := func(pid string, hit cloud.BannedAugmentHit) {
+		key := fmt.Sprintf("%s:%d", pid, hit.AugmentID)
+		if !allBannedSeen[key] {
+			allBannedSeen[key] = true
+			allBanned = append(allBanned, hit)
+		}
+	}
+	for _, p := range players {
+		if p.Excluded {
+			continue
+		}
+		ip, matched := matchedByPlayerID[p.ID]
+		if !matched {
+			continue
+		}
+		for _, aid := range ip.Augments {
+			if info, ok := lcu.BannedHextechAugments[aid]; ok {
+				hit := cloud.BannedAugmentHit{
+					SummonerName: p.Name,
+					PUUID:        p.PUUID,
+					AugmentID:    aid,
+					CNName:       info.CNName,
+				}
+				addBannedForPlayer(p.ID, hit)
+				recordAllBanned(p.ID, hit)
+			}
+		}
+	}
+
+	for _, b := range detected {
+		targetPID := ""
+		targetExcluded := false
+		bPUUID := lcu.CleanPUUID(b.PUUID)
+		if bPUUID != "" {
+			for _, p := range players {
+				if p.PUUID != "" && p.PUUID == bPUUID {
+					targetPID = p.ID
+					targetExcluded = p.Excluded
+					break
+				}
+			}
+		}
+		if targetPID == "" {
+			bExact := strings.ToLower(strings.TrimSpace(b.SummonerName))
+			if bExact != "" {
+				for _, p := range players {
+					ip := matchedByPlayerID[p.ID]
+					if strings.ToLower(strings.TrimSpace(ip.SummonerName)) == bExact ||
+						strings.ToLower(strings.TrimSpace(p.GameName)) == bExact ||
+						strings.ToLower(strings.TrimSpace(p.Name)) == bExact ||
+						(p.TagLine != "" && (strings.ToLower(strings.TrimSpace(p.GameName+"#"+p.TagLine)) == bExact || strings.ToLower(strings.TrimSpace(p.Name+"#"+p.TagLine)) == bExact)) {
+						targetPID = p.ID
+						targetExcluded = p.Excluded
+						break
+					}
+				}
+			}
+		}
+		if targetPID == "" {
+			bnk := normName(b.SummonerName)
+			if bnk != "" {
+				var matchedPlayers []Player
+				for _, p := range players {
+					if (p.GameName != "" && normName(p.GameName) == bnk) || normName(p.Name) == bnk {
+						matchedPlayers = append(matchedPlayers, p)
+					}
+				}
+				if len(matchedPlayers) == 1 {
+					targetPID = matchedPlayers[0].ID
+					targetExcluded = matchedPlayers[0].Excluded
+				}
+			}
+		}
+		if targetExcluded {
+			continue
+		}
+		if targetPID != "" {
+			hitCopy := b
+			for _, p := range players {
+				if p.ID == targetPID {
+					hitCopy.SummonerName = p.Name
+					break
+				}
+			}
+			addBannedForPlayer(targetPID, hitCopy)
+			recordAllBanned(targetPID, hitCopy)
+		} else {
+			recordAllBanned("unmatched:"+b.SummonerName, b)
+		}
+	}
+	return bannedByPlayerID, allBanned
+}
+
+func (e *Engine) completeSingleRoundHooksLocked(settled []SettledHook) {
+	if len(settled) == 0 || len(e.hooks) == 0 {
+		return
+	}
+	doneIDs := make(map[string]bool)
+	for _, sh := range settled {
+		if sh.SingleRound && sh.HookID != "" {
+			doneIDs[sh.HookID] = true
+		}
+	}
+	if len(doneIDs) == 0 {
+		return
+	}
+	for i := range e.hooks {
+		if e.hooks[i].SingleRound && doneIDs[e.hooks[i].ID] {
+			e.hooks[i].Active = false
+		}
+	}
+}
+
+func (e *Engine) isUntouchedDefaultSlotRosterLocked() bool {
+	if len(e.players) == 0 {
+		return true
+	}
+	if e.rosterSource != "manual" || e.groupsLocked || len(e.hooks) > 0 {
+		return false
+	}
+	for i, p := range e.players {
+		if !strings.HasPrefix(p.ID, "slot_") {
+			return false
+		}
+		if p.CustomName != "" || p.Excluded || p.Factor != DefaultFactor {
+			return false
+		}
+		if strings.TrimSpace(p.Name) != fmt.Sprintf("%d号玩家", i+1) {
+			return false
+		}
+	}
+	return true
 }
 
 // SettleManual settles a round from manual UI input (or records a manual remake void).
@@ -3242,6 +3323,8 @@ func (e *Engine) SettleManual(in ManualSettleInput) (*RoundResult, error) {
 	e.completeSingleRoundHooksLocked(rr.HookResults)
 	e.history = append(e.history, rr)
 	e.activeRoundID = rr.ID
+	e.sessionDate = e.todayDateStr()
+	e.lastRoundAt = rr.CreatedAt
 	e.persistLocked()
 	return &rr, nil
 }
@@ -3345,9 +3428,19 @@ func (e *Engine) RecomputeRound(roundID string, mode Mode, syncLiveMode bool, sy
 			if f <= 0 {
 				f = DefaultFactor
 			}
+			spPUUID := lcu.CleanPUUID(sp.PUUID)
+			if spPUUID == "" && isLikelyPUUID(sp.PlayerID) {
+				spPUUID = lcu.CleanPUUID(sp.PlayerID)
+			}
+			gName := sp.GameName
+			if gName == "" {
+				gName = sp.Name
+			}
 			roundPlayers = append(roundPlayers, Player{
 				ID:            sp.PlayerID,
+				PUUID:         spPUUID,
 				Name:          sp.Name,
+				GameName:      gName,
 				ProfileIconID: sp.ProfileIconID,
 				ChampionID:    sp.ChampionID,
 				ChampionName:  sp.ChampionName,
@@ -3439,6 +3532,10 @@ func (e *Engine) RecomputeRound(roundID string, mode Mode, syncLiveMode bool, sy
 	rebuilt.ID = orig.ID
 	rebuilt.RoundNumber = orig.RoundNumber
 	rebuilt.CreatedAt = orig.CreatedAt
+	rebuilt.SessionDate = orig.SessionDate
+	rebuilt.ExcludedPlayers = append([]SettledPlayer(nil), orig.ExcludedPlayers...)
+	rebuilt.CrewSummary = orig.CrewSummary
+	rebuilt.CrewSource = orig.CrewSource
 	rebuilt.ReportText = formatRoundReport(rebuilt)
 	e.history[rIdx] = rebuilt
 	e.activeRoundID = rebuilt.ID
@@ -3568,15 +3665,20 @@ func (e *Engine) ExcludePlayerFromRound(roundID, playerID string) (*RoundResult,
 		}
 	} else if foundInOrig != nil {
 		excludedDisplayName = foundInOrig.Name
-		puuid := ""
-		if isLikelyPUUID(foundInOrig.PlayerID) {
+		puuid := lcu.CleanPUUID(foundInOrig.PUUID)
+		if puuid == "" && isLikelyPUUID(foundInOrig.PlayerID) {
 			puuid = lcu.CleanPUUID(foundInOrig.PlayerID)
+		}
+		gName := foundInOrig.GameName
+		if gName == "" {
+			gName = foundInOrig.Name
 		}
 		e.rememberExcludedLocked(Player{
 			ID:       foundInOrig.PlayerID,
 			PUUID:    puuid,
 			Name:     foundInOrig.Name,
-			GameName: foundInOrig.Name,
+			GameName: gName,
+			Excluded: true,
 		})
 	}
 
@@ -3770,6 +3872,31 @@ func (e *Engine) ExcludePlayerFromRound(roundID, playerID string) (*RoundResult,
 	rebuilt.ID = orig.ID
 	rebuilt.RoundNumber = orig.RoundNumber
 	rebuilt.CreatedAt = orig.CreatedAt
+	rebuilt.SessionDate = orig.SessionDate
+	rebuilt.CrewSummary = orig.CrewSummary
+	rebuilt.CrewSource = orig.CrewSource
+	// Preserve previously excluded players + add the newly excluded player with full stats for lossless restore
+	nextExcludedPlayers := append([]SettledPlayer(nil), orig.ExcludedPlayers...)
+	if foundInOrig != nil {
+		alreadyInEx := false
+		for _, ep := range nextExcludedPlayers {
+			if ep.PlayerID == foundInOrig.PlayerID {
+				alreadyInEx = true
+				break
+			}
+		}
+		if !alreadyInEx {
+			cpEx := *foundInOrig
+			if cpEx.PUUID == "" && isLikelyPUUID(cpEx.PlayerID) {
+				cpEx.PUUID = lcu.CleanPUUID(cpEx.PlayerID)
+			}
+			if cpEx.GameName == "" {
+				cpEx.GameName = cpEx.Name
+			}
+			nextExcludedPlayers = append(nextExcludedPlayers, cpEx)
+		}
+	}
+	rebuilt.ExcludedPlayers = nextExcludedPlayers
 	rebuilt.ReportText = formatRoundReport(rebuilt)
 	e.history[rIdx] = rebuilt
 	e.activeRoundID = rebuilt.ID
@@ -3842,6 +3969,7 @@ func normalizeGroupMultipliersAfterRemoval(groups []Group, mode Mode) []Group {
 
 func (e *Engine) recordRemakeLocked(gameID, queueName string, durSec int, reason string) RoundResult {
 	roundNum := len(e.history) + 1
+	now := e.now().Local()
 	rr := RoundResult{
 		ID:           e.nextIDLocked(fmt.Sprintf("round_%d", roundNum)),
 		RoundNumber:  roundNum,
@@ -3849,13 +3977,16 @@ func (e *Engine) recordRemakeLocked(gameID, queueName string, durSec int, reason
 		QueueName:    queueName,
 		Mode:         e.mode,
 		DurationSec:  durSec,
-		CreatedAt:    time.Now().Format("15:04"),
+		CreatedAt:    now.Format("15:04"),
+		SessionDate:  now.Format("2006-01-02"),
 		IsRemake:     true,
 		RemakeReason: reason,
 		ReportText:   fmt.Sprintf("【海克斯大乱斗 · 第 %d 局】重开作废（不计胜场，个人系数保留）", roundNum),
 	}
 	e.history = append(e.history, rr)
 	e.activeRoundID = rr.ID
+	e.sessionDate = rr.SessionDate
+	e.lastRoundAt = rr.CreatedAt
 	return rr
 }
 
@@ -3918,7 +4049,9 @@ func (e *Engine) buildSettledRoundLocked(
 		}
 		return SettledPlayer{
 			PlayerID:        p.ID,
+			PUUID:           p.PUUID,
 			Name:            p.Name,
+			GameName:        p.GameName,
 			ProfileIconID:   p.ProfileIconID,
 			AvatarColor:     p.AvatarColor,
 			ChampionID:      champID,
@@ -4132,6 +4265,7 @@ func (e *Engine) buildSettledRoundLocked(
 	}
 
 	roundNum := len(e.history) + 1
+	now := e.now().Local()
 	rr := RoundResult{
 		ID:             e.nextIDLocked(fmt.Sprintf("round_%d", roundNum)),
 		RoundNumber:    roundNum,
@@ -4140,7 +4274,8 @@ func (e *Engine) buildSettledRoundLocked(
 		Mode:           e.mode,
 		FormulaSummary: e.modeFormulaLocked(),
 		DurationSec:    durSec,
-		CreatedAt:      time.Now().Format("15:04"),
+		CreatedAt:      now.Format("15:04"),
+		SessionDate:    now.Format("2006-01-02"),
 		IsRemake:       false,
 		ScaleMaxPct:    scaleMax,
 		TotalRawDamage: totalRaw,
@@ -4332,6 +4467,9 @@ func (e *Engine) ResetTonight() {
 	e.mu.Lock()
 	e.history = nil
 	e.activeRoundID = ""
+	e.sessionDate = ""
+	e.lastRoundAt = ""
+	e.overnightDismissedDate = ""
 	e.persistLocked()
 	e.mu.Unlock()
 }
@@ -4694,24 +4832,25 @@ func (e *Engine) Snapshot() StateSnapshot {
 	}
 
 	return StateSnapshot{
-		Rev:           e.rev,
-		Instance:      e.instance,
-		Mode:          e.mode,
-		ModeFormula:   e.modeFormulaLocked(),
-		RosterSource:  e.rosterSource,
-		IsDemo:        e.isDemo,
-		DemoPreset:    e.demoPreset,
-		Placeholder:   !e.isDemo && e.isUntouchedDefaultSlotRosterLocked(),
-		GroupsLocked:  e.groupsLocked,
-		CurrentStep:   step,
-		Players:       players,
-		Groups:        groups,
-		Hooks:         hooks,
-		ActiveVote:    cloneVote(e.activeVote),
-		ActiveRoundID: e.activeRoundID,
-		ActiveRound:   activeRound,
-		History:       history,
-		Leaderboard:   e.computeLeaderboardLocked(),
+		Rev:             e.rev,
+		Instance:        e.instance,
+		Mode:            e.mode,
+		ModeFormula:     e.modeFormulaLocked(),
+		RosterSource:    e.rosterSource,
+		IsDemo:          e.isDemo,
+		DemoPreset:      e.demoPreset,
+		Placeholder:     !e.isDemo && e.isUntouchedDefaultSlotRosterLocked(),
+		GroupsLocked:    e.groupsLocked,
+		CurrentStep:     step,
+		Players:         players,
+		Groups:          groups,
+		Hooks:           hooks,
+		ActiveVote:      cloneVote(e.activeVote),
+		ActiveRoundID:   e.activeRoundID,
+		ActiveRound:     activeRound,
+		History:         history,
+		Leaderboard:     e.computeLeaderboardLocked(),
+		OvernightLedger: e.computeOvernightLedgerLocked(),
 	}
 }
 

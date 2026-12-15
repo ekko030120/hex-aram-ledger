@@ -358,6 +358,7 @@ func TestConsecutiveTwoGameStaleEogGuardDirectGameFetchAndAugmentBackfill(t *tes
 	defer lcuSrv.Close()
 
 	eng := New(Options{ConfigDir: t.TempDir()})
+	eng.SetAutoRecordSolo(true)
 	eng.eogRetryDelay = 10 * time.Millisecond
 	eng.eogMaxAttempts = 5
 	eng.directGameBackoffs = []time.Duration{10 * time.Millisecond, 10 * time.Millisecond}
@@ -628,6 +629,7 @@ func TestStaleGame1SessionFailureStillCapturesGame2AndFastGameClientAugmentBackf
 	defer lcuSrv.Close()
 
 	eng := New(Options{ConfigDir: t.TempDir()})
+	eng.SetAutoRecordSolo(true)
 	eng.eogRetryDelay = 10 * time.Millisecond
 	eng.eogMaxAttempts = 5
 	eng.directGameBackoffs = []time.Duration{10 * time.Millisecond}
@@ -787,7 +789,8 @@ func TestPullLatestMatchImportsPreSeededHistoryAndClearsLiveTelemetryOn2999Exit(
 		t.Fatalf("expected Active=false cloud telemetry push when 2999 exited with LCU connected, got %+v", cloudLivePushes)
 	}
 
-	// 2. Manual PullLatestMatch MUST import pre-seeded match 11491937261, adopt roster, settle locally, and push to cloud!
+	// 2. Manual PullLatestMatch MUST import pre-seeded match 11491937261, settle locally into ActiveRound
+	// without overwriting Tab 0's roster, and push to cloud!
 	ing, err := eng.PullLatestMatch(context.Background())
 	if err != nil {
 		t.Fatalf("PullLatestMatch failed: %v", err)
@@ -796,8 +799,18 @@ func TestPullLatestMatchImportsPreSeededHistoryAndClearsLiveTelemetryOn2999Exit(
 		t.Fatalf("unexpected PullLatestMatch payload: %+v", ing)
 	}
 	dSnap := eng.Damage().Snapshot()
-	if len(dSnap.History) != 1 || dSnap.History[0].GameID != "11491937261" || len(dSnap.Players) != 2 {
-		t.Fatalf("expected PullLatestMatch to settle into damage engine & adopt roster, got hist=%d players=%d", len(dSnap.History), len(dSnap.Players))
+	if len(dSnap.History) != 1 || dSnap.History[0].GameID != "11491937261" || dSnap.ActiveRound == nil {
+		t.Fatalf("expected PullLatestMatch to settle into damage engine, got hist=%d active=%v", len(dSnap.History), dSnap.ActiveRound)
+	}
+	settledCount := len(dSnap.ActiveRound.OutsidePlayers)
+	for _, g := range dSnap.ActiveRound.Groups {
+		settledCount += len(g.Players)
+	}
+	if settledCount != 2 {
+		t.Fatalf("expected 2 settled players in ActiveRound, got %d (%+v)", settledCount, dSnap.ActiveRound)
+	}
+	if dSnap.RosterSource != "manual" || len(dSnap.Players) != 5 {
+		t.Fatalf("expected PullLatestMatch not to overwrite Tab 0 roster, got source=%s players=%d", dSnap.RosterSource, len(dSnap.Players))
 	}
 	cloudMu.Lock()
 	ingCount := len(cloudIngests)

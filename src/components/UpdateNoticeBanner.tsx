@@ -93,7 +93,7 @@ export const UpdateNoticeBanner: React.FC<UpdateNoticeBannerProps> = ({
   }
 
   const handleCopyDownloadLink = async () => {
-    const text = `海克斯大乱斗 Windows 桌面助手最新版 v${latestVer || '2.2.0'}（内置自动更新，单文件免安装）：\n${shareDownloadUrl}`;
+    const text = `海克斯大乱斗 Windows 桌面助手最新版 v${latestVer || '2.3.0'}（内置自动更新，单文件免安装）：\n${shareDownloadUrl}`;
     const ok = await copyTextToClipboard(text);
     if (ok) {
       setCopiedLink(true);
@@ -307,7 +307,7 @@ export const ReleaseNotesModal: React.FC<ReleaseNotesModalProps> = ({
   const exeArtifact = downloadArtifacts.find((f) =>
     f.filename.toLowerCase().endsWith('.exe')
   );
-  const version = desktopRelease?.version || exeArtifact?.version || '2.2.0';
+  const version = desktopRelease?.version || exeArtifact?.version || '2.3.0';
   const sha256 = desktopRelease?.sha256 || exeArtifact?.sha256 || '';
   const sizeLabel = formatReleaseSizeMB(desktopRelease?.size || exeArtifact?.size);
   const notes =

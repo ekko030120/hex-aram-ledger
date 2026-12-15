@@ -23,7 +23,7 @@ import (
 )
 
 // AppVersion is the semantic version of this binary (overridable via -ldflags -X).
-var AppVersion = "2.2.0"
+var AppVersion = "2.3.0"
 
 // SavedConfig persists non-sensitive assistant settings under %LOCALAPPDATA%\HexAramAssistant.
 type SavedConfig struct {
@@ -32,6 +32,7 @@ type SavedConfig struct {
 	Pin                  string `json:"pin,omitempty"`
 	IncludeAllTeams      bool   `json:"includeAllTeams,omitempty"`
 	AutoOpenHUD          bool   `json:"autoOpenHud,omitempty"`
+	AutoRecordSolo       bool   `json:"autoRecordSolo,omitempty"`
 	AutoCheckUpdate      *bool  `json:"autoCheckUpdate,omitempty"`
 	AutoInstallUpdate    bool   `json:"autoInstallUpdate,omitempty"`
 	SkippedUpdateVersion string `json:"skippedUpdateVersion,omitempty"`
@@ -84,6 +85,14 @@ type Snapshot struct {
 	ModeNotice string `json:"modeNotice,omitempty"`
 	// Update exposes current version check / self-update progress and preferences.
 	Update updater.UpdateSnapshot `json:"update"`
+
+	// Smart crew detection & solo-queue guard status
+	AutoRecordSolo                bool                     `json:"autoRecordSolo"`
+	LiveTelemetryCloudPaused      bool                     `json:"liveTelemetryCloudPaused,omitempty"`
+	LiveTelemetryCloudPauseReason string                   `json:"liveTelemetryCloudPauseReason,omitempty"`
+	PendingCrewConfirm            *PendingCrewConfirmation `json:"pendingCrewConfirm,omitempty"`
+	LastSoloSkipNotice            string                   `json:"lastSoloSkipNotice,omitempty"`
+	CrewStats                     *CrewCacheSummary        `json:"crewStats,omitempty"`
 }
 
 // LocalSummoner is the account currently logged into the League client on this PC.
@@ -96,20 +105,25 @@ type LocalSummoner struct {
 
 // RecentMatchSummary describes one counted ARAM / Hextech ARAM game from the local client's match history.
 type RecentMatchSummary struct {
-	GameID          string `json:"gameId"`
-	QueueID         int    `json:"queueId"`
-	QueueName       string `json:"queueName"`
-	Hextech         bool   `json:"hextech"`
-	ChampionID      int    `json:"championId,omitempty"`
-	ChampionName    string `json:"championName,omitempty"`
-	Win             bool   `json:"win"`
-	Kills           int    `json:"kills"`
-	Deaths          int    `json:"deaths"`
-	Assists         int    `json:"assists"`
-	Damage          int    `json:"damage"`
-	DurationSec     int    `json:"durationSec"`
-	CreatedAt       string `json:"createdAt,omitempty"`
-	AlreadyImported bool   `json:"alreadyImported"`
+	GameID          string   `json:"gameId"`
+	QueueID         int      `json:"queueId"`
+	QueueName       string   `json:"queueName"`
+	Hextech         bool     `json:"hextech"`
+	ChampionID      int      `json:"championId,omitempty"`
+	ChampionName    string   `json:"championName,omitempty"`
+	Win             bool     `json:"win"`
+	Kills           int      `json:"kills"`
+	Deaths          int      `json:"deaths"`
+	Assists         int      `json:"assists"`
+	Damage          int      `json:"damage"`
+	DurationSec     int      `json:"durationSec"`
+	CreatedAt       string   `json:"createdAt,omitempty"`
+	AlreadyImported bool     `json:"alreadyImported"`
+	ImportedRoundID string   `json:"importedRoundId,omitempty"`
+	CrewLabel       string   `json:"crewLabel,omitempty"`
+	CrewBadgeKind   string   `json:"crewBadgeKind,omitempty"`
+	CrewSize        int      `json:"crewSize,omitempty"`
+	CrewNames       []string `json:"crewNames,omitempty"`
 }
 
 // RecentMatchesResult is returned by GET /api/recent-matches.
@@ -195,6 +209,7 @@ type Engine struct {
 	ui        uiHub
 	statusSeq uint64
 	setup     setupSyncState
+	crew      crewState
 
 	upd               *updater.Manager
 	dataDir           string
@@ -255,6 +270,7 @@ func New(opts Options) *Engine {
 			cfg.Pin = strings.TrimSpace(loaded.Pin)
 			cfg.IncludeAllTeams = loaded.IncludeAllTeams
 			cfg.AutoOpenHUD = loaded.AutoOpenHUD
+			cfg.AutoRecordSolo = loaded.AutoRecordSolo
 			cfg.AutoCheckUpdate = loaded.AutoCheckUpdate
 			cfg.AutoInstallUpdate = loaded.AutoInstallUpdate
 			cfg.SkippedUpdateVersion = strings.TrimSpace(loaded.SkippedUpdateVersion)
@@ -535,6 +551,9 @@ func (e *Engine) syncHUD() {
 func (e *Engine) Snapshot() Snapshot {
 	setupView := e.setupSyncSnapshot()
 	seq := e.StatusSeq()
+	pendingCrew := e.getPendingCrewConfirm()
+	lastSoloSkip, liveCloudPaused, livePauseReason := e.getCrewStatusFlags()
+	crewStats := e.crewCacheSummary()
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	var summoner *LocalSummoner
@@ -552,39 +571,45 @@ func (e *Engine) Snapshot() Snapshot {
 	}
 	logsCopy := append([]LogEntry(nil), e.logs...)
 	return Snapshot{
-		Version:            AppVersion,
-		PID:                os.Getpid(),
-		ServerURL:          e.cfg.ServerURL,
-		RoomCode:           e.cfg.RoomCode,
-		RoomName:           e.roomName,
-		HasPin:             e.hasPin,
-		PinSet:             strings.TrimSpace(e.cfg.Pin) != "",
-		CloudStatus:        e.cloudStatus,
-		CloudError:         e.cloudError,
-		IncludeAllTeams:    e.cfg.IncludeAllTeams,
-		LCUStatus:          e.lcuStatus,
-		LCUPort:            e.lcuPort,
-		LCUSource:          e.lcuSource,
-		IsElevated:         e.isElevated,
-		ProcessFound:       e.processFound,
-		ProcessPID:         e.processPID,
-		Phase:              e.phase,
-		WSConnected:        e.wsConnected,
-		LiveClientActive:   e.liveActive,
-		ProtocolRegistered: e.protoRegistered,
-		HUDVisible:         e.hudCtrl.IsVisible(),
-		Floors:             floors,
-		LiveTelemetry:      e.liveTelemetry,
-		LastIngest:         e.lastIngest,
-		LastIngestAt:       e.lastIngestAt,
-		LastIngestPushed:   e.lastIngestPushed,
-		PushedCount:        e.pushedCount,
-		Logs:               logsCopy,
-		StatusSeq:          seq,
-		Summoner:           summoner,
-		SetupSync:          setupSyncLabel(setupView, e.cfg.RoomCode, e.cloudStatus == "connected"),
-		ModeNotice:         e.modeNoticeLocked(),
-		Update:             e.upd.Snapshot(),
+		Version:                       AppVersion,
+		PID:                           os.Getpid(),
+		ServerURL:                     e.cfg.ServerURL,
+		RoomCode:                      e.cfg.RoomCode,
+		RoomName:                      e.roomName,
+		HasPin:                        e.hasPin,
+		PinSet:                        strings.TrimSpace(e.cfg.Pin) != "",
+		CloudStatus:                   e.cloudStatus,
+		CloudError:                    e.cloudError,
+		IncludeAllTeams:               e.cfg.IncludeAllTeams,
+		LCUStatus:                     e.lcuStatus,
+		LCUPort:                       e.lcuPort,
+		LCUSource:                     e.lcuSource,
+		IsElevated:                    e.isElevated,
+		ProcessFound:                  e.processFound,
+		ProcessPID:                    e.processPID,
+		Phase:                         e.phase,
+		WSConnected:                   e.wsConnected,
+		LiveClientActive:              e.liveActive,
+		ProtocolRegistered:            e.protoRegistered,
+		HUDVisible:                    e.hudCtrl.IsVisible(),
+		Floors:                        floors,
+		LiveTelemetry:                 e.liveTelemetry,
+		LastIngest:                    e.lastIngest,
+		LastIngestAt:                  e.lastIngestAt,
+		LastIngestPushed:              e.lastIngestPushed,
+		PushedCount:                   e.pushedCount,
+		Logs:                          logsCopy,
+		StatusSeq:                     seq,
+		Summoner:                      summoner,
+		SetupSync:                     setupSyncLabel(setupView, e.cfg.RoomCode, e.cloudStatus == "connected"),
+		ModeNotice:                    e.modeNoticeLocked(),
+		Update:                        e.upd.Snapshot(),
+		AutoRecordSolo:                e.cfg.AutoRecordSolo,
+		LiveTelemetryCloudPaused:      liveCloudPaused,
+		LiveTelemetryCloudPauseReason: livePauseReason,
+		PendingCrewConfirm:            pendingCrew,
+		LastSoloSkipNotice:            lastSoloSkip,
+		CrewStats:                     crewStats,
 	}
 }
 
@@ -763,16 +788,32 @@ func (e *Engine) ListRecentMatches(ctx context.Context) (*RecentMatchesResult, e
 		return nil, fmt.Errorf("读取客户端近期战绩失败: %v", err)
 	}
 
-	// Track which gameIds are already in tonight's ledger
+	// Track which gameIds are already in tonight's ledger (with exact roundId so "查看本局" selects directly)
 	dsnap := e.damage.Snapshot()
-	imported := make(map[string]bool, len(dsnap.History))
+	importedRoundID := make(map[string]string, len(dsnap.History))
 	for _, r := range dsnap.History {
 		if r.GameID != "" {
-			imported[r.GameID] = true
+			importedRoundID[r.GameID] = r.ID
 		}
 	}
 
 	rawGames := extractHistoryGames(hist)
+	allGameIDs := make([]string, 0, len(rawGames))
+	for _, rawG := range rawGames {
+		if gm, ok := rawG.(map[string]any); ok {
+			if gid := lcu.AsIDString(gm["gameId"]); gid != "" && gid != "0" {
+				allGameIDs = append(allGameIDs, gid)
+			}
+		}
+	}
+	// Warm L3 friends + L4 own 20-game co-play cache (concurrency=2) with bounded non-blocking wait
+	e.warmCoplayCache(ctx, client, allGameIDs, 1500*time.Millisecond)
+
+	e.mu.RLock()
+	localPUUID := e.localPUUID
+	localName := e.localGameName
+	e.mu.RUnlock()
+
 	matches := make([]RecentMatchSummary, 0, len(rawGames))
 	skippedOther := 0
 
@@ -809,6 +850,7 @@ func (e *Engine) ListRecentMatches(ctx context.Context) (*RecentMatchesResult, e
 			champName = e.champs.Lookup(champID)
 		}
 		createdStr := ""
+		createdAtMs := lcu.ExtractGameCreationMs(gm)
 		if rawDate, ok := gm["gameCreationDate"].(string); ok && strings.TrimSpace(rawDate) != "" {
 			if ts, pErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(rawDate)); pErr == nil {
 				createdStr = ts.Local().Format("01-02 15:04")
@@ -816,6 +858,38 @@ func (e *Engine) ListRecentMatches(ctx context.Context) (*RecentMatchesResult, e
 				createdStr = ts.Local().Format("01-02 15:04")
 			}
 		}
+
+		// Annotate crew badge directly from cached L1-L4 data (0 blocking!)
+		var crewLabel, crewKind string
+		var crewSize int
+		var crewNames []string
+		e.crew.mu.Lock()
+		rec := e.crew.coplayByGameID[gid]
+		e.crew.mu.Unlock()
+		if rec != nil {
+			evalPlayers := make([]cloud.MatchIngestPlayer, 0, len(rec.CoPlayers)+1)
+			evalPlayers = append(evalPlayers, cloud.MatchIngestPlayer{
+				PUUID:        localPUUID,
+				SummonerName: localName,
+			})
+			for _, cm := range rec.CoPlayers {
+				evalPlayers = append(evalPlayers, cloud.MatchIngestPlayer{
+					PUUID:        cm.PUUID,
+					SummonerName: cm.DisplayName,
+				})
+			}
+			ev := e.evaluateMatchCrew(ctx, nil, gid, createdAtMs, rec.IsCustom, evalPlayers, false)
+			crewLabel = ev.BadgeLabel
+			crewKind = ev.BadgeKind
+			crewSize = ev.CrewSize
+			if len(ev.CrewDisplay) > 0 {
+				crewNames = ev.CrewDisplay
+			} else if len(ev.SuspectedNames) > 0 {
+				crewNames = ev.SuspectedNames
+			}
+		}
+
+		impRID := importedRoundID[gid]
 		matches = append(matches, RecentMatchSummary{
 			GameID:          gid,
 			QueueID:         int(lcu.SafeInt64(gm["queueId"])),
@@ -830,7 +904,12 @@ func (e *Engine) ListRecentMatches(ctx context.Context) (*RecentMatchesResult, e
 			Damage:          dmg,
 			DurationSec:     int(lcu.SafeInt64(gm["gameDuration"])),
 			CreatedAt:       createdStr,
-			AlreadyImported: imported[gid],
+			AlreadyImported: impRID != "",
+			ImportedRoundID: impRID,
+			CrewLabel:       crewLabel,
+			CrewBadgeKind:   crewKind,
+			CrewSize:        crewSize,
+			CrewNames:       crewNames,
 		})
 	}
 
@@ -893,8 +972,11 @@ func (e *Engine) PullMatchByID(ctx context.Context, gameID string) (*cloud.Match
 	if len(p.Players) == 0 && p.MatchOutcome != "remake" {
 		return nil, fmt.Errorf("对局 %s 中没有可解析的玩家伤害数据", gid)
 	}
+	if rec := lcu.ExtractCoplayFromMatchDetail(detail, puuid, sid); rec != nil {
+		e.storeCoplayRecord(rec)
+	}
 	e.addLog("info", fmt.Sprintf("手动导入历史战绩：%s (gameId=%s · %d人)", p.QueueName, p.GameID, len(p.Players)))
-	e.deliverMatchIngestWithForce(ctx, p, true)
+	e.deliverMatchIngestFull(ctx, client, p, true, lcu.ExtractGameCreationMs(detail))
 	cp := p
 	return &cp, nil
 }
@@ -924,6 +1006,7 @@ func (e *Engine) PullLatestMatch(ctx context.Context) (*cloud.MatchIngestPayload
 	e.mu.RUnlock()
 
 	var payload *cloud.MatchIngestPayload
+	var createdAtMs int64
 
 	// 1. Check live EOG endpoints first (if user is currently on the post-game screen)
 	for _, ep := range []string{"/lol-end-of-game/v1/eog-stats-block", "/lol-end-of-game/v1/gameclient-eog-stats-block"} {
@@ -946,6 +1029,7 @@ func (e *Engine) PullLatestMatch(ctx context.Context) (*cloud.MatchIngestPayload
 			e.backfillAugments(ctx, client, &p)
 		}
 		payload = &p
+		createdAtMs = time.Now().UnixMilli()
 		break
 	}
 
@@ -978,6 +1062,10 @@ func (e *Engine) PullLatestMatch(ctx context.Context) (*cloud.MatchIngestPayload
 			if len(p.Players) == 0 && p.MatchOutcome != "remake" {
 				continue
 			}
+			if rec := lcu.ExtractCoplayFromMatchDetail(detail, puuid, sid); rec != nil {
+				e.storeCoplayRecord(rec)
+			}
+			createdAtMs = lcu.ExtractGameCreationMs(detail)
 			payload = &p
 			break
 		}
@@ -988,7 +1076,7 @@ func (e *Engine) PullLatestMatch(ctx context.Context) (*cloud.MatchIngestPayload
 	}
 
 	e.addLog("info", fmt.Sprintf("手动拉取客户端最近战绩：%s (gameId=%s · %d人)", payload.QueueName, payload.GameID, len(payload.Players)))
-	e.deliverMatchIngestWithForce(ctx, *payload, true)
+	e.deliverMatchIngestFull(ctx, client, *payload, true, createdAtMs)
 	cp := *payload
 	return &cp, nil
 }
@@ -1304,6 +1392,7 @@ func (e *Engine) resetLCUSessionState() {
 	e.championsHydrated = false
 	e.seenSeeded = false
 	e.mu.Unlock()
+	e.resetCrewState()
 }
 
 func (e *Engine) ensureSummonerHydrated(ctx context.Context, client *lcu.Client, seedHistory bool) {
@@ -1451,6 +1540,8 @@ func (e *Engine) handleCurrentSummonerEvent(ctx context.Context, client *lcu.Cli
 	curPhase := e.phase
 	e.mu.Unlock()
 	if accountSwitched {
+		e.resetCrewState()
+		e.damage.ClearLiveLobby()
 		e.syncHUD()
 	} else {
 		e.notifyUI()
@@ -1507,6 +1598,7 @@ func (e *Engine) seedSeenMatches(ctx context.Context, client *lcu.Client) bool {
 		return false
 	}
 	rawGames := extractHistoryGames(hist)
+	gameIDs := make([]string, 0, len(rawGames))
 	e.mu.Lock()
 	activeGID := e.lastActiveGameID
 	for _, g := range rawGames {
@@ -1514,11 +1606,20 @@ func (e *Engine) seedSeenMatches(ctx context.Context, client *lcu.Client) bool {
 		if !ok {
 			continue
 		}
-		if id := lcu.AsIDString(gm["gameId"]); id != "" && id != "0" && id != activeGID {
-			e.seenGameIDs[id] = true
+		if id := lcu.AsIDString(gm["gameId"]); id != "" && id != "0" {
+			gameIDs = append(gameIDs, id)
+			if id != activeGID {
+				e.seenGameIDs[id] = true
+			}
 		}
 	}
 	e.mu.Unlock()
+	// Kick off non-blocking L3 friends + L4 own 20-game low-concurrency (concurrency=2) background warmup
+	warmCtx, cancelWarm := context.WithTimeout(context.Background(), 45*time.Second)
+	go func() {
+		defer cancelWarm()
+		e.warmCoplayCache(warmCtx, client, gameIDs, 45*time.Second)
+	}()
 	return true
 }
 
@@ -1527,6 +1628,27 @@ func (e *Engine) handleWSEvent(ctx context.Context, client *lcu.Client, ev lcu.W
 	switch {
 	case uri == "/lol-lobby/v2/lobby" || strings.HasPrefix(uri, "/lol-lobby/v2/lobby/"):
 		if strings.EqualFold(ev.EventType, "Delete") {
+			if uri == "/lol-lobby/v2/lobby" {
+				e.mu.RLock()
+				curPhase := e.phase
+				e.mu.RUnlock()
+				if curPhase == "" && lastPhase != nil {
+					curPhase = *lastPhase
+				}
+				if curPhase == "" || curPhase == "None" || curPhase == "Lobby" {
+					e.mu.Lock()
+					e.lobbySkipLabel = ""
+					e.mu.Unlock()
+					e.clearLatestLobbyHandoff()
+					if e.damage.ClearLiveLobby() {
+						e.addLog("info", "已离开客户端游戏房间，名单已同步清空")
+					}
+					e.syncHUD()
+				}
+				return
+			}
+			// Sub-path Delete (e.g. /lol-lobby/v2/lobby/members/...) means a member left: re-read the lobby!
+			e.pollLobby(ctx, client)
 			return
 		}
 		if uri == "/lol-lobby/v2/lobby" {
@@ -1583,7 +1705,27 @@ func (e *Engine) pollLobby(ctx context.Context, client *lcu.Client) {
 	qCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
 	defer cancel()
 	var lobby map[string]any
-	if err := client.GetJSON(qCtx, "/lol-lobby/v2/lobby", &lobby); err != nil || len(lobby) == 0 {
+	err := client.GetJSON(qCtx, "/lol-lobby/v2/lobby", &lobby)
+	if err != nil {
+		var httpErr *lcu.HTTPError
+		if errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusNotFound {
+			e.mu.RLock()
+			curPhase := e.phase
+			e.mu.RUnlock()
+			if curPhase == "" || curPhase == "None" || curPhase == "Lobby" {
+				e.mu.Lock()
+				e.lobbySkipLabel = ""
+				e.mu.Unlock()
+				e.clearLatestLobbyHandoff()
+				if e.damage.ClearLiveLobby() {
+					e.addLog("info", "当前未在游戏房间内，已清空大厅名单")
+				}
+				e.syncHUD()
+			}
+		}
+		return
+	}
+	if len(lobby) == 0 {
 		return
 	}
 	e.captureLobby(ctx, client, lobby)
@@ -1675,6 +1817,7 @@ func (e *Engine) captureLobby(ctx context.Context, client *lcu.Client, lobby map
 		}
 	}
 
+	e.noteLobbyHandoff(snap)
 	if changed := e.damage.SyncLobbyMembers(snap); changed {
 		e.addLog("ok", fmt.Sprintf("已同步客户端大厅成员（共 %d 人）", len(snap.Members)))
 	}
@@ -1778,11 +1921,13 @@ func (e *Engine) onPhaseTransition(ctx context.Context, client *lcu.Client, phas
 
 	switch phase {
 	case "ReadyCheck":
+		e.latchLobbyForMatch(prev == "Lobby" || prev == "Matchmaking")
 		e.mu.Lock()
 		e.postGameSettled = false
 		e.mu.Unlock()
 	case "ChampSelect":
 		if prev != "ChampSelect" {
+			e.latchLobbyForMatch(prev == "Lobby" || prev == "Matchmaking" || prev == "ReadyCheck")
 			e.mu.Lock()
 			e.gameIDQueriedForMatch = false
 			e.postGameSettled = false
@@ -1796,6 +1941,7 @@ func (e *Engine) onPhaseTransition(ctx context.Context, client *lcu.Client, phas
 			}
 		}
 	case "GameStart", "InProgress", "Reconnect":
+		e.latchLobbyForMatch(false)
 		e.mu.Lock()
 		e.postGameSettled = false
 		e.mu.Unlock()
@@ -1828,6 +1974,9 @@ func (e *Engine) onPhaseTransition(ctx context.Context, client *lcu.Client, phas
 			}()
 		}
 	case "None", "Lobby", "Matchmaking":
+		if phase == "Matchmaking" {
+			e.latchLobbyForMatch(prev == "Lobby" || prev != "Matchmaking")
+		}
 		// Unconditionally clear stale cloud liveTelemetry (covers WaitingForStats -> Lobby too!)
 		if prev != phase || e.hasActiveLiveTelemetry() {
 			e.clearCloudLiveTelemetry(ctx, prev != phase && prev != "" && prev != "None" && prev != "Lobby" && prev != "Matchmaking")
@@ -1851,6 +2000,20 @@ func (e *Engine) onPhaseTransition(ctx context.Context, client *lcu.Client, phas
 			e.lastLobbyPoll = time.Now()
 		}
 		e.mu.Unlock()
+		if phase == "None" {
+			e.clearLatestLobbyHandoff()
+			e.clearActiveMatchCrewContext()
+			if e.damage.ClearLiveLobby() {
+				e.addLog("info", "客户端当前不在游戏房间内，已清空实时大厅名单")
+			}
+			e.syncHUD()
+		} else if phase == "Lobby" {
+			e.crew.mu.Lock()
+			e.crew.liveCloudPaused = false
+			e.crew.livePauseReason = ""
+			e.crew.soloLiveLoggedKey = ""
+			e.crew.mu.Unlock()
+		}
 		if shouldPollLobby {
 			e.pollLobby(ctx, client)
 		}
@@ -1885,10 +2048,12 @@ func (e *Engine) captureGameIDFromSession(sess map[string]any) {
 		return
 	}
 	e.noteSessionMode(sess)
+	e.noteSessionParty(sess)
 	gid := lcu.AsIDString(gd["gameId"])
 	if gid == "" || gid == "0" {
 		return
 	}
+	e.bindHandoffGameID(gid)
 	e.mu.Lock()
 	e.lastActiveGameID = gid
 	if !e.seenGameIDs[gid] && !e.capturedGameIDs[gid] {
@@ -2027,10 +2192,16 @@ func (e *Engine) captureChampSelect(ctx context.Context, client *lcu.Client, ses
 	e.mu.Lock()
 	e.liveTelemetry = &tel
 	e.mu.Unlock()
+	suppressed, pauseReason := e.shouldSuppressCloudLiveTelemetry(players)
+	e.crew.mu.Lock()
+	e.crew.liveCloudPaused = suppressed
+	e.crew.livePauseReason = pauseReason
+	e.crew.mu.Unlock()
 	e.syncHUD()
 
 	// Push lightweight ChampSelect floor preview asynchronously so WS loop never blocks
-	if cloudReady && protocol.IsValidRoomCode(code) {
+	// (paused during solo games when bound to a shared friend room — shown on local HUD only!)
+	if !suppressed && cloudReady && protocol.IsValidRoomCode(code) {
 		go func(payload cloud.LiveTelemetryPayload) {
 			pCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 			defer cancel()
@@ -2091,9 +2262,25 @@ func (e *Engine) applyLiveClientData(ctx context.Context, data *liveclient.AllGa
 	}
 	e.liveTelemetry = &telCopy
 	e.mu.Unlock()
+	suppressed, pauseReason := e.shouldSuppressCloudLiveTelemetry(tel.Players)
+	logSoloPause := false
+	e.crew.mu.Lock()
+	e.crew.liveCloudPaused = suppressed
+	e.crew.livePauseReason = pauseReason
+	if suppressed && cloudReady && protocol.IsValidRoomCode(code) {
+		key := fmt.Sprintf("%s:%d", e.getLastActiveGameID(), len(tel.Players))
+		if e.crew.soloLiveLoggedKey != key {
+			e.crew.soloLiveLoggedKey = key
+			logSoloPause = true
+		}
+	}
+	e.crew.mu.Unlock()
+	if logSoloPause {
+		e.addLog("info", "检测到当前为纯单排路人局：已暂停向云端房间推送局内状态（仅本机 HUD 显示）")
+	}
 	e.syncHUD()
 
-	if cloudReady && protocol.IsValidRoomCode(code) {
+	if !suppressed && cloudReady && protocol.IsValidRoomCode(code) {
 		pCtx, pCancel := context.WithTimeout(ctx, 3*time.Second)
 		if err := e.cloudClient.PushLiveTelemetry(pCtx, srv, code, pin, tel); err != nil {
 			e.handleTelemetryPushError(err)
@@ -2205,6 +2392,7 @@ func (e *Engine) hasActiveLiveTelemetry() bool {
 func (e *Engine) clearCloudLiveTelemetry(ctx context.Context, forcePush bool) {
 	e.mu.Lock()
 	hadLive := e.liveTelemetry != nil || e.cloudTelemetryActive
+	wasCloudActive := e.cloudTelemetryActive
 	e.liveTelemetry = nil
 	e.cloudTelemetryActive = false
 	srv := e.cfg.ServerURL
@@ -2212,7 +2400,18 @@ func (e *Engine) clearCloudLiveTelemetry(ctx context.Context, forcePush bool) {
 	pin := e.cfg.Pin
 	cloudReady := e.cloudStatus == "connected" && e.telemetryPausedReason == ""
 	e.mu.Unlock()
+
+	e.crew.mu.Lock()
+	livePaused := e.crew.liveCloudPaused
+	e.crew.mu.Unlock()
+
 	e.syncHUD()
+
+	// If solo-queue guard suppressed pushing LiveTelemetry to cloud and we never pushed Active=true,
+	// do NOT send Active=false (which would wipe friends' live game banner on a shared cloud room!).
+	if livePaused && !wasCloudActive {
+		return
+	}
 
 	if (hadLive || forcePush) && cloudReady && protocol.IsValidRoomCode(code) {
 		cCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -2389,8 +2588,11 @@ func (e *Engine) deliverNormalizedMatchDetail(ctx context.Context, client *lcu.C
 	includeAll := e.cfg.IncludeAllTeams || e.damage.Mode() == damage.ModeCustom10
 	e.mu.RUnlock()
 
+	if rec := lcu.ExtractCoplayFromMatchDetail(detail, puuid, sid); rec != nil {
+		e.storeCoplayRecord(rec)
+	}
 	payload := lcu.NormalizeMatchDetail(detail, puuid, sid, floors, e.champs, includeAll)
-	e.deliverMatchIngest(ctx, payload)
+	e.deliverMatchIngestFull(ctx, client, payload, false, lcu.ExtractGameCreationMs(detail))
 }
 
 func (e *Engine) backfillAugments(ctx context.Context, client *lcu.Client, payload *cloud.MatchIngestPayload) {
@@ -2523,7 +2725,7 @@ func (e *Engine) processEogPayload(ctx context.Context, client *lcu.Client, eog 
 		e.backfillAugments(ctx, client, &payload)
 	}
 
-	e.deliverMatchIngest(ctx, payload)
+	e.deliverMatchIngestFull(ctx, client, payload, false, time.Now().UnixMilli())
 	return true
 }
 
@@ -2548,10 +2750,70 @@ func (e *Engine) isGameCaptured(gameID string) bool {
 }
 
 func (e *Engine) deliverMatchIngest(ctx context.Context, payload cloud.MatchIngestPayload) {
-	e.deliverMatchIngestWithForce(ctx, payload, false)
+	e.deliverMatchIngestFull(ctx, nil, payload, false, time.Now().UnixMilli())
 }
 
 func (e *Engine) deliverMatchIngestWithForce(ctx context.Context, payload cloud.MatchIngestPayload, allowAlreadySeen bool) {
+	e.deliverMatchIngestFull(ctx, nil, payload, allowAlreadySeen, time.Now().UnixMilli())
+}
+
+func (e *Engine) recordCoplayFromIngest(payload cloud.MatchIngestPayload, createdAtMs int64) {
+	if payload.GameID == "" || len(payload.Players) < 2 {
+		return
+	}
+	e.mu.RLock()
+	localPUUID := lcu.CleanPUUID(e.localPUUID)
+	localName := normCrewName(e.localGameName)
+	e.mu.RUnlock()
+	if localPUUID == "" && localName == "" {
+		return
+	}
+	if createdAtMs <= 0 {
+		createdAtMs = time.Now().UnixMilli()
+	}
+	coPlayers := make([]lcu.CoplayMember, 0, len(payload.Players))
+	for _, p := range payload.Players {
+		pu := lcu.CleanPUUID(p.PUUID)
+		dn := displayShortName(p.SummonerName)
+		nk := normCrewName(p.SummonerName)
+		if (localPUUID != "" && pu == localPUUID) || (localName != "" && nk == localName) {
+			continue
+		}
+		if pu == "" && nk == "" {
+			continue
+		}
+		coPlayers = append(coPlayers, lcu.CoplayMember{
+			PUUID:       pu,
+			DisplayName: dn,
+			NormName:    nk,
+		})
+	}
+	rec := &lcu.MatchCoplayRecord{
+		GameID:      payload.GameID,
+		IsCustom:    payload.MatchOutcome == "custom",
+		CreatedAtMs: createdAtMs,
+		CoPlayers:   coPlayers,
+	}
+	e.storeCoplayRecord(rec)
+	e.crew.mu.Lock()
+	e.crew.initLocked()
+	alreadyInOrd := false
+	for _, gid := range e.crew.recentGameOrder {
+		if gid == payload.GameID {
+			alreadyInOrd = true
+			break
+		}
+	}
+	if !alreadyInOrd {
+		e.crew.recentGameOrder = append([]string{payload.GameID}, e.crew.recentGameOrder...)
+		if len(e.crew.recentGameOrder) > 20 {
+			e.crew.recentGameOrder = e.crew.recentGameOrder[:20]
+		}
+	}
+	e.crew.mu.Unlock()
+}
+
+func (e *Engine) deliverMatchIngestFull(ctx context.Context, client *lcu.Client, payload cloud.MatchIngestPayload, allowAlreadySeen bool, createdAtMs int64) {
 	if len(payload.Players) == 0 && payload.MatchOutcome != "remake" {
 		return
 	}
@@ -2568,18 +2830,103 @@ func (e *Engine) deliverMatchIngestWithForce(ctx context.Context, payload cloud.
 	payloadCopy := payload
 	e.mu.Lock()
 	e.liveTelemetry = nil
-	e.lastIngest = &payloadCopy
-	e.lastIngestAt = time.Now().Format("15:04:05")
-	e.lastIngestPushed = false
 	e.postGameSettled = true
 	srv := e.cfg.ServerURL
 	code := e.cfg.RoomCode
 	pin := e.cfg.Pin
+	autoSolo := e.cfg.AutoRecordSolo
+	localPUUID := lcu.CleanPUUID(e.localPUUID)
+	if client == nil {
+		client = e.lcuClient
+	}
 	e.mu.Unlock()
 	e.syncHUD()
 
-	// Always settle into the local authoritative damage-match engine (including Remake void handling)
-	if rr, dErr := e.damage.ApplyMatchIngest(payloadCopy); dErr == nil && rr != nil {
+	// Remember finished game in L4 co-play cache so back-to-back games immediately see each other
+	if payloadCopy.MatchOutcome != "remake" && !allowAlreadySeen {
+		e.recordCoplayFromIngest(payloadCopy, createdAtMs)
+	}
+
+	var ingestOpts damage.IngestOptions
+	isManualImport := allowAlreadySeen
+	if isManualImport {
+		ingestOpts.Historical = true
+		ingestOpts.KeepLiveRoster = true
+	}
+
+	// Run 4-level crew detection whenever we know the logged-in local account and this isn't a remake
+	if payloadCopy.MatchOutcome != "remake" && localPUUID != "" {
+		ds := e.damage.Snapshot()
+		isManualRoster := ds.RosterSource == "manual" && !ds.Placeholder && len(ds.Players) >= 2
+		eval := e.evaluateMatchCrew(ctx, client, payloadCopy.GameID, createdAtMs, payloadCopy.MatchOutcome == "custom", payloadCopy.Players, !isManualImport)
+
+		if isManualImport {
+			// Manual import from "导入近期战绩" / "拉取最近战绩": 0 blocking!
+			// If confirmed crew >= 2, strip random strangers into ExcludedPlayers (1-click restorable);
+			// if solo/suspected, keep all players active so user can inspect/replay the imported match freely.
+			ingestOpts.CrewSummary = eval.BadgeLabel
+			ingestOpts.CrewSource = eval.Source
+			if eval.Kind == CrewVerdictConfirmed || eval.Kind == CrewVerdictCustom {
+				ingestOpts.CrewPUUIDs = eval.CrewPUUIDs
+				ingestOpts.CrewNames = eval.CrewNames
+			}
+		} else {
+			switch eval.Kind {
+			case CrewVerdictSolo:
+				if !autoSolo && !isManualRoster {
+					// Pure solo random queue: intercept local ledger settlement AND cloud push!
+					e.crew.mu.Lock()
+					e.crew.lastSoloSkip = fmt.Sprintf("刚才的%s判定为%s，已自动拦截未计入今晚总榜与云端房间（如需查看可点「导入近期战绩」）", payloadCopy.QueueName, eval.BadgeLabel)
+					e.crew.mu.Unlock()
+					e.addLog("info", fmt.Sprintf("单排防污染门禁已拦截本局 (%s · %s)：不计入总榜也不推云端", payloadCopy.GameID, eval.Reason))
+					e.syncHUD()
+					return
+				}
+				if autoSolo {
+					ingestOpts.CrewSummary = "单排(已开启自动记账)"
+					ingestOpts.CrewSource = "solo_override"
+				}
+			case CrewVerdictSuspected:
+				if !autoSolo && !isManualRoster {
+					// Single non-friend met 2 games in a row within <= 2h: non-blocking top confirm bar!
+					e.crew.mu.Lock()
+					e.crew.pendingConfirm = &PendingCrewConfirmation{
+						GameID:         payloadCopy.GameID,
+						QueueName:      payloadCopy.QueueName,
+						SuspectedNames: append([]string(nil), eval.SuspectedNames...),
+						Reason:         eval.Reason,
+						CreatedAt:      time.Now().Format("15:04"),
+						PlayerCount:    len(payloadCopy.Players),
+						payload:        payloadCopy,
+						crewEval:       eval,
+					}
+					e.crew.mu.Unlock()
+					e.addLog("warn", fmt.Sprintf("检测到疑似车友（%s · 连同 2 场）：等待顶部确认条确认后再入账", strings.Join(eval.SuspectedNames, "、")))
+					e.syncHUD()
+					return
+				}
+			case CrewVerdictConfirmed, CrewVerdictCustom:
+				if !isManualRoster {
+					ingestOpts.CrewPUUIDs = eval.CrewPUUIDs
+					ingestOpts.CrewNames = eval.CrewNames
+				}
+				ingestOpts.CrewSummary = eval.BadgeLabel
+				ingestOpts.CrewSource = eval.Source
+				e.crew.mu.Lock()
+				e.crew.lastSoloSkip = ""
+				e.crew.mu.Unlock()
+			}
+		}
+	}
+
+	e.mu.Lock()
+	e.lastIngest = &payloadCopy
+	e.lastIngestAt = time.Now().Format("15:04:05")
+	e.lastIngestPushed = false
+	e.mu.Unlock()
+
+	// Settle into the local authoritative damage-match engine (including Remake void handling)
+	if rr, dErr := e.damage.ApplyMatchIngestWithOptions(payloadCopy, ingestOpts); dErr == nil && rr != nil {
 		if rr.IsRemake {
 			e.addLog("warn", "检测到客户端提前重开，已自动作废本局（不计场次与胜场，个人系数原样保留）")
 		} else {

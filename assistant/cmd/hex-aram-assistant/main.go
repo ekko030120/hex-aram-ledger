@@ -698,6 +698,99 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 		eng.RefreshHUD()
 		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
 	})
+	mux.HandleFunc("/api/damage/round/delete", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		var body struct {
+			RoundID string `json:"roundId"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无效的请求体"})
+			return
+		}
+		if _, err := eng.Damage().DeleteRound(body.RoundID); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		eng.RefreshHUD()
+		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
+	})
+	mux.HandleFunc("/api/damage/round/restore-player", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		var body struct {
+			RoundID  string `json:"roundId"`
+			PlayerID string `json:"playerId"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无效的请求体"})
+			return
+		}
+		if _, err := eng.Damage().RestorePlayerToRound(body.RoundID, body.PlayerID); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		eng.RefreshHUD()
+		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
+	})
+	mux.HandleFunc("/api/damage/round/hook/add", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		var body struct {
+			RoundID           string `json:"roundId"`
+			PlayerAID         string `json:"playerAId"`
+			PlayerBID         string `json:"playerBId"`
+			RatioA            int    `json:"ratioA"`
+			RatioB            int    `json:"ratioB"`
+			UsePersonalFactor bool   `json:"usePersonalFactor"`
+			SingleRound       bool   `json:"singleRound"`
+			Note              string `json:"note"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无效的请求体"})
+			return
+		}
+		if _, err := eng.Damage().AddRoundHook(body.RoundID, body.PlayerAID, body.PlayerBID, body.RatioA, body.RatioB, body.UsePersonalFactor, body.SingleRound, body.Note); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		eng.RefreshHUD()
+		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
+	})
+	mux.HandleFunc("/api/damage/round/hook/delete", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		var body struct {
+			RoundID string `json:"roundId"`
+			HookID  string `json:"hookId"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无效的请求体"})
+			return
+		}
+		if _, err := eng.Damage().DeleteRoundHook(body.RoundID, body.HookID); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		eng.RefreshHUD()
+		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
+	})
+	mux.HandleFunc("/api/damage/overnight/continue", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		eng.Damage().ContinueOvernightLedger()
+		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
+	})
 	mux.HandleFunc("/api/damage/select-round", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
@@ -1054,6 +1147,61 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 			go eng.Updater().TryAutoInstallIfIdle()
 		}
 		writeJSON(w, http.StatusOK, snap)
+	})
+
+	// --- Smart Crew Detection & Solo-Queue Guard APIs ---
+	mux.HandleFunc("/api/prefs/solo-guard", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		var body struct {
+			AutoRecordSolo bool `json:"autoRecordSolo"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 8<<10)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无效的请求体"})
+			return
+		}
+		eng.SetAutoRecordSolo(body.AutoRecordSolo)
+		writeJSON(w, http.StatusOK, eng.Snapshot())
+	})
+	mux.HandleFunc("/api/crew/confirm", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		var body struct {
+			GameID string `json:"gameId"`
+			Action string `json:"action"` // "accept" or "ignore"
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无效的请求体"})
+			return
+		}
+		act := strings.ToLower(strings.TrimSpace(body.Action))
+		if act != "accept" && act != "ignore" {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "action 必须为 accept 或 ignore"})
+			return
+		}
+		cCtx, cCancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cCancel()
+		if _, err := eng.ResolvePendingCrewConfirm(cCtx, body.GameID, act == "accept"); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":     true,
+			"status": eng.Snapshot(),
+			"damage": eng.Damage().Snapshot(),
+		})
+	})
+	mux.HandleFunc("/api/crew/dismiss-solo-notice", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		eng.DismissSoloSkipNotice()
+		writeJSON(w, http.StatusOK, eng.Snapshot())
 	})
 
 	return withLocalSecurityGuard(mux, actualPort)

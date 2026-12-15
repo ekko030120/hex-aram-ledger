@@ -457,3 +457,118 @@ func TestAppendQueryParamAndActiveUISubscriberTracking(t *testing.T) {
 		t.Fatal("expected HasActiveUI false after subscriber disconnects")
 	}
 }
+
+func TestTab1RoundOpsOvernightAndCrewGuardHTTPAPIs(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	dir := t.TempDir()
+	eng := engine.New(engine.Options{ConfigDir: dir})
+	h := buildHandler(ctx, eng, 24680, cancel)
+
+	post := func(path, body string, origin string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:24680"+path, strings.NewReader(body))
+		req.Host = "127.0.0.1:24680"
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 1. CSRF check on new endpoints
+	if rec := post("/api/prefs/solo-guard", `{"autoRecordSolo":true}`, "https://evil.example"); rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 cross-origin on /api/prefs/solo-guard, got %d", rec.Code)
+	}
+	if rec := post("/api/damage/round/delete", `{"roundId":"r1"}`, "https://evil.example"); rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 cross-origin on /api/damage/round/delete, got %d", rec.Code)
+	}
+
+	// 2. Toggle solo-guard preference
+	rec := post("/api/prefs/solo-guard", `{"autoRecordSolo":true}`, "http://127.0.0.1:24680")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"autoRecordSolo":true`) {
+		t.Fatalf("solo-guard toggle failed: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = post("/api/prefs/solo-guard", `{"autoRecordSolo":false}`, "http://127.0.0.1:24680")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"autoRecordSolo":false`) {
+		t.Fatalf("solo-guard revert failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 3. Seed a round, add in-place Tab 1 hook, delete hook, exclude & restore player, then delete round
+	rec = post("/api/damage/settle", `{"mode":"solo","players":[{"playerId":"slot_1","rawDamage":50000},{"playerId":"slot_2","rawDamage":42000},{"playerId":"slot_3","rawDamage":30000},{"playerId":"slot_4","rawDamage":25000},{"playerId":"slot_5","rawDamage":88000}]}`, "http://127.0.0.1:24680")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("settle failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var snap damage.StateSnapshot
+	_ = json.Unmarshal(rec.Body.Bytes(), &snap)
+	roundID := snap.ActiveRound.ID
+
+	// Add in-place round hook
+	rec = post("/api/damage/round/hook/add", fmt.Sprintf(`{"roundId":%q,"playerAId":"slot_1","playerBId":"slot_2","ratioA":100,"ratioB":150,"usePersonalFactor":false,"singleRound":true,"note":"补挂单挑"}`, roundID), "http://127.0.0.1:24680")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("round/hook/add failed: %d %s", rec.Code, rec.Body.String())
+	}
+	snap = damage.StateSnapshot{}
+	_ = json.Unmarshal(rec.Body.Bytes(), &snap)
+	if len(snap.ActiveRound.HookResults) != 1 || snap.ActiveRound.HookResults[0].WinnerID != "slot_2" {
+		t.Fatalf("unexpected in-place hook result: %+v", snap.ActiveRound.HookResults)
+	}
+	rHookID := snap.ActiveRound.HookResults[0].HookID
+
+	// Delete in-place round hook
+	rec = post("/api/damage/round/hook/delete", fmt.Sprintf(`{"roundId":%q,"hookId":%q}`, roundID, rHookID), "http://127.0.0.1:24680")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("round/hook/delete failed: %d %s", rec.Code, rec.Body.String())
+	}
+	snap = damage.StateSnapshot{}
+	_ = json.Unmarshal(rec.Body.Bytes(), &snap)
+	if len(snap.ActiveRound.HookResults) != 0 {
+		t.Fatalf("expected hook deleted, got %+v", snap.ActiveRound.HookResults)
+	}
+
+	// Exclude slot_5 from round -> verify ExcludedPlayers -> restore via /api/damage/round/restore-player
+	rec = post("/api/damage/player/exclude", fmt.Sprintf(`{"playerId":"slot_5","excluded":true,"recomputeRoundId":%q}`, roundID), "http://127.0.0.1:24680")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("exclude failed: %d %s", rec.Code, rec.Body.String())
+	}
+	snap = damage.StateSnapshot{}
+	_ = json.Unmarshal(rec.Body.Bytes(), &snap)
+	if len(snap.ActiveRound.ExcludedPlayers) != 1 || snap.ActiveRound.ExcludedPlayers[0].RawDamage != 88000 {
+		t.Fatalf("expected slot_5 in ExcludedPlayers with 88000 dmg, got %+v", snap.ActiveRound.ExcludedPlayers)
+	}
+	rec = post("/api/damage/round/restore-player", fmt.Sprintf(`{"roundId":%q,"playerId":"slot_5"}`, roundID), "http://127.0.0.1:24680")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("restore-player failed: %d %s", rec.Code, rec.Body.String())
+	}
+	snap = damage.StateSnapshot{}
+	_ = json.Unmarshal(rec.Body.Bytes(), &snap)
+	if len(snap.ActiveRound.ExcludedPlayers) != 0 || len(snap.ActiveRound.SoloRanking) != 5 || snap.ActiveRound.SoloRanking[0].Player.RawDamage != 88000 {
+		t.Fatalf("expected slot_5 restored to round, got excluded=%d solo=%+v", len(snap.ActiveRound.ExcludedPlayers), snap.ActiveRound.SoloRanking)
+	}
+
+	// Overnight continue & crew confirm error handling & dismiss solo notice
+	if rec := post("/api/damage/overnight/continue", `{}`, "http://127.0.0.1:24680"); rec.Code != http.StatusOK {
+		t.Fatalf("overnight/continue failed: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := post("/api/crew/confirm", `{"gameId":"G1","action":"bad"}`, "http://127.0.0.1:24680"); rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid crew confirm action, got %d", rec.Code)
+	}
+	if rec := post("/api/crew/confirm", `{"gameId":"G1","action":"accept"}`, "http://127.0.0.1:24680"); rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 when no pending confirm exists, got %d", rec.Code)
+	}
+	if rec := post("/api/crew/dismiss-solo-notice", `{}`, "http://127.0.0.1:24680"); rec.Code != http.StatusOK {
+		t.Fatalf("dismiss-solo-notice failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Delete the round cleanly
+	rec = post("/api/damage/round/delete", fmt.Sprintf(`{"roundId":%q}`, roundID), "http://127.0.0.1:24680")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("round/delete failed: %d %s", rec.Code, rec.Body.String())
+	}
+	snap = damage.StateSnapshot{}
+	_ = json.Unmarshal(rec.Body.Bytes(), &snap)
+	if len(snap.History) != 0 || snap.ActiveRound != nil {
+		t.Fatalf("expected history cleared after deleting sole round, got hist=%d", len(snap.History))
+	}
+}

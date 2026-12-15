@@ -181,12 +181,19 @@ func ModeLabel(m damage.Mode) string {
 }
 
 // BuildAssistantSetup converts the current authoritative damage state into the cloud mirror payload.
-// Demo showcase data and the untouched "1号玩家..5号玩家" waiting slots are never mirrored
-// (Active=false), so friends' phones only ever see real setups.
+// Demo showcase data, the untouched "1号玩家..5号玩家" waiting slots, and a 0- or 1-person LCU solo lobby
+// are never mirrored (Active=false), so friends' shared cloud rooms are never overwritten when you sit alone.
 func (e *Engine) BuildAssistantSetup() cloud.AssistantSetupPayload {
 	ds := e.damage.Snapshot()
+	activeCount := 0
+	for _, p := range ds.Players {
+		if !p.Excluded {
+			activeCount++
+		}
+	}
+	isSoloOrEmptyLCU := ds.RosterSource == "lcu" && activeCount < 2
 	out := cloud.AssistantSetupPayload{
-		Active:       !ds.IsDemo && !ds.Placeholder && len(ds.Players) > 0,
+		Active:       !ds.IsDemo && !ds.Placeholder && len(ds.Players) > 0 && !isSoloOrEmptyLCU,
 		Mode:         string(ds.Mode),
 		ModeLabel:    ModeLabel(ds.Mode),
 		Formula:      ds.ModeFormula,
@@ -293,6 +300,18 @@ func (e *Engine) pushAssistantSetup(ctx context.Context, force bool) {
 	sender := e.localGameName
 	e.mu.RUnlock()
 	if !ready || !protocol.IsValidRoomCode(code) {
+		return
+	}
+	ds := e.damage.Snapshot()
+	activeCount := 0
+	for _, p := range ds.Players {
+		if !p.Excluded {
+			activeCount++
+		}
+	}
+	// Never let a 0- or 1-person LCU solo/empty lobby overwrite or wipe an existing multiplayer setup
+	// in a shared friend cloud room.
+	if ds.RosterSource == "lcu" && activeCount < 2 {
 		return
 	}
 	setup := e.BuildAssistantSetup()
@@ -433,10 +452,18 @@ func annotateIngestWithRoundAndRoster(payload *cloud.MatchIngestPayload, rr *dam
 	slots := make([]slot, 0, 10)
 	addSlot := func(sp damage.SettledPlayer, grp string, mult int) {
 		rp := rosterByID[sp.PlayerID]
+		pu := sp.PUUID
+		if pu == "" {
+			pu = rp.PUUID
+		}
+		gn := sp.GameName
+		if gn == "" {
+			gn = rp.GameName
+		}
 		slots = append(slots, slot{
 			sp:       sp,
-			puuid:    rp.PUUID,
-			gameName: rp.GameName,
+			puuid:    pu,
+			gameName: gn,
 			group:    grp,
 			mult:     mult,
 		})
