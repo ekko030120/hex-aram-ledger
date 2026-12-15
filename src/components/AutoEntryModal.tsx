@@ -31,7 +31,11 @@ import {
   parseScoreboardOcrText,
   saveSummonerBindings,
 } from '../ocr/scoreboardParser';
-import { assistantGroupLabel, formatFactorPct } from '../sync/assistantSetup';
+import {
+  assistantGroupLabel,
+  formatFactorPct,
+  isPlaceholderSeatName,
+} from '../sync/assistantSetup';
 import {
   DetectedAugmentViolation,
   MappedPlayerImportRow,
@@ -64,6 +68,7 @@ interface AutoEntryModalProps {
     matchOutcome: MatchOutcome | null;
     autoFlagBannedAugments: boolean;
     consumedIngestId?: string;
+    renamePlaceholders?: boolean;
   }) => void;
 }
 
@@ -147,6 +152,7 @@ export const AutoEntryModal: React.FC<AutoEntryModalProps> = ({
   // Shared parsed mapping state
   const [matchOutcome, setMatchOutcome] = useState<MatchOutcome | null>(null);
   const [mappings, setMappings] = useState<MappedPlayerImportRow[]>([]);
+  const [renamePlaceholders, setRenamePlaceholders] = useState(true);
   const [bannedAugments, setBannedAugments] = useState<
     DetectedAugmentViolation[]
   >([]);
@@ -1275,6 +1281,32 @@ export const AutoEntryModal: React.FC<AutoEntryModalProps> = ({
                 </table>
               </div>
 
+              {(() => {
+                const roomById = new Map(roomPlayers.map((p) => [p.id, p]));
+                const placeholderRenameCount = mappings.filter((row) => {
+                  if (!row.targetPlayerId) return false;
+                  const target = roomById.get(row.targetPlayerId);
+                  if (!target || !isPlaceholderSeatName(target.name)) return false;
+                  const clean = (row.displayName || row.sourceName.split('#')[0]).trim();
+                  return Boolean(clean) && !isPlaceholderSeatName(clean);
+                }).length;
+                if (placeholderRenameCount === 0) return null;
+                return (
+                  <label className="flex items-center gap-2 px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-400/35 text-emerald-100 text-[11px] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={renamePlaceholders}
+                      onChange={(e) => setRenamePlaceholders(e.target.checked)}
+                      className="accent-emerald-400"
+                    />
+                    <span>
+                      自动把默认占位席位名（如 1楼·大飞）替换为本次真实召唤师昵称（共{' '}
+                      <strong>{placeholderRenameCount}</strong> 席，方便后续每局自动匹配）
+                    </span>
+                  </label>
+                );
+              })()}
+
               <div className="flex items-center justify-end gap-2 pt-2 border-t border-white/[0.08]">
                 <button
                   type="button"
@@ -1299,6 +1331,7 @@ export const AutoEntryModal: React.FC<AutoEntryModalProps> = ({
                       matchOutcome,
                       autoFlagBannedAugments: autoFlagBanned,
                       consumedIngestId: activeIngestId,
+                      renamePlaceholders,
                     });
                     setMappings([]);
                     setBannedAugments([]);

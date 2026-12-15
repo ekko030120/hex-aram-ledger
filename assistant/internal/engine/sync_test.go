@@ -405,3 +405,69 @@ func TestListRecentMatchesPullMatchByIDAndAccountSwitchReset(t *testing.T) {
 		t.Fatalf("account switch left stale summoner/ingest state: %+v", snapAfter)
 	}
 }
+
+func TestRepushLastIngestSendsForceRepushWithRecomputedMode(t *testing.T) {
+	var mu sync.Mutex
+	var received []cloud.MatchIngestPayload
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/api/rooms/REPU11/ingest" {
+			var p cloud.MatchIngestPayload
+			_ = json.NewDecoder(r.Body).Decode(&p)
+			mu.Lock()
+			received = append(received, p)
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"duplicate":false,"ingest":{"id":"ing_1"}}`))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	eng := New(Options{ConfigDir: t.TempDir()})
+	eng.mu.Lock()
+	eng.cfg.ServerURL = srv.URL
+	eng.cfg.RoomCode = "REPU11"
+	eng.cloudStatus = "connected"
+	eng.mu.Unlock()
+
+	// Initial auto-ingest settled as 2+2+1 (ForceRepush=false)
+	payload := cloud.MatchIngestPayload{
+		Source:       "lcu",
+		GameID:       "G_REPU_1",
+		QueueName:    "海克斯大乱斗",
+		MatchOutcome: "win",
+		Players: []cloud.MatchIngestPlayer{
+			{PUUID: "p1", SummonerName: "一#1", Damage: 50000},
+			{PUUID: "p2", SummonerName: "二#2", Damage: 40000},
+			{PUUID: "p3", SummonerName: "三#3", Damage: 35000},
+			{PUUID: "p4", SummonerName: "四#4", Damage: 25000},
+			{PUUID: "p5", SummonerName: "五#5", Damage: 20000},
+		},
+	}
+	eng.deliverMatchIngest(context.Background(), payload)
+
+	// Recompute round to solo, then click RepushLastIngest -> must send ForceRepush=true & AssistantMode="solo"
+	rr := eng.Damage().RoundByGameID("G_REPU_1")
+	if rr == nil {
+		t.Fatal("expected RoundByGameID to find G_REPU_1")
+	}
+	if _, err := eng.Damage().RecomputeRound(rr.ID, damage.ModeSolo, true, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.RepushLastIngest(context.Background()); err != nil {
+		t.Fatalf("RepushLastIngest failed: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(received) != 2 {
+		t.Fatalf("expected 2 ingest pushes, got %d", len(received))
+	}
+	if received[0].ForceRepush || received[0].AssistantMode != "2+2+1" {
+		t.Fatalf("first auto-push unexpected: force=%v mode=%s", received[0].ForceRepush, received[0].AssistantMode)
+	}
+	if !received[1].ForceRepush || received[1].AssistantMode != "solo" || received[1].AssistantModeLabel != "个人赛" {
+		t.Fatalf("second RepushLastIngest must set ForceRepush=true & mode=solo, got %+v", received[1])
+	}
+}

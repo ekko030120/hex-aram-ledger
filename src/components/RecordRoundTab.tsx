@@ -80,7 +80,10 @@ import {
   assistantMetric,
   assistantModeToMainMode,
   assistantSetupSignature,
+  computePlaceholderRenamesFromSetup,
+  isPlaceholderSeatName,
   isPristineDraftStats,
+  matchAssistantHooksToRoomPlayers,
 } from '../sync/assistantSetup';
 import { AmountBadge } from './AmountBadge';
 import { AssistantSetupStrip } from './AssistantSetupStrip';
@@ -418,8 +421,10 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
     new Set(pendingIngests.map((i) => i.id))
   );
   const [importFeedback, setImportFeedback] = useState<string | null>(null);
+  const [pendingConsumeIngestId, setPendingConsumeIngestId] = useState<string | null>(null);
   const [assistantAlignNote, setAssistantAlignNote] = useState<string | null>(null);
   const [zeroSaveArmed, setZeroSaveArmed] = useState(false);
+  const hooksSectionRef = useRef<HTMLDivElement | null>(null);
 
   // Follow the desktop assistant: when the host switches 2+2+1 / 2+2 / 个人赛 / 十人 or redraws
   // groups, re-arrange a still-empty draft the same way (never touches typed numbers).
@@ -449,18 +454,104 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
 
   const handleAlignWithAssistant = () => {
     if (!assistantSetup || isReadOnlyView) return;
+    const bindings = loadSavedSummonerBindings();
+    // 1. If web room still uses factory placeholder seat names (e.g. 1楼·大飞..5楼·小天), sync them to real summoner names
+    const renames = onRenamePlayer
+      ? computePlaceholderRenamesFromSetup(assistantSetup, room.players)
+      : [];
+    const renameMap = new Map<string, string>();
+    for (const r of renames) {
+      onRenamePlayer?.(r.playerId, r.newName);
+      renameMap.set(r.playerId, r.newName);
+    }
+    const effectiveRoomPlayers =
+      renameMap.size > 0
+        ? room.players.map((p) =>
+            renameMap.has(p.id) ? { ...p, name: renameMap.get(p.id)! } : p
+          )
+        : room.players;
+
+    // 2. Align mode, groups, and personal factors
     const res = applyAssistantSetupToRoundInput(
       draft,
       assistantSetup,
-      room.players,
-      loadSavedSummonerBindings()
+      effectiveRoomPlayers,
+      bindings
     );
-    setDraft(res.draft);
+
+    // 3. Also sync active desktop hooks (持续把挂 → persistentHooks, 单局挂包 → adhocHooks)
+    const matchedHooks = matchAssistantHooksToRoomPlayers(
+      assistantSetup,
+      effectiveRoomPlayers,
+      bindings
+    );
+    let syncedPersistHooks = 0;
+    let syncedSingleRoundHooks = 0;
+    const nextAdhocHooks = [...res.draft.adhocHooks];
+    const baseStake = Math.max(1, res.draft.ruleSnapshot.main.baseStakeCents || 10000);
+    for (const mh of matchedHooks) {
+      if (mh.singleRound) {
+        const exists = nextAdhocHooks.some(
+          (ah) =>
+            ah.challengerId === mh.playerAId &&
+            ah.opponentIds.length === 1 &&
+            ah.opponentIds[0] === mh.playerBId &&
+            (ah.scoreRatioA ?? 1) === mh.scoreRatioA &&
+            (ah.scoreRatioB ?? 1) === mh.scoreRatioB
+        );
+        if (!exists) {
+          nextAdhocHooks.push({
+            id: generateDraftId('adhoc'),
+            label: `单局挂包 (${mh.ratioLabel})`,
+            challengerId: mh.playerAId,
+            opponentIds: [mh.playerBId],
+            stakePerOpponentCents: baseStake,
+            resolution: 'metric',
+            scoreRatioA: mh.scoreRatioA,
+            scoreRatioB: mh.scoreRatioB,
+          });
+          syncedSingleRoundHooks += 1;
+        }
+      } else if (
+        onAddHook &&
+        !hasActiveHookForPair(room.persistentHooks, mh.playerAId, mh.playerBId)
+      ) {
+        onAddHook({
+          id: generateDraftId('hook'),
+          playerAId: mh.playerAId,
+          playerBId: mh.playerBId,
+          stakeCents: baseStake,
+          metric: 'inherit',
+          active: true,
+          createdAt: new Date().toISOString(),
+          note: '同步自桌面助手',
+          scoreRatioA: mh.scoreRatioA,
+          scoreRatioB: mh.scoreRatioB,
+          payoutRatioA: 1,
+          payoutRatioB: 1,
+        });
+        syncedPersistHooks += 1;
+      }
+    }
+
+    setDraft({
+      ...res.draft,
+      adhocHooks: nextAdhocHooks,
+    });
+    if (syncedPersistHooks > 0 || syncedSingleRoundHooks > 0) {
+      setOpenSidePanel('hooks');
+    }
     const label = ASSISTANT_MODE_LABELS[assistantSetup.mode];
+    const extras: string[] = [];
+    if (renames.length > 0) extras.push(`同步替换了 ${renames.length} 个占位座位名`);
+    if (syncedPersistHooks + syncedSingleRoundHooks > 0) {
+      extras.push(`同步 ${syncedPersistHooks + syncedSingleRoundHooks} 条把挂/挂包`);
+    }
+    const extraSuffix = extras.length > 0 ? `（${extras.join('，')}）` : '';
     setAssistantAlignNote(
       res.unmatchedNames.length > 0
-        ? `已切到「${label}」并排好 ${res.matchedCount} 人；${res.unmatchedNames.join('、')} 在网页桌上没找到同名座位，赛后导入时会再按助手分组确认`
-        : `已按电脑助手的「${label}」模式和分组排好本局`
+        ? `已切到「${label}」并排好 ${res.matchedCount} 人${extraSuffix}；${res.unmatchedNames.join('、')} 在网页桌上没找到同名座位，赛后导入时会再按助手分组确认`
+        : `已按电脑助手的「${label}」模式和分组排好本局${extraSuffix}`
     );
   };
 
@@ -547,6 +638,12 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
     }));
   };
 
+  const scrollToHooksPanel = () => {
+    setTimeout(() => {
+      hooksSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 30);
+  };
+
   const openQuickHookCreator = (preferPlayerId?: string) => {
     if (isReadOnlyView || draft.playerStats.length < 2) return;
     const outStat = draft.playerStats.find((s) => s.team212 === 'OUT');
@@ -561,9 +658,10 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
     setQhScoreB('1');
     setQhPayoutA('1');
     setQhPayoutB('1');
-    setQhNote(outStat ? '场外把挂' : '');
+    setQhNote(outStat && !preferPlayerId ? '场外把挂' : '');
     setQuickHookOpen(true);
     setOpenSidePanel('hooks');
+    scrollToHooksPanel();
   };
 
   const isQuickHookPairAlreadyActive = useMemo(
@@ -1049,8 +1147,30 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
     matchOutcome: MatchOutcome | null;
     autoFlagBannedAugments: boolean;
     consumedIngestId?: string;
+    renamePlaceholders?: boolean;
   }) => {
     if (isReadOnlyView) return;
+    // Automatically replace factory placeholder seat names (e.g. 1楼·大飞..5楼·小天) with real summoner names when requested
+    let renamedCount = 0;
+    if (payload.renamePlaceholders && onRenamePlayer) {
+      const taken = new Set(
+        room.players
+          .filter((p) => !isPlaceholderSeatName(p.name))
+          .map((p) => p.name.trim().toLowerCase())
+      );
+      for (const row of payload.mappings) {
+        if (!row.targetPlayerId) continue;
+        const target = playersById.get(row.targetPlayerId);
+        if (!target || !isPlaceholderSeatName(target.name)) continue;
+        const clean = (row.displayName || row.sourceName.split('#')[0]).trim().slice(0, 24);
+        if (!clean || isPlaceholderSeatName(clean) || taken.has(clean.toLowerCase())) {
+          continue;
+        }
+        taken.add(clean.toLowerCase());
+        onRenamePlayer(row.targetPlayerId, clean);
+        renamedCount += 1;
+      }
+    }
     // A game pushed by the desktop assistant carries the mode and groups the host settled it with:
     // record it on the web the same way (2+2+1 / 2+2 → 212, 十人 → 10人内战, damage × 个人系数).
     const sourceIngest = payload.consumedIngestId
@@ -1107,23 +1227,24 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
     if (applied.suggestedFines.length > 0) {
       setOpenSidePanel('fines');
     }
-    if (payload.consumedIngestId && onDismissIngest) {
-      onDismissIngest(payload.consumedIngestId);
-    }
+    // Defer marking the cloud ingest consumed until the user actually clicks "保存第 N 局",
+    // so navigating away or refreshing before saving never permanently loses the pushed match.
+    setPendingConsumeIngestId(payload.consumedIngestId ?? null);
     const winnerNote =
       assistantMode && sourceIngest?.winnerLabels && sourceIngest.winnerLabels.length > 0
         ? `（助手判定胜出：${sourceIngest.winnerLabels.join(' / ')}）`
         : '';
+    const renameNote = renamedCount > 0 ? `，已同步更新 ${renamedCount} 个座位昵称` : '';
     setImportFeedback(
       `${
         assistantMode
           ? `已按电脑助手的「${ASSISTANT_MODE_LABELS[assistantMode]}」模式和分组填入`
           : '已填入'
-      } ${applied.importedCount} 名队友战绩${winnerNote}${
+      } ${applied.importedCount} 名队友战绩${winnerNote}${renameNote}${
         applied.suggestedFines.length > 0
           ? `，检出 ${applied.suggestedFines.length} 条禁炸罚款`
           : ''
-      } — 请核对下方数据后点底部「确认保存第 ${effectiveDraft.roundNumber} 局」正式记入总账。`
+      } — 核对无误后点右侧或底部「保存第 ${effectiveDraft.roundNumber} 局」即可正式入账。`
     );
     setZeroSaveArmed(false);
   };
@@ -1136,7 +1257,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
       : [draft.playerStats[1].playerId];
     const item: AdHocHook = {
       id: generateDraftId('adhoc'),
-      label: is1v4 ? '1v4 围剿' : '临挂 1v1',
+      label: is1v4 ? '1v4 围剿包' : '单局挂包 1v1',
       challengerId,
       opponentIds,
       stakePerOpponentCents: rules.main.baseStakeCents,
@@ -1193,6 +1314,11 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
       },
     };
     onSaveRound(roundToSave);
+    if (pendingConsumeIngestId && onDismissIngest) {
+      onDismissIngest(pendingConsumeIngestId);
+    }
+    setPendingConsumeIngestId(null);
+    setImportFeedback(null);
 
     if (editingRound) {
       onCancelEdit();
@@ -1504,9 +1630,11 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
             {onDismissIngest && !isReadOnlyView && (
               <button
                 type="button"
-                onClick={() =>
-                  onDismissIngest(pendingIngests[pendingIngests.length - 1].id)
-                }
+                onClick={() => {
+                  const id = pendingIngests[pendingIngests.length - 1].id;
+                  if (pendingConsumeIngestId === id) setPendingConsumeIngestId(null);
+                  onDismissIngest(id);
+                }}
                 className="px-2.5 py-1 rounded-lg btn-ghost text-zinc-300 cursor-pointer"
               >
                 忽略
@@ -1517,16 +1645,28 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
       )}
 
       {importFeedback && (
-        <div className="flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-[#d8b56c]/14 border border-[#d8b56c]/35 text-[#e8cb8a] text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-[#d8b56c]/14 border border-[#d8b56c]/40 text-[#e8cb8a] text-xs">
           <span>✓ {importFeedback}</span>
-          <button
-            type="button"
-            aria-label="关闭提示"
-            onClick={() => setImportFeedback(null)}
-            className="text-zinc-400 hover:text-zinc-200 cursor-pointer"
-          >
-            <X className="w-3.5 h-3.5" aria-hidden="true" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {!isReadOnlyView && !editingRound && hasEnoughPlayers && hasAnyTypedStats && (
+              <button
+                type="button"
+                onClick={handleSave}
+                className="px-3 py-1 rounded-lg btn-gold font-semibold text-xs inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Save className="w-3.5 h-3.5" aria-hidden="true" />
+                立即保存第 {effectiveDraft.roundNumber} 局
+              </button>
+            )}
+            <button
+              type="button"
+              aria-label="关闭提示"
+              onClick={() => setImportFeedback(null)}
+              className="text-zinc-400 hover:text-zinc-200 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          </div>
         </div>
       )}
 
@@ -2541,6 +2681,23 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
             <button
               type="button"
               disabled={isReadOnlyView}
+              onClick={() => {
+                setOpenSidePanel('hooks');
+                scrollToHooksPanel();
+              }}
+              className="px-2.5 py-1.5 rounded-lg bg-[#d8b56c]/12 hover:bg-[#d8b56c]/22 border border-[#d8b56c]/35 text-[#f2dfb0] font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+              title="直接展开持续把挂与单局挂包（1v1 / 1v4 围剿包）"
+            >
+              ⚔️ 把挂 / 挂包
+              {activeHookList.length + draft.adhocHooks.length > 0 && (
+                <span className="px-1.5 rounded-full bg-[#d8b56c] text-[#0b0d12] text-[10px] font-bold">
+                  {activeHookList.length + draft.adhocHooks.length}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              disabled={isReadOnlyView}
               onClick={fillSimulatedData}
               className="px-2.5 py-1.5 rounded-lg btn-ghost text-zinc-300 inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
               title="填入随机伤害体验算账"
@@ -2883,6 +3040,17 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                                   className="p-0.5 rounded text-zinc-500 hover:text-[#e8cb8a] cursor-pointer"
                                 >
                                   <Pencil className="w-3 h-3" aria-hidden="true" />
+                                </button>
+                              )}
+                              {!isReadOnlyView && onAddHook && draft.playerStats.length >= 2 && (
+                                <button
+                                  type="button"
+                                  onClick={() => openQuickHookCreator(s.playerId)}
+                                  title={`为 ${p?.name || s.playerId} 快速新建把挂或单局挂包`}
+                                  aria-label={`为 ${p?.name || s.playerId} 挂把挂或挂包`}
+                                  className="px-1 py-0.2 rounded bg-[#d8b56c]/14 hover:bg-[#d8b56c]/28 border border-[#d8b56c]/30 text-[#f2dfb0] text-[10px] font-semibold cursor-pointer"
+                                >
+                                  挂
                                 </button>
                               )}
                               {!isReadOnlyView && draft.playerStats.length > 2 && (
@@ -3342,7 +3510,10 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
         })()}
 
         {/* Compact Optional Side Pots Toggle Strip */}
-        <div className="pt-3 border-t border-white/[0.07] space-y-2.5">
+        <div
+          ref={hooksSectionRef}
+          className="pt-3 border-t border-white/[0.07] space-y-2.5"
+        >
           {(() => {
             const sidePotDefs: Array<{
               key: SidePanelKey;

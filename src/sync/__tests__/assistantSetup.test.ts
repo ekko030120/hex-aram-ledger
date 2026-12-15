@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createDemoRoom } from '../../engine/demoData';
+import { createDemoRoom, createFreshRoom } from '../../engine/demoData';
 import { RoundPlayerStats } from '../../engine/types';
 import {
   applyMappedRowsToRoundStats,
@@ -11,8 +11,11 @@ import {
   assistantMetric,
   assistantModeToMainMode,
   assistantSetupSignature,
+  computePlaceholderRenamesFromSetup,
   groupAssistantSetup,
+  isPlaceholderSeatName,
   isPristineDraftStats,
+  matchAssistantHooksToRoomPlayers,
 } from '../assistantSetup';
 import { AssistantSetupPayload, MatchIngestPayload } from '../types';
 
@@ -164,5 +167,37 @@ describe('desktop assistant ↔ web mode / group correspondence', () => {
       { applyFloorTo212: true, useAssistantGroups: true }
     );
     expect(applied.playerStats.find((s) => s.playerId === 'demo_p5')?.team212).toBe('OUT');
+  });
+
+  it('detects placeholder seat names, pairs them to desktop summoners, and matches desktop hooks + single-round packages', () => {
+    expect(isPlaceholderSeatName('1楼·大飞')).toBe(true);
+    expect(isPlaceholderSeatName('5楼·小天')).toBe(true);
+    expect(isPlaceholderSeatName('3号玩家')).toBe(true);
+    expect(isPlaceholderSeatName('桌长')).toBe(true);
+    expect(isPlaceholderSeatName('鹿渊迢迢')).toBe(false);
+
+    const blank = createFreshRoom('新房');
+    // Customize seat 1 so only seats 2..5 are placeholders
+    blank.players[0].name = '炫神';
+    const setupWithHooks: AssistantSetupPayload = {
+      ...setup22,
+      hooks: [
+        { playerA: '炫神', playerB: '小胖', ratioA: 100, ratioB: 150, ratioLabel: '1 : 1.5', usePersonalFactor: false, singleRound: false, active: true },
+        { playerA: '龙神', playerB: '阿伟', ratioA: 100, ratioB: 100, ratioLabel: '1 : 1', usePersonalFactor: false, singleRound: true, active: true },
+        { playerA: '老陈', playerB: '阿伟', ratioA: 100, ratioB: 100, ratioLabel: '1 : 1', usePersonalFactor: false, singleRound: true, active: false },
+      ],
+    };
+    const renames = computePlaceholderRenamesFromSetup(setupWithHooks, blank.players);
+    expect(renames).toHaveLength(4);
+    expect(renames.map((r) => r.newName)).toEqual(['小胖', '龙神', '老陈', '阿伟']);
+
+    const renamedPlayers = blank.players.map((p) => {
+      const hit = renames.find((r) => r.playerId === p.id);
+      return hit ? { ...p, name: hit.newName } : p;
+    });
+    const matchedHooks = matchAssistantHooksToRoomPlayers(setupWithHooks, renamedPlayers, {});
+    expect(matchedHooks).toHaveLength(2);
+    expect(matchedHooks[0]).toMatchObject({ scoreRatioA: 1, scoreRatioB: 1.5, singleRound: false });
+    expect(matchedHooks[1]).toMatchObject({ scoreRatioA: 1, scoreRatioB: 1, singleRound: true });
   });
 });

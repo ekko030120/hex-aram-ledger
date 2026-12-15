@@ -131,7 +131,9 @@ export function AssistantSetupStrip({
               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#d8b56c]/18 border border-[#d8b56c]/45 text-[#f5e3b3] font-semibold hover:bg-[#d8b56c]/26 cursor-pointer"
             >
               <RefreshCw className="w-3 h-3" aria-hidden="true" />
-              网页本局按此模式和分组
+              {setup.hooks.some((h) => h.active)
+                ? '网页本局按此模式、分组与把挂'
+                : '网页本局按此模式和分组'}
             </button>
           )}
         </div>

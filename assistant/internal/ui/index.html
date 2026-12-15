@@ -885,7 +885,7 @@
     }
     .solo-roster-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(min(295px, 100%), 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(min(350px, 100%), 1fr));
       gap: 10px;
     }
     .row-actions {
@@ -1875,6 +1875,7 @@
             <span class="sub-tag" id="settleSubtitle">赛后自动抓取对英雄伤害并按系数计分</span>
           </div>
           <div class="btn-row">
+            <button type="button" class="btn" id="settleJumpHooksBtn" onclick="openHooksFromSettlement()" title="前往新增持续把挂或单局挂包，支持直接补算到本局">⚔️ 补挂把挂 / 挂包</button>
             <button type="button" class="btn" id="settleRecentBtn" onclick="openRecentMatchesModal()" style="display:none;">选近期战绩</button>
             <button type="button" class="btn" onclick="openSettleModal()">录入 / 重开</button>
             <button type="button" class="btn btn-primary" id="copyReportBtn" onclick="copyReport()">复制战绩</button>
@@ -2676,7 +2677,7 @@
         });
       }
 
-      document.querySelectorAll('.mode-pill').forEach(btn => {
+      document.querySelectorAll('#pane0 .mode-pill[data-mode]').forEach(btn => {
         btn.classList.toggle('active', btn.dataset.mode === dmg.mode);
       });
 
@@ -2727,6 +2728,9 @@
       const allPlayers = dmg.players || [];
       const activePlayers = allPlayers.filter(p => !p.excluded);
       const excludedPlayers = allPlayers.filter(p => p.excluded);
+      if (matchRecentBtn) {
+        matchRecentBtn.classList.toggle('btn-primary', lcuConnected && activePlayers.length < 2);
+      }
       const pMap = {};
       allPlayers.forEach(p => { pMap[p.id] = p; });
 
@@ -2880,7 +2884,7 @@
       const h2hByPair = {};
       ((dmg.leaderboard && dmg.leaderboard.hookEntries) || []).forEach(he => {
         if (he.playerAId && he.playerBId) {
-          const pk = [he.playerAId, he.playerBId].sort().join('::');
+          const pk = [he.playerAId, he.playerBId].sort().join('::') + '::' + Boolean(he.singleRound);
           h2hByPair[pk] = he;
         }
       });
@@ -2902,7 +2906,7 @@
           const invalidEx = pA.excluded || pB.excluded;
           const ratioLbl = fmtHookRatio(h.ratioA, h.ratioB);
           const ruleText = buildHookPreviewText(pA.name, pB.name, h.ratioA, h.ratioB, h.usePersonalFactor);
-          const pairKey = [h.playerAId, h.playerBId].sort().join('::');
+          const pairKey = [h.playerAId, h.playerBId].sort().join('::') + '::' + Boolean(h.singleRound);
           const he = h2hByPair[pairKey];
           let h2hScore = '';
           if (he) {
@@ -3031,7 +3035,10 @@
 
           <div class="btn-row" style="justify-content:flex-end;">
             <button type="button" class="btn btn-sm" onclick="closeHookForm()">取消</button>
-            <button type="button" class="btn btn-primary btn-sm" onclick="saveHookForm()">${state.editingHookId ? '保存修改' : (d.singleRound ? '确认添加单局挂包' : '确认添加持续把挂')}</button>
+            ${(state.damage?.activeRound && !state.damage.activeRound.isRemake)
+              ? `<button type="button" class="btn btn-sm" onclick="saveHookForm(true)" title="保存并立即套用到第 ${state.damage.activeRound.roundNumber} 局结算">保存并套用到第 ${state.damage.activeRound.roundNumber} 局</button>`
+              : ''}
+            <button type="button" class="btn btn-primary btn-sm" onclick="saveHookForm(false)">${state.editingHookId ? '保存修改' : (d.singleRound ? '确认添加单局挂包' : '确认添加持续把挂')}</button>
           </div>
         </div>
       `;
@@ -3253,11 +3260,15 @@
         title.textContent = '本局伤害结算';
         sub.textContent = '赛后自动同步对英雄伤害并展示双层对比';
         copyBtn.disabled = true;
+        const lcuConnected = state.sys?.lcuStatus === 'connected';
         setHTML(body, `<div class="empty-state">
-          <div>尚未产生结算记录。打完一局极地 / 海克斯大乱斗后将自动按你在「对局」页选择的「<strong>${esc(modeDisplayLabel(dmg?.mode))}</strong>」模式结算，或点下方直接导入近期战绩 / 手动录入。</div>
+          <div>尚未产生结算记录。打完一局极地 / 海克斯大乱斗后将自动按你在「对局」页选择的「<strong>${esc(modeDisplayLabel(dmg?.mode))}</strong>」模式结算，或点下方直接${lcuConnected ? '导入近期战绩 / 手动录入' : '手动录入伤害 / 体验示例数据'}。</div>
           <div class="btn-row" style="margin-top:12px;justify-content:center;">
-            <button type="button" class="btn btn-primary btn-sm" onclick="pullLatestMatch()">拉取最近一局战绩</button>
-            <button type="button" class="btn btn-sm" onclick="openRecentMatchesModal()">从账号近期战绩选择导入</button>
+            ${lcuConnected
+              ? `<button type="button" class="btn btn-primary btn-sm" onclick="pullLatestMatch()">拉取最近一局战绩</button>
+                 <button type="button" class="btn btn-sm" onclick="openRecentMatchesModal()">从账号近期战绩选择导入</button>`
+              : `<button type="button" class="btn btn-primary btn-sm" onclick="openSettleModal()">手动录入伤害</button>
+                 <button type="button" class="btn btn-sm" onclick="loadDemo('2+2+1')">体验示例数据</button>`}
           </div>
         </div>`);
         return;
@@ -3629,6 +3640,7 @@
             <div class="hook-card">
               <div class="hook-top">
                 <div class="hook-matchup">
+                  <span class="factor-chip ${he.singleRound ? 'boosted' : ''}">${he.singleRound ? '单局挂包' : '持续把挂'}</span>
                   <span>${esc(he.playerAName)} vs ${esc(he.playerBName)}</span>
                   <span class="ratio-badge">${esc(he.ratioLabel)}</span>
                   ${he.note ? `<span class="sub-tag">· ${esc(he.note)}</span>` : ''}
@@ -3661,7 +3673,9 @@
               </div>
             `;
           }
-          const topScore = r.groups?.[0]?.scoredDamage || 0;
+          const topScore = (r.mode === 'solo' && r.soloRanking?.length)
+            ? (r.soloRanking[0]?.player?.scoredDamage || 0)
+            : (r.groups?.[0]?.scoredDamage || 0);
           const modeTxt = r.mode === 'solo' ? '个人赛' : r.mode === '2+2' ? '2+2' : r.mode === 'custom10' ? '十人自定义' : '2+2+1';
           const hkCount = (r.hookResults || []).length;
           return `
@@ -3670,7 +3684,7 @@
                 <strong>第 ${r.roundNumber} 局</strong>
                 <span class="sub-tag">${esc(r.createdAt || '')} · ${modeTxt}</span>
                 <span class="factor-chip boosted">🏆 ${r.mode === 'solo' ? '#1 ' : ''}${esc((r.winnerLabels || []).join(' / '))}</span>
-                ${hkCount > 0 ? `<span class="ratio-badge">把挂×${hkCount}</span>` : ''}
+                ${hkCount > 0 ? `<span class="ratio-badge">把挂/挂包×${hkCount}</span>` : ''}
               </div>
               <div style="font-variant-numeric:tabular-nums;font-weight:700;">${fmtNum(topScore)} <span class="sub-tag">→</span></div>
             </div>
@@ -3755,7 +3769,7 @@
 
     // --- Interactive Actions ---
     async function changeMode(mode) {
-      document.querySelectorAll('.mode-pill').forEach(btn => {
+      document.querySelectorAll('#pane0 .mode-pill[data-mode]').forEach(btn => {
         btn.classList.toggle('active', btn.dataset.mode === mode);
       });
       try {
@@ -4002,6 +4016,18 @@
       renderHookForm();
     }
 
+    function openHooksFromSettlement() {
+      switchTab(0);
+      const activePlayers = (state.damage?.players || []).filter(p => !p.excluded);
+      if (activePlayers.length >= 2) {
+        openHookForm(null, true);
+      } else {
+        showToast('当前名单不足 2 人，先导入近期战绩或添加玩家后即可挂把挂 / 挂包');
+      }
+      const panel = document.getElementById('hooksPanel');
+      if (panel) setTimeout(() => panel.scrollIntoView({ behavior: 'smooth', block: 'center' }), 40);
+    }
+
     function jumpToHookCreator() {
       const panel = document.getElementById('hooksPanel');
       if (!state.hookFormOpen) {
@@ -4089,7 +4115,7 @@
       }
     }
 
-    async function saveHookForm() {
+    async function saveHookForm(applyToActiveRound = false) {
       onHookFormChange();
       const d = state.hookDraft;
       if (!d.playerAId || !d.playerBId || d.playerAId === d.playerBId) {
@@ -4122,6 +4148,12 @@
           showToast(d.singleRound ? '已添加单局挂包，下一局结算后自动停用' : '已添加持续把挂，每局赛后自动按比例结算');
         }
         closeHookForm();
+        if (applyToActiveRound && state.damage?.activeRound && !state.damage.activeRound.isRemake) {
+          const r = state.damage.activeRound;
+          await recomputeActiveRound(r.id, state.damage?.mode || r.mode, true);
+          switchTab(1);
+          return;
+        }
         renderAll(false);
       } catch (e) { showToast(e.message); }
     }

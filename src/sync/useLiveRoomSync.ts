@@ -626,8 +626,18 @@ export function useLiveRoomSync({
             setLiveTelemetry(null);
             setPendingIngests((prev) =>
               prev.some((x) => x.id === data.ingest.id)
-                ? prev
-                : [...prev, data.ingest]
+                ? prev.map((x) => (x.id === data.ingest.id ? data.ingest : x))
+                : [
+                    ...prev.filter(
+                      (x) =>
+                        !(
+                          data.ingest.gameId &&
+                          x.gameId &&
+                          x.gameId === data.ingest.gameId
+                        )
+                    ),
+                    data.ingest,
+                  ]
             );
             onNotifyRef.current?.(
               `收到客户端自动推送战绩（${data.ingest.queueName} · ${data.ingest.players.length}人），可在「快速记一局」一键填入！`

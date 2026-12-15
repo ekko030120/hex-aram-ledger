@@ -1387,4 +1387,110 @@ describe('Multi-device real-time sync server (HTTP + SSE + persistence + PIN + i
       fakeMp4.subarray(0, 12).toString()
     );
   });
+
+  it('supports forceRepush updating an existing gameId ingest and counts only binary downloads in /api/health metrics', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'hex-aram-repush-'));
+    tempDirs.push(tmpRoot);
+    const downloadsDir = path.join(tmpRoot, 'downloads');
+    fs.mkdirSync(downloadsDir, { recursive: true });
+    fs.writeFileSync(path.join(downloadsDir, 'HexAramAssistant.exe'), Buffer.from('MZfake-binary-content'));
+    fs.writeFileSync(path.join(downloadsDir, 'HexAramAssistant.exe.sha256'), 'deadbeef  HexAramAssistant.exe\n');
+
+    const { instance, baseUrl } = await startTestServer({
+      deployMode: 'cloud',
+      downloadsDir,
+    });
+    activeServers.push(instance);
+
+    // Fetching .sha256 must NOT inflate downloadsServed; fetching .exe MUST increment it by 1
+    expect((await fetch(`${baseUrl}/downloads/HexAramAssistant.exe.sha256`)).status).toBe(200);
+    let health = (await (await fetch(`${baseUrl}/api/health`)).json()) as {
+      metrics: { downloadsServed: number };
+    };
+    expect(health.metrics.downloadsServed).toBe(0);
+
+    expect((await fetch(`${baseUrl}/downloads/HexAramAssistant.exe`)).status).toBe(200);
+    health = (await (await fetch(`${baseUrl}/api/health`)).json()) as {
+      metrics: { downloadsServed: number };
+    };
+    expect(health.metrics.downloadsServed).toBe(1);
+
+    // Create room and connect SSE
+    const created = await createRemoteRoom(baseUrl, {
+      room: createDemoRoom(),
+      roomCode: 'REPU99',
+      pin: '1357',
+    });
+    expect(created.ok).toBe(true);
+    const sse = connectSseClient(`${baseUrl}/api/rooms/REPU99/events?clientId=c_repu`);
+    try {
+      await sse.waitForEvent('snapshot');
+      const baseIngest = {
+        source: 'lcu',
+        gameId: 'G_REPU_99',
+        queueName: '海克斯大乱斗',
+        gameDurationSec: 900,
+        matchOutcome: 'win',
+        assistantMode: '2+2+1',
+        assistantModeLabel: '2+2+1',
+        winnerLabels: ['A 组'],
+        players: [
+          { summonerName: '炫神', group: 'A', damage: 45000, damageTaken: 1, gold: 1, kills: 1, deaths: 1, assists: 1, healing: 0, pentakills: 0 },
+          { summonerName: '龙神', group: 'B', damage: 30000, damageTaken: 1, gold: 1, kills: 1, deaths: 1, assists: 1, healing: 0, pentakills: 0 },
+        ],
+        bannedAugmentsDetected: [],
+      };
+      const r1 = await fetch(`${baseUrl}/api/rooms/REPU99/ingest`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Room-Pin': '1357' },
+        body: JSON.stringify(baseIngest),
+      });
+      expect(r1.status).toBe(201);
+      const firstBody = (await r1.json()) as { ingest: { id: string; assistantMode: string }; duplicate: boolean };
+      expect(firstBody.duplicate).toBe(false);
+      await sse.waitForEvent('match_ingested', 1);
+
+      // Consume it
+      const cRes = await consumeRemoteIngest(baseUrl, 'REPU99', firstBody.ingest.id, '1357');
+      expect(cRes.ok).toBe(true);
+
+      // Duplicate auto-push (no forceRepush) stays deduplicated
+      const dupRes = await fetch(`${baseUrl}/api/rooms/REPU99/ingest`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Room-Pin': '1357' },
+        body: JSON.stringify(baseIngest),
+      });
+      expect(dupRes.status).toBe(200);
+      expect(((await dupRes.json()) as { duplicate: boolean }).duplicate).toBe(true);
+
+      // Explicit forceRepush with recomputed solo mode updates existing ingest, resets consumed=false, and broadcasts SSE!
+      const repushRes = await fetch(`${baseUrl}/api/rooms/REPU99/ingest`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Room-Pin': '1357' },
+        body: JSON.stringify({
+          ...baseIngest,
+          assistantMode: 'solo',
+          assistantModeLabel: '个人赛',
+          winnerLabels: ['炫神'],
+          forceRepush: true,
+        }),
+      });
+      expect(repushRes.status).toBe(200);
+      const repushBody = (await repushRes.json()) as {
+        duplicate: boolean;
+        updated: boolean;
+        ingest: { id: string; assistantMode: string; consumed: boolean; winnerLabels: string[] };
+      };
+      expect(repushBody.duplicate).toBe(false);
+      expect(repushBody.updated).toBe(true);
+      expect(repushBody.ingest.assistantMode).toBe('solo');
+      expect(repushBody.ingest.consumed).toBe(false);
+      expect(repushBody.ingest.winnerLabels).toEqual(['炫神']);
+
+      const ev2 = await sse.waitForEvent('match_ingested', 2);
+      expect((ev2.data as { ingest: { assistantMode: string } }).ingest.assistantMode).toBe('solo');
+    } finally {
+      sse.close();
+    }
+  });
 });

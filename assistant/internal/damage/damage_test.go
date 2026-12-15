@@ -1,6 +1,7 @@
 package damage
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -1434,7 +1435,8 @@ func TestRecomputeRoundSwitchesModesAndAutoCompletesSingleRoundPackageHooks(t *t
 		t.Fatal(err)
 	}
 
-	// Recompute Round 1 into 2+2 with syncCurrentHooks=true -> A(70k) beats B(45k), 戊 is OUT, both hooks evaluated!
+	// Recompute Round 1 into 2+2 with syncCurrentHooks=true -> A(70k) beats B(45k), 戊 is OUT, both hooks evaluated,
+	// AND single-round package must immediately auto-deactivate so it is NEVER double-charged in Round 2!
 	r1TwoTwo, err := eng.RecomputeRound(r1.ID, Mode22, true, true)
 	if err != nil {
 		t.Fatal(err)
@@ -1446,8 +1448,25 @@ func TestRecomputeRoundSwitchesModesAndAutoCompletesSingleRoundPackageHooks(t *t
 	if !r1TwoTwo.HookResults[1].SingleRound {
 		t.Fatalf("expected second hook result marked SingleRound=true, got %+v", r1TwoTwo.HookResults[1])
 	}
+	var pActiveAfterRecompute, pkgActiveAfterRecompute bool
+	for _, h := range eng.Snapshot().Hooks {
+		if h.ID == persistHk.ID {
+			pActiveAfterRecompute = h.Active
+		}
+		if h.ID == pkgHk.ID {
+			pkgActiveAfterRecompute = h.Active
+		}
+	}
+	if !pActiveAfterRecompute || pkgActiveAfterRecompute {
+		t.Fatalf("after RecomputeRound(syncCurrentHooks=true), persistent hook must stay active (%v) and single-round package must auto-deactivate (%v)",
+			pActiveAfterRecompute, pkgActiveAfterRecompute)
+	}
 
-	// Settle Round 2 -> single-round 挂包 settles in Round 2 and auto-deactivates, persistent 把挂 stays active!
+	// Re-arm a fresh single-round package for Round 2 (e.g. clicking "再挂一局") and verify SettleManual settles BOTH and auto-deactivates it again.
+	rearmed := true
+	if _, err := eng.UpdateHookWithOptions(pkgHk.ID, "", "", 0, 0, nil, nil, &rearmed, nil); err != nil {
+		t.Fatal(err)
+	}
 	r2, err := eng.SettleManual(ManualSettleInput{
 		Players: []ManualSettlePlayer{
 			{PlayerID: ids[0], RawDamage: 30000},
@@ -1461,7 +1480,7 @@ func TestRecomputeRoundSwitchesModesAndAutoCompletesSingleRoundPackageHooks(t *t
 		t.Fatal(err)
 	}
 	if len(r2.HookResults) != 2 {
-		t.Fatalf("expected both hooks settled in Round 2, got %d", len(r2.HookResults))
+		t.Fatalf("expected both hooks settled in Round 2 after re-arming, got %d", len(r2.HookResults))
 	}
 	var pActive, pkgActive bool
 	for _, h := range eng.Snapshot().Hooks {
@@ -1523,5 +1542,204 @@ func TestPulledConsecutiveMatchesWithDifferentRandomTeammatesNeverMisattributeBa
 	}
 	if len(r2.HookResults) != 1 || r2.HookResults[0].PlayerAID != "me" || r2.HookResults[0].PlayerBID != "fr" {
 		t.Fatalf("hook between returning friends must survive and settle in Game 2, got %+v", r2.HookResults)
+	}
+}
+
+func TestLegacyOnePlayerSessionSelfHealsFromHistoryAndSupportsExcludeAndDuplicatePull(t *testing.T) {
+	storePath := filepath.Join(t.TempDir(), "legacy_v200.json")
+	// Simulate exact real user v2.0.0 session: mode=solo, players collapsed to 1, history has 5-player Round 1
+	legacyJSON := `{
+		"mode": "solo",
+		"rosterSource": "lcu",
+		"matchRosterPinned": false,
+		"players": [
+			{"id":"11111111-1111-1111-1111-111111111111","puuid":"11111111-1111-1111-1111-111111111111","name":"鹿渊迢迢","gameName":"鹿渊迢迢","tagLine":"46381","isHost":true,"factor":100}
+		],
+		"groups": [{"id":"P1","label":"鹿渊迢迢","multiplier":1,"playerIds":["11111111-1111-1111-1111-111111111111"]}],
+		"history": [{
+			"id": "round_1",
+			"roundNumber": 1,
+			"gameId": "301097254101",
+			"queueName": "海克斯大乱斗",
+			"mode": "2+2+1",
+			"durationSec": 1000,
+			"groups": [
+				{"id":"A","label":"A 组","multiplier":1,"players":[
+					{"playerId":"11111111-1111-1111-1111-111111111111","name":"鹿渊迢迢","rawDamage":50000,"personalFactor":100,"groupMultiplier":1,"scoredDamage":50000},
+					{"playerId":"22222222-2222-2222-2222-222222222222","name":"队友乙","rawDamage":40000,"personalFactor":100,"groupMultiplier":1,"scoredDamage":40000}
+				]},
+				{"id":"B","label":"B 组","multiplier":1,"players":[
+					{"playerId":"33333333-3333-3333-3333-333333333333","name":"队友丙","rawDamage":35000,"personalFactor":100,"groupMultiplier":1,"scoredDamage":35000},
+					{"playerId":"44444444-4444-4444-4444-444444444444","name":"路人丁","rawDamage":20000,"personalFactor":100,"groupMultiplier":1,"scoredDamage":20000}
+				]},
+				{"id":"C","label":"C 组","multiplier":2,"players":[
+					{"playerId":"55555555-5555-5555-5555-555555555555","name":"队友戊","rawDamage":45000,"personalFactor":100,"groupMultiplier":2,"scoredDamage":90000}
+				]}
+			]
+		}]
+	}`
+	if err := os.WriteFile(storePath, []byte(legacyJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	eng := NewEngine(storePath)
+	snap := eng.Snapshot()
+	if len(snap.Players) != 5 {
+		t.Fatalf("legacy 1-player session must self-heal to 5 players from history, got %d", len(snap.Players))
+	}
+	if snap.Mode != ModeSolo || len(snap.Groups) != 5 {
+		t.Fatalf("self-healed session must preserve solo mode and build 5 solo groups, got mode=%s groups=%d", snap.Mode, len(snap.Groups))
+	}
+	// Solo lobby polling must NOT collapse the self-healed 5-player roster back to 1
+	if changed := eng.SyncLobbyMembers(&lcu.LobbySnapshot{
+		Members: []lcu.LobbyMember{{PUUID: "11111111-1111-1111-1111-111111111111", DisplayName: "鹿渊迢迢"}},
+	}); changed {
+		t.Fatalf("solo lobby poll must not overwrite self-healed pinned 5-player roster")
+	}
+	if len(eng.Snapshot().Players) != 5 {
+		t.Fatalf("expected 5 players preserved after solo lobby poll, got %d", len(eng.Snapshot().Players))
+	}
+	// Excluding 路人丁 from Round 1 must succeed and drop Round 1 to 4 players
+	rr, err := eng.ExcludePlayerFromRound("round_1", "44444444-4444-4444-4444-444444444444")
+	if err != nil {
+		t.Fatalf("ExcludePlayerFromRound on self-healed round failed: %v", err)
+	}
+	if len(rr.ExcludedNames) != 1 || rr.ExcludedNames[0] != "路人丁" {
+		t.Fatalf("expected 路人丁 recorded in ExcludedNames, got %+v", rr.ExcludedNames)
+	}
+}
+
+func TestExcludeHistoricalOffRosterPlayerPreservesSingleRoundHookAndOtherTeammates(t *testing.T) {
+	eng := NewEngine(filepath.Join(t.TempDir(), "hist_exclude.json"))
+	// Game 1: me + f1 + f2 + s1 + s2 with a single-round package between me & f1
+	if _, err := eng.ApplyMatchIngest(cloud.MatchIngestPayload{
+		Source: "lcu", GameID: "H1", MatchOutcome: "win",
+		Players: []cloud.MatchIngestPlayer{
+			{PUUID: "me", SummonerName: "我", Damage: 50000},
+			{PUUID: "f1", SummonerName: "友一", Damage: 40000},
+			{PUUID: "f2", SummonerName: "友二", Damage: 35000},
+			{PUUID: "s1", SummonerName: "路一", Damage: 25000},
+			{PUUID: "s2", SummonerName: "路二", Damage: 15000},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r1ID := eng.Snapshot().History[0].ID
+	if _, err := eng.AddHookWithOptions("me", "f1", 100, 100, false, true, "第一局挂包"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.RecomputeRound(r1ID, Mode221, true, true); err != nil {
+		t.Fatal(err)
+	}
+
+	// Game 2 replaces roster with completely different teammates (so s1/s2/f2 are no longer in live e.players!)
+	if _, err := eng.ApplyMatchIngest(cloud.MatchIngestPayload{
+		Source: "lcu", GameID: "H2", MatchOutcome: "win",
+		Players: []cloud.MatchIngestPlayer{
+			{PUUID: "me", SummonerName: "我", Damage: 42000},
+			{PUUID: "f1", SummonerName: "友一", Damage: 38000},
+			{PUUID: "n1", SummonerName: "新三", Damage: 31000},
+			{PUUID: "n2", SummonerName: "新四", Damage: 29000},
+			{PUUID: "n3", SummonerName: "新五", Damage: 21000},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Now inspect Game 1 and exclude off-roster stranger s2 -> must succeed, keep f2 & s1, AND preserve SingleRound=true on the hook!
+	rebuilt, err := eng.ExcludePlayerFromRound(r1ID, "s2")
+	if err != nil {
+		t.Fatalf("ExcludePlayerFromRound on historical off-roster player failed: %v", err)
+	}
+	count := 0
+	for _, g := range rebuilt.Groups {
+		count += len(g.Players)
+	}
+	if count != 4 {
+		t.Fatalf("expected 4 remaining players in historical Round 1, got %d", count)
+	}
+	if len(rebuilt.HookResults) != 1 || !rebuilt.HookResults[0].SingleRound {
+		t.Fatalf("historical single-round hook flag must survive ExcludePlayerFromRound, got %+v", rebuilt.HookResults)
+	}
+}
+
+func TestLeaderboardSeparatesPersistentHookAndSingleRoundPackageForSamePair(t *testing.T) {
+	eng := NewEngine(filepath.Join(t.TempDir(), "dual_hooks.json"))
+	if err := eng.SetManualRoster([]string{"甲", "乙", "丙", "丁", "戊"}, 0); err != nil {
+		t.Fatal(err)
+	}
+	ids := make([]string, 5)
+	for i, p := range eng.Snapshot().Players {
+		ids[i] = p.ID
+	}
+	if _, err := eng.AddHookWithOptions(ids[0], ids[1], 100, 100, false, false, "持续把挂"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.AddHookWithOptions(ids[0], ids[1], 100, 150, false, true, "单局挂包"); err != nil {
+		t.Fatal(err)
+	}
+	_, err := eng.SettleManual(ManualSettleInput{
+		Players: []ManualSettlePlayer{
+			{PlayerID: ids[0], RawDamage: 40000},
+			{PlayerID: ids[1], RawDamage: 30000}, // 1:1 甲 wins; 1:1.5 乙(45000) wins!
+			{PlayerID: ids[2], RawDamage: 25000},
+			{PlayerID: ids[3], RawDamage: 20000},
+			{PlayerID: ids[4], RawDamage: 15000},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lb := eng.Snapshot().Leaderboard
+	if len(lb.HookEntries) != 2 {
+		t.Fatalf("expected 2 distinct hook leaderboard entries (persistent vs single-round), got %+v", lb.HookEntries)
+	}
+	if lb.HookEntries[0].SingleRound == lb.HookEntries[1].SingleRound {
+		t.Fatalf("expected one persistent and one single-round entry, got %+v", lb.HookEntries)
+	}
+}
+
+func TestRecomputePreservesCustomGroupsWithExcludedStrangerAndSingleSideCustomPreservesMode(t *testing.T) {
+	eng := NewEngine(filepath.Join(t.TempDir(), "custom_and_excluded.json"))
+	if err := eng.SetMode(ModeSolo); err != nil {
+		t.Fatal(err)
+	}
+	// Single-sided 5-player custom game must NOT force ModeCustom10
+	r1, err := eng.ApplyMatchIngest(cloud.MatchIngestPayload{
+		Source:       "lcu",
+		GameID:       "CUSTOM5",
+		MatchOutcome: "custom",
+		Players: []cloud.MatchIngestPlayer{
+			{PUUID: "p1", SummonerName: "一", Team10p: "blue", Damage: 50000},
+			{PUUID: "p2", SummonerName: "二", Team10p: "blue", Damage: 40000},
+			{PUUID: "p3", SummonerName: "三", Team10p: "blue", Damage: 35000},
+			{PUUID: "p4", SummonerName: "四", Team10p: "blue", Damage: 30000},
+			{PUUID: "p5", SummonerName: "路人五", Team10p: "blue", Damage: 15000},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if eng.Mode() != ModeSolo || r1.Mode != ModeSolo {
+		t.Fatalf("single-side 5p custom game must keep user mode solo, got live=%s round=%s", eng.Mode(), r1.Mode)
+	}
+	// Exclude stranger p5, switch to Mode22, swap p1 with p3 so A=[p3,p2], B=[p1,p4]
+	if _, err := eng.ExcludePlayerFromRound(r1.ID, "p5"); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.SetMode(Mode22); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.SwapPlayers("p1", "p3"); err != nil {
+		t.Fatal(err)
+	}
+	rebuilt, err := eng.RecomputeRound(r1.ID, Mode22, true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// With A=[p3(35k),p2(40k)]=75k and B=[p1(50k),p4(30k)]=80k, B must win (whereas default A=[p1,p2]=90k would have A win)!
+	if len(rebuilt.WinnerLabels) != 1 || rebuilt.WinnerLabels[0] != "B 组" {
+		t.Fatalf("expected custom swapped groups preserved with B 组 winning (80k vs 75k), got winners=%v groups=%+v",
+			rebuilt.WinnerLabels, rebuilt.Groups)
 	}
 }

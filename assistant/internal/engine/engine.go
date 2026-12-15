@@ -377,7 +377,11 @@ func (e *Engine) syncHUD() {
 				if hk.WinnerID != "" && hk.WinnerID != "draw" {
 					hkWin += "胜"
 				}
-				winnerSummary += fmt.Sprintf(" | 把挂(%s) %s", hk.RatioLabel, hkWin)
+				hkKind := "把挂"
+				if hk.SingleRound {
+					hkKind = "单局挂包"
+				}
+				winnerSummary += fmt.Sprintf(" | %s(%s) %s", hkKind, hk.RatioLabel, hkWin)
 			}
 		}
 		if len(ar.BannedAugments) > 0 {
@@ -636,6 +640,7 @@ func (e *Engine) RepushLastIngest(ctx context.Context) error {
 	if rr := e.damage.RoundByGameID(payloadToPush.GameID); rr != nil && !rr.IsRemake {
 		annotateIngestWithRoundAndRoster(&payloadToPush, rr, e.damage.Snapshot().Players)
 	}
+	payloadToPush.ForceRepush = true
 	pCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	resp, err := e.cloudClient.PushMatchIngest(pCtx, srv, code, pin, payloadToPush)
@@ -645,6 +650,7 @@ func (e *Engine) RepushLastIngest(ctx context.Context) error {
 	}
 	e.mu.Lock()
 	stored := payloadToPush
+	stored.ForceRepush = false
 	e.lastIngest = &stored
 	if payloadToPush.GameID != "" {
 		e.seenGameIDs[payloadToPush.GameID] = true
@@ -2483,9 +2489,11 @@ func (e *Engine) deliverMatchIngestWithForce(ctx context.Context, payload cloud.
 		return
 	}
 
+	pushPayload := payload
+	pushPayload.ForceRepush = allowAlreadySeen
 	pCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	resp, err := e.cloudClient.PushMatchIngest(pCtx, srv, code, pin, payload)
+	resp, err := e.cloudClient.PushMatchIngest(pCtx, srv, code, pin, pushPayload)
 	if err != nil {
 		e.addLog("error", fmt.Sprintf("云端战绩同步失败（可点「重推最近战绩」重试）: %v", err))
 		return

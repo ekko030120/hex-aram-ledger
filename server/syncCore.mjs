@@ -2427,11 +2427,40 @@ export function createSyncServer(options = {}) {
             }
 
             if (validated.ingest.gameId) {
-              const existing = record.pendingIngests.find(
+              const existingIdx = record.pendingIngests.findIndex(
                 (item) => item.gameId && item.gameId === validated.ingest.gameId
               );
-              if (existing) {
-                sendJson(res, 200, { ingest: existing, duplicate: true });
+              if (existingIdx >= 0) {
+                const existing = record.pendingIngests[existingIdx];
+                const shouldReplace =
+                  body.forceRepush === true ||
+                  (!existing.consumed &&
+                    validated.ingest.assistantMode &&
+                    validated.ingest.assistantMode !== existing.assistantMode);
+                if (!shouldReplace) {
+                  sendJson(res, 200, { ingest: existing, duplicate: true });
+                  return;
+                }
+                record.pendingIngests[existingIdx] = validated.ingest;
+                metrics.ingestsReceived += 1;
+                record.lastActiveAt = new Date().toISOString();
+                persistRoom(record);
+                if (liveTelemetryByRoom.has(roomCode)) {
+                  liveTelemetryByRoom.delete(roomCode);
+                  broadcast(roomCode, 'live_telemetry', {
+                    roomCode,
+                    telemetry: null,
+                  });
+                }
+                broadcast(roomCode, 'match_ingested', {
+                  roomCode,
+                  ingest: validated.ingest,
+                });
+                sendJson(res, 200, {
+                  ingest: validated.ingest,
+                  duplicate: false,
+                  updated: true,
+                });
                 return;
               }
             }
@@ -2556,7 +2585,8 @@ export function createSyncServer(options = {}) {
           return;
         }
         const inline = parsedUrl.searchParams.get('inline') === '1';
-        if (method === 'GET' && !req.headers.range) {
+        const isBinaryDownload = /\.(exe|zip|msi|dmg|tar\.gz)$/i.test(decodedName);
+        if (method === 'GET' && !req.headers.range && isBinaryDownload) {
           metrics.downloadsServed += 1;
         }
         serveDownloadFile(req, res, resolved, decodedName, stat, method, inline);

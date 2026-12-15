@@ -192,7 +192,8 @@
             html += '<div style="margin-top:8px;padding-top:6px;border-top:1px dashed rgba(255,255,255,0.1);font-size:11.5px;color:#BDB9AE;">' +
               r.hookResults.map(hk => {
                 const win = hk.winnerId === 'draw' ? '平局' : (hk.winnerName + ' 胜');
-                return '<div>⚔️ 把挂(' + esc(hk.ratioLabel) + ')：' + esc(hk.playerAName) + ' vs ' + esc(hk.playerBName) + ' → <span class="accent">' + esc(win) + '</span></div>';
+                const kind = hk.singleRound ? '🎁 单局挂包' : '⚔️ 把挂';
+                return '<div>' + kind + '(' + esc(hk.ratioLabel) + ')：' + esc(hk.playerAName) + ' vs ' + esc(hk.playerBName) + ' → <span class="accent">' + esc(win) + '</span></div>';
               }).join('') + '</div>';
           }
           body.innerHTML = html;

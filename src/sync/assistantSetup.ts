@@ -198,6 +198,129 @@ export function alignStatsWithAssistantSetup(
   return { playerStats, matchedCount: byPlayerId.size, unmatchedNames };
 }
 
+/** True when a room player still carries a factory default placeholder name (e.g. 1楼·大飞 / 1号玩家 / 桌长). */
+export function isPlaceholderSeatName(name: string | undefined): boolean {
+  const clean = (name || '').trim();
+  if (!clean) return true;
+  if (/^[1-5]楼[·•.\s]?(大飞|小虎|阿水|左手|小天)$/.test(clean)) return true;
+  if (/^\d+号玩家$/.test(clean)) return true;
+  if (/^(桌长|玩家\d+|席位\d+)$/.test(clean)) return true;
+  return false;
+}
+
+/**
+ * When the web room still uses factory placeholder seat names (like 1楼·大飞..5楼·小天)
+ * and the desktop assistant pushes real players, pair placeholder seats in order to the
+ * desktop summoner names so grouping, stats import, and hooks line up automatically.
+ */
+export function computePlaceholderRenamesFromSetup(
+  setup: AssistantSetupPayload,
+  roomPlayers: Player[]
+): Array<{ playerId: string; oldName: string; newName: string }> {
+  const counted = setup.players.filter((p) => !p.excluded && p.name.trim());
+  const activeSeatPlayers = roomPlayers
+    .filter((p) => p.role === 'player' && p.active)
+    .sort((a, b) => a.seat - b.seat);
+  const placeholderSeats = activeSeatPlayers.filter((p) =>
+    isPlaceholderSeatName(p.name)
+  );
+  if (placeholderSeats.length === 0 || counted.length === 0) return [];
+
+  const takenNames = new Set(
+    roomPlayers
+      .filter((p) => !isPlaceholderSeatName(p.name))
+      .map((p) => p.name.trim().toLowerCase())
+  );
+  const candidateNames = counted
+    .map((p) => p.name.trim().slice(0, 24))
+    .filter((nm) => nm && !isPlaceholderSeatName(nm) && !takenNames.has(nm.toLowerCase()));
+
+  const renames: Array<{ playerId: string; oldName: string; newName: string }> = [];
+  const usedNames = new Set<string>(takenNames);
+  let candIdx = 0;
+  for (const seatPlayer of placeholderSeats) {
+    while (candIdx < candidateNames.length && usedNames.has(candidateNames[candIdx].toLowerCase())) {
+      candIdx += 1;
+    }
+    if (candIdx >= candidateNames.length) break;
+    const nextName = candidateNames[candIdx++];
+    usedNames.add(nextName.toLowerCase());
+    renames.push({
+      playerId: seatPlayer.id,
+      oldName: seatPlayer.name,
+      newName: nextName,
+    });
+  }
+  return renames;
+}
+
+export interface MatchedAssistantHook {
+  playerAId: string;
+  playerBId: string;
+  scoreRatioA: number;
+  scoreRatioB: number;
+  ratioLabel: string;
+  singleRound: boolean;
+}
+
+/** Maps active desktop assistant side hooks / single-round packages onto matched web room player IDs. */
+export function matchAssistantHooksToRoomPlayers(
+  setup: AssistantSetupPayload,
+  roomPlayers: Player[],
+  savedBindings?: Record<string, string>
+): MatchedAssistantHook[] {
+  const activeHooks = (setup.hooks || []).filter((h) => h.active);
+  if (activeHooks.length === 0 || roomPlayers.length < 2) return [];
+
+  const counted = setup.players.filter((p) => !p.excluded);
+  const rows: ParsedScoreboardRow[] = counted.map((p, idx) => ({
+    id: `hk_setup_${idx + 1}`,
+    rawName: setupPlayerSourceName(p),
+    displayName: p.name,
+    kills: 0,
+    deaths: 0,
+    assists: 0,
+    damage: 0,
+    damageTaken: 0,
+    gold: 0,
+    healing: 0,
+    pentakills: 0,
+    confidence: 'high',
+    rawLine: p.name,
+  }));
+  const mapped = matchRowsToRoomPlayers(rows, roomPlayers, savedBindings);
+  const idByName = new Map<string, string>();
+  mapped.forEach((m, idx) => {
+    if (m.targetPlayerId && m.matchScore >= 0.6) {
+      const p = counted[idx];
+      idByName.set(p.name.trim().toLowerCase(), m.targetPlayerId);
+      if (p.gameName) idByName.set(p.gameName.trim().toLowerCase(), m.targetPlayerId);
+    }
+  });
+  for (const rp of roomPlayers) {
+    const k = rp.name.trim().toLowerCase();
+    if (k && !idByName.has(k)) idByName.set(k, rp.id);
+  }
+
+  const out: MatchedAssistantHook[] = [];
+  for (const h of activeHooks) {
+    const aId = idByName.get(h.playerA.trim().toLowerCase());
+    const bId = idByName.get(h.playerB.trim().toLowerCase());
+    if (!aId || !bId || aId === bId) continue;
+    const srA = Math.round(((Number(h.ratioA) || 100) / 100) * 100) / 100;
+    const srB = Math.round(((Number(h.ratioB) || 100) / 100) * 100) / 100;
+    out.push({
+      playerAId: aId,
+      playerBId: bId,
+      scoreRatioA: srA > 0 ? srA : 1,
+      scoreRatioB: srB > 0 ? srB : 1,
+      ratioLabel: h.ratioLabel || `${srA} : ${srB}`,
+      singleRound: Boolean(h.singleRound),
+    });
+  }
+  return out;
+}
+
 /** True when nothing has been typed into the draft yet (safe to re-arrange automatically). */
 export function isPristineDraftStats(stats: RoundPlayerStats[]): boolean {
   return stats.every(

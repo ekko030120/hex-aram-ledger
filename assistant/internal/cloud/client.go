@@ -79,6 +79,7 @@ type MatchIngestPayload struct {
 	AssistantMode      string   `json:"assistantMode,omitempty"`      // 2+2+1 / 2+2 / solo / custom10
 	AssistantModeLabel string   `json:"assistantModeLabel,omitempty"` // 2+2+1 / 2+2 / 个人赛 / 十人自定义
 	WinnerLabels       []string `json:"winnerLabels,omitempty"`
+	ForceRepush        bool     `json:"forceRepush,omitempty"` // explicit user re-push / manual pull updates an existing cloud ingest
 }
 
 // AssistantSetupPlayer describes one roster member exactly as the desktop assistant currently groups them.
