@@ -119,7 +119,7 @@
       dmg.players.forEach(p => { byId[p.id] = p; });
       const playMode = dmg.effectiveMode || dmg.mode || '2+2+1';
       const title = (dmg.isDemo ? '示例数据 · ' : '当前模式 ') + (MODE_LABELS[playMode] || playMode) +
-        (playMode === 'solo' ? '' : (dmg.groupsLocked ? ' · 已抽签锁定' : ' · 尚未抽签'));
+        (playMode === 'solo' ? '' : (dmg.groupsLocked ? ' · 已抽签锁定' : (dmg.floorOrdered ? ' · 按选人楼层' : ' · 尚未抽签')));
       let rows = '';
       if (playMode === 'solo') {
         rows = dmg.players.filter(p => !p.excluded).map((p, i) =>

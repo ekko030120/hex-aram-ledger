@@ -18,3 +18,8 @@ promo/audio/
 promo/shots/
 promo/hex-aram-promo.mp4
 promo/ffmpeg_render.log
+promo/tutorial_audio/
+promo/tutorial_shots/
+promo/hex-aram-tutorial-v251.mp4
+promo/ffmpeg_tutorial_render.log
+promo/wuguan_real_matches.json

@@ -108,7 +108,11 @@ interface RecordRoundTabProps {
   onOpenLiveSync?: () => void;
   onQuickAddPlayer?: (name: string) => Promise<{ ok: boolean; error?: string }>;
   onQuickFillFiveSeats?: () => Promise<void>;
-  onRenamePlayer?: (playerId: string, newName: string) => void;
+  onRenamePlayer?: (
+    playerId: string,
+    newName: string,
+    options?: { silent?: boolean }
+  ) => void;
   onAddHook?: (hook: PersistentHook) => void;
   onUpdateHook?: (hookId: string, patch: Partial<PersistentHook>) => void;
   onDeleteHook?: (hookId: string) => void;
@@ -426,8 +430,9 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
   const [zeroSaveArmed, setZeroSaveArmed] = useState(false);
   const hooksSectionRef = useRef<HTMLDivElement | null>(null);
 
-  // Follow the desktop assistant: when the host switches 2+2+1 / 2+2 / 个人赛 / 十人 or redraws
-  // groups, re-arrange a still-empty draft the same way (never touches typed numbers).
+  // Follow the desktop assistant: when the host switches 2+2+1 / 2+2 / 个人赛 / 十人, enters
+  // ChampSelect (1F-5F floors), or redraws groups, re-arrange a still-empty draft the same way
+  // (never touches typed numbers; on a fresh 0-round room with factory placeholders, also syncs seat names).
   const lastAutoAlignSigRef = useRef<string>('');
   useEffect(() => {
     if (!assistantSetup || isReadOnlyView || editingRound) return;
@@ -444,13 +449,66 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
         return;
       }
       const bindings = loadSavedSummonerBindings();
-      setDraft((prev) =>
-        applyAssistantSetupToRoundInput(prev, assistantSetup, room.players, bindings).draft
+      let effectiveRoomPlayers = room.players;
+      let renamedCount = 0;
+      if (room.rounds.length === 0 && onRenamePlayer) {
+        const renames = computePlaceholderRenamesFromSetup(assistantSetup, room.players);
+        if (renames.length > 0) {
+          const renameMap = new Map<string, string>();
+          for (const r of renames) {
+            onRenamePlayer(r.playerId, r.newName, { silent: true });
+            renameMap.set(r.playerId, r.newName);
+          }
+          renamedCount = renameMap.size;
+          effectiveRoomPlayers = room.players.map((p) =>
+            renameMap.has(p.id) ? { ...p, name: renameMap.get(p.id)! } : p
+          );
+        }
+      }
+      const previewAlign = alignStatsWithAssistantSetup(
+        draft.playerStats,
+        assistantSetup,
+        effectiveRoomPlayers,
+        bindings
       );
-      setAssistantAlignNote(`已自动跟随电脑助手的「${label}」模式和分组`);
+      setDraft((prev) =>
+        applyAssistantSetupToRoundInput(
+          prev,
+          assistantSetup,
+          effectiveRoomPlayers,
+          bindings
+        ).draft
+      );
+      const floorPart = assistantSetup.floorOrdered ? '与选人楼层分组' : '和分组';
+      const renameSuffix =
+        renamedCount > 0 ? `（已同步 ${renamedCount} 个座位名）` : '';
+      if (
+        previewAlign.matchedCount > 0 &&
+        previewAlign.unmatchedNames.length === 0
+      ) {
+        setAssistantAlignNote(
+          `已自动跟随电脑助手的「${label}」模式${floorPart}${renameSuffix}`
+        );
+      } else if (previewAlign.matchedCount > 0) {
+        setAssistantAlignNote(
+          `已切到「${label}」并同步 ${previewAlign.matchedCount} 人${renameSuffix}；${previewAlign.unmatchedNames.join('、')} 待匹配`
+        );
+      } else {
+        setAssistantAlignNote(
+          `已切到「${label}」，当前座位名与助手不同，可点右侧按钮同步或赛后导入时自动匹配`
+        );
+      }
     }, 0);
     return () => clearTimeout(timer);
-  }, [assistantSetup, draft.playerStats, editingRound, isReadOnlyView, room.players]);
+  }, [
+    assistantSetup,
+    draft.playerStats,
+    editingRound,
+    isReadOnlyView,
+    onRenamePlayer,
+    room.players,
+    room.rounds.length,
+  ]);
 
   const handleAlignWithAssistant = () => {
     if (!assistantSetup || isReadOnlyView) return;
@@ -461,7 +519,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
       : [];
     const renameMap = new Map<string, string>();
     for (const r of renames) {
-      onRenamePlayer?.(r.playerId, r.newName);
+      onRenamePlayer?.(r.playerId, r.newName, { silent: true });
       renameMap.set(r.playerId, r.newName);
     }
     const effectiveRoomPlayers =
@@ -1738,7 +1796,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
             </span>
             {rules.main.mode !== 'none' && (
               <span className="px-2 py-0.5 rounded-md bg-white/[0.05] text-zinc-200 tabular-nums">
-                底注 {formatRanch(rules.main.baseStakeCents, room.unitPreset, { withEmoji: false })}
+                每局 {formatRanch(rules.main.baseStakeCents, room.unitPreset, { withEmoji: false })}
               </span>
             )}
             {draft.voidScope !== 'none' && (

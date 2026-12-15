@@ -200,4 +200,55 @@ describe('desktop assistant ↔ web mode / group correspondence', () => {
     expect(matchedHooks[0]).toMatchObject({ scoreRatioA: 1, scoreRatioB: 1.5, singleRound: false });
     expect(matchedHooks[1]).toMatchObject({ scoreRatioA: 1, scoreRatioB: 1, singleRound: true });
   });
+
+  it('tracks floorOrdered and per-player ChampSelect floors in assistantSetupSignature', () => {
+    const base: AssistantSetupPayload = {
+      ...setup22,
+      mode: '2+2+1',
+      modeLabel: '212',
+      groupsLocked: false,
+      floorOrdered: false,
+      players: [
+        { name: '无关风月', group: 'A', multiplier: 1, factorPct: 100, isHost: true, excluded: false },
+        { name: 'Deft', group: 'A', multiplier: 1, factorPct: 100, isHost: false, excluded: false },
+        { name: '任朝暮OwO', group: 'B', multiplier: 2, factorPct: 100, isHost: false, excluded: false },
+        { name: '41200002', group: 'C', multiplier: 1, factorPct: 100, isHost: false, excluded: false },
+        { name: '听细雨点点', group: 'C', multiplier: 1, factorPct: 100, isHost: false, excluded: false },
+      ],
+    };
+    const withFloors: AssistantSetupPayload = {
+      ...base,
+      floorOrdered: true,
+      players: base.players.map((p, i) => ({ ...p, floor: i + 1 })),
+    };
+    expect(assistantSetupSignature(withFloors)).not.toBe(assistantSetupSignature(base));
+  });
+
+  it('preserves 212 B-group solo groupMultiplier=2 without mislabeling C-group duo as solo x2', () => {
+    const parsed = ingestPayloadToParsedScoreboard({
+      matchOutcome: 'win',
+      players: [
+        { summonerName: '折木夏凪#16538', floor: 1, kills: 10, deaths: 5, assists: 10, damage: 65645, damageTaken: 30000, gold: 15000, healing: 5000, pentakills: 0, group: 'A', groupMultiplier: 1, factorPct: 100 },
+        { summonerName: '夏夏夏夏夏小蝶丶#38147', floor: 2, kills: 5, deaths: 5, assists: 10, damage: 36213, damageTaken: 20000, gold: 14000, healing: 2000, pentakills: 0, group: 'A', groupMultiplier: 1, factorPct: 100 },
+        { summonerName: 'ElectronicsS#58516', floor: 3, kills: 12, deaths: 4, assists: 15, damage: 66351, damageTaken: 25000, gold: 16000, healing: 3000, pentakills: 0, group: 'B', groupMultiplier: 2, factorPct: 100 },
+        { summonerName: '无关风月#86762', floor: 4, kills: 14, deaths: 6, assists: 12, damage: 66417, damageTaken: 40000, gold: 17000, healing: 8000, pentakills: 0, group: 'C', groupMultiplier: 1, factorPct: 100 },
+        { summonerName: '落水不及我意深#54476', floor: 5, kills: 4, deaths: 3, assists: 20, damage: 28001, damageTaken: 10000, gold: 13000, healing: 500, pentakills: 0, group: 'C', groupMultiplier: 1, factorPct: 100 },
+      ],
+      bannedAugmentsDetected: [],
+    });
+    const room = createFreshRoom('212倍数组测试');
+    room.players[0].name = '折木夏凪';
+    room.players[1].name = '夏夏夏夏夏小蝶丶';
+    room.players[2].name = 'ElectronicsS';
+    room.players[3].name = '无关风月';
+    room.players[4].name = '落水不及我意深';
+    const mapped = matchRowsToRoomPlayers(parsed.rows, room.players, {});
+    expect(mapped.map((m) => [m.assistantGroup, m.assistantGroupMultiplier])).toEqual([
+      ['A', 1],
+      ['A', 1],
+      ['B', 2],
+      ['C', 1],
+      ['C', 1],
+    ]);
+  });
 });

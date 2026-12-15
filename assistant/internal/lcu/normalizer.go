@@ -137,19 +137,29 @@ func ExtractChampSelectFloors(session map[string]any, champs *ChampionLookup) *F
 		return entries[i].CellID < entries[j].CellID
 	})
 
-	snap := &FloorSnapshot{
-		byPUUID:      make(map[string]int, len(entries)),
-		bySummonerID: make(map[int64]int, len(entries)),
-		byFullID:     make(map[string]int, len(entries)),
-		byName:       make(map[string]int, len(entries)),
-		nameCounts:   make(map[string]int, len(entries)),
-		byChampID:    make(map[int]int, len(entries)),
-		byChampName:  make(map[string]int, len(entries)),
+	return RebuildFloorSnapshot(entries)
+}
+
+// RebuildFloorSnapshot assigns 1-based floors in slice order and builds all lookup indices.
+func RebuildFloorSnapshot(entries []FloorEntry) *FloorSnapshot {
+	if len(entries) == 0 {
+		return nil
 	}
-	for i := range entries {
+	copied := make([]FloorEntry, len(entries))
+	copy(copied, entries)
+	snap := &FloorSnapshot{
+		byPUUID:      make(map[string]int, len(copied)),
+		bySummonerID: make(map[int64]int, len(copied)),
+		byFullID:     make(map[string]int, len(copied)),
+		byName:       make(map[string]int, len(copied)),
+		nameCounts:   make(map[string]int, len(copied)),
+		byChampID:    make(map[int]int, len(copied)),
+		byChampName:  make(map[string]int, len(copied)),
+	}
+	for i := range copied {
 		floor := i + 1
-		entries[i].Floor = floor
-		e := entries[i]
+		copied[i].Floor = floor
+		e := copied[i]
 		if e.PUUID != "" {
 			snap.byPUUID[e.PUUID] = floor
 		}
@@ -170,8 +180,116 @@ func ExtractChampSelectFloors(session map[string]any, champs *ChampionLookup) *F
 			snap.byChampName[ck] = floor
 		}
 	}
-	snap.Entries = entries
+	snap.Entries = copied
 	return snap
+}
+
+// ExtractSessionTeamFloors derives a fallback 1F-5F FloorSnapshot from `/lol-gameflow/v1/session`
+// (`gameData.teamOne` / `gameData.teamTwo`) when the assistant launches after ChampSelect ended
+// (e.g. during GameStart or InProgress). Preserves team slot order (1..5) and backfills championId
+// from `gameData.playerChampionSelections` when absent on the team entry.
+func ExtractSessionTeamFloors(sess map[string]any, localPUUID string, localSummonerID int64, champs *ChampionLookup) *FloorSnapshot {
+	if sess == nil {
+		return nil
+	}
+	gd := asMap(sess["gameData"])
+	if gd == nil {
+		return nil
+	}
+	localPUUID = CleanPUUID(localPUUID)
+	if localPUUID == "" && localSummonerID <= 0 {
+		return nil
+	}
+
+	champByPUUID := make(map[string]int)
+	champByInternal := make(map[string]int)
+	for _, rawSel := range asSlice(gd["playerChampionSelections"]) {
+		sel := asMap(rawSel)
+		if sel == nil {
+			continue
+		}
+		cid := safeInt(sel["championId"])
+		if cid <= 0 {
+			continue
+		}
+		if pu := CleanPUUID(asString(sel["puuid"])); pu != "" {
+			champByPUUID[pu] = cid
+		}
+		if in := strings.ToLower(strings.TrimSpace(asString(sel["summonerInternalName"]))); in != "" {
+			champByInternal[in] = cid
+		}
+	}
+
+	parseTeam := func(raw []any) ([]FloorEntry, bool) {
+		entries := make([]FloorEntry, 0, len(raw))
+		hasLocal := false
+		for idx, item := range raw {
+			m := asMap(item)
+			if m == nil || asBool(m["isBot"]) || asBool(m["botPlayer"]) {
+				continue
+			}
+			rawPU := strings.TrimSpace(asString(m["puuid"]))
+			pu := CleanPUUID(rawPU)
+			sid := safeInt64(m["summonerId"])
+			if rawPU == EmptyPUUID && sid == 0 {
+				continue
+			}
+			if (localPUUID != "" && pu == localPUUID) || (localSummonerID > 0 && sid == localSummonerID) {
+				hasLocal = true
+			}
+			name := strings.TrimSpace(firstNonEmpty(
+				asString(m["riotIdGameName"]),
+				asString(m["gameName"]),
+				asString(m["summonerName"]),
+			))
+			tagLine := strings.TrimSpace(firstNonEmpty(
+				asString(m["riotIdTagLine"]),
+				asString(m["riotIdTagline"]),
+				asString(m["tagLine"]),
+				asString(m["gameTag"]),
+			))
+			if hashIdx := strings.Index(name, "#"); hashIdx > 0 {
+				if tagLine == "" {
+					tagLine = strings.TrimSpace(name[hashIdx+1:])
+				}
+				name = strings.TrimSpace(name[:hashIdx])
+			}
+			champID := safeInt(m["championId"])
+			if champID <= 0 && pu != "" {
+				champID = champByPUUID[pu]
+			}
+			if champID <= 0 {
+				if in := strings.ToLower(strings.TrimSpace(asString(m["summonerInternalName"]))); in != "" {
+					champID = champByInternal[in]
+				}
+			}
+			champName := ""
+			if champID > 0 && champs != nil {
+				champName = champs.Lookup(champID)
+			}
+			entries = append(entries, FloorEntry{
+				CellID:       idx,
+				SummonerID:   sid,
+				PUUID:        pu,
+				SummonerName: name,
+				TagLine:      tagLine,
+				ChampionID:   champID,
+				ChampionName: champName,
+			})
+		}
+		return entries, hasLocal
+	}
+
+	var chosen []FloorEntry
+	if t1, ok := parseTeam(asSlice(gd["teamOne"])); ok && len(t1) >= 2 && len(t1) <= 5 {
+		chosen = t1
+	} else if t2, ok := parseTeam(asSlice(gd["teamTwo"])); ok && len(t2) >= 2 && len(t2) <= 5 {
+		chosen = t2
+	}
+	if len(chosen) == 0 {
+		return nil
+	}
+	return RebuildFloorSnapshot(chosen)
 }
 
 func fullRiotKeyFromName(name string) string {

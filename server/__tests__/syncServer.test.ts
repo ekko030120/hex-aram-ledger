@@ -1814,4 +1814,59 @@ describe('Multi-device real-time sync server (HTTP + SSE + persistence + PIN + i
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('preserves floorOrdered and per-player ChampSelect floors on /assistant-setup', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hex-aram-floor-'));
+    const inst = createSyncServer({
+      dataDir: path.join(tmpDir, 'data'),
+      deployMode: 'cloud',
+      publicOrigin: 'https://hd.thewzy.com',
+      rateLimits: { disabled: true },
+    });
+    const baseUrl = await new Promise<string>((resolve) => {
+      inst.server.listen(0, '127.0.0.1', () => {
+        const addr = inst.server.address() as { port: number };
+        resolve(`http://127.0.0.1:${addr.port}`);
+      });
+    });
+    try {
+      const createRes = await fetch(`${baseUrl}/api/rooms`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ room: createDemoRoom() }),
+      });
+      const created = (await createRes.json()) as { roomCode: string };
+      const postRes = await fetch(`${baseUrl}/api/rooms/${created.roomCode}/assistant-setup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          active: true,
+          mode: '2+2+1',
+          modeLabel: '212',
+          groupsLocked: false,
+          floorOrdered: true,
+          rosterSource: 'lcu',
+          players: [
+            { name: '无关风月', group: 'A', floor: 1, multiplier: 1, factorPct: 100, isHost: true },
+            { name: 'Deft', group: 'A', floor: 2, multiplier: 1, factorPct: 100 },
+            { name: '任朝暮OwO', group: 'B', floor: 3, multiplier: 2, factorPct: 100 },
+            { name: '41200002', group: 'C', floor: 4, multiplier: 1, factorPct: 100 },
+            { name: '听细雨点点', group: 'C', floor: 5, multiplier: 1, factorPct: 100 },
+          ],
+          hooks: [],
+        }),
+      });
+      expect(postRes.status).toBe(200);
+      const body = (await postRes.json()) as {
+        ok: boolean;
+        setup: { floorOrdered: boolean; players: Array<{ name: string; floor?: number }> };
+      };
+      expect(body.ok).toBe(true);
+      expect(body.setup.floorOrdered).toBe(true);
+      expect(body.setup.players.map((p) => p.floor)).toEqual([1, 2, 3, 4, 5]);
+    } finally {
+      await inst.closeAll();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

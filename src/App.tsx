@@ -989,7 +989,7 @@ export function App() {
             onOpenLiveSync={() => setLiveSyncOpen(true)}
             onQuickAddPlayer={handleQuickAddPlayer}
             onQuickFillFiveSeats={handleQuickFillFiveSeats}
-            onRenamePlayer={(playerId, newName) => {
+            onRenamePlayer={(playerId, newName, options) => {
               const target = activeRoom.players.find((p) => p.id === playerId);
               const clean = newName.trim().slice(0, 24);
               if (!target || !clean) return;
@@ -999,11 +999,15 @@ export function App() {
                   p.name.trim().toLowerCase() === clean.toLowerCase()
               );
               if (dup) {
-                showToast(`昵称「${clean}」与同桌其他玩家重复，请换一个名称`);
+                if (!options?.silent) {
+                  showToast(`昵称「${clean}」与同桌其他玩家重复，请换一个名称`);
+                }
                 return;
               }
               store.upsertPlayer({ ...target, name: clean });
-              showToast(`已改名为「${clean}」`);
+              if (!options?.silent) {
+                showToast(`已改名为「${clean}」`);
+              }
             }}
             onAddHook={store.addPersistentHook}
             onUpdateHook={store.updatePersistentHook}
@@ -1030,7 +1034,7 @@ export function App() {
                     : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
-                总账与转账
+                总账与结清
               </button>
               <button
                 type="button"

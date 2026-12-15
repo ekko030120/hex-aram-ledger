@@ -55,12 +55,16 @@ export function AssistantSetupStrip({
           {setup.mode !== 'solo' && (
             <span
               className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${
-                setup.groupsLocked
+                setup.groupsLocked || setup.floorOrdered
                   ? 'bg-emerald-500/15 border border-emerald-400/40 text-emerald-200'
                   : 'bg-white/[0.05] border border-white/[0.1] text-zinc-300'
               }`}
             >
-              {setup.groupsLocked ? '已抽签锁定' : '尚未抽签'}
+              {setup.groupsLocked
+                ? '已抽签锁定'
+                : setup.floorOrdered
+                ? '已按选人楼层自动分组'
+                : '尚未抽签'}
             </span>
           )}
           {setup.senderName && (
@@ -90,6 +94,9 @@ export function AssistantSetupStrip({
                   className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-white/[0.05] text-zinc-100"
                   title={p.gameName && p.gameName !== p.name ? `游戏ID：${p.gameName}` : undefined}
                 >
+                  {p.floor && p.floor >= 1 && p.floor <= 5 ? (
+                    <span className="text-[10px] font-mono text-emerald-300">{p.floor}F</span>
+                  ) : null}
                   {p.isHost && <span aria-label="房主">👑</span>}
                   {p.name}
                   {p.factorPct && p.factorPct !== 100 ? (

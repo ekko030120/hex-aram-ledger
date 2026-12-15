@@ -1107,7 +1107,19 @@ export const AutoEntryModal: React.FC<AutoEntryModalProps> = ({
                                 className="px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-200 text-[10px] font-bold"
                                 title="电脑助手本局的分组"
                               >
-                                {assistantGroupLabel(row.assistantGroup, row.assistantGroup === 'C' ? 2 : 1)}
+                                {assistantGroupLabel(
+                                  row.assistantGroup,
+                                  row.assistantGroupMultiplier ??
+                                    (row.assistantGroup === 'A' ||
+                                    row.assistantGroup === 'B' ||
+                                    row.assistantGroup === 'C'
+                                      ? mappings.filter(
+                                          (r) => !r.excluded && r.assistantGroup === row.assistantGroup
+                                        ).length === 1
+                                        ? 2
+                                        : 1
+                                      : 1)
+                                )}
                               </span>
                             )}
                             {row.excluded && (

@@ -340,6 +340,7 @@ export function assistantSetupSignature(setup: AssistantSetupPayload | null | un
   return JSON.stringify({
     m: setup.mode,
     l: setup.groupsLocked,
-    p: setup.players.map((p) => [p.name, p.group || '', p.factorPct, p.excluded]),
+    fo: Boolean(setup.floorOrdered),
+    p: setup.players.map((p) => [p.name, p.group || '', p.floor || 0, p.factorPct, p.excluded]),
   });
 }

@@ -624,6 +624,7 @@ export function matchRowsToRoomPlayers(
       augments: row.augments,
       displayName: row.displayName,
       assistantGroup: row.assistantGroup,
+      assistantGroupMultiplier: row.assistantGroupMultiplier,
       assistantFactorPct: row.assistantFactorPct,
       excluded: row.excluded,
     };
@@ -659,6 +660,10 @@ export function ingestPayloadToParsedScoreboard(
     augments: p.augments,
     displayName: p.displayName || undefined,
     assistantGroup: p.group || undefined,
+    assistantGroupMultiplier:
+      typeof p.groupMultiplier === 'number' && Number.isFinite(p.groupMultiplier) && p.groupMultiplier > 0
+        ? Math.round(p.groupMultiplier)
+        : undefined,
     assistantFactorPct:
       typeof p.factorPct === 'number' && Number.isFinite(p.factorPct) && p.factorPct > 0
         ? p.factorPct

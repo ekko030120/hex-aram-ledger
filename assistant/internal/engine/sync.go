@@ -147,6 +147,8 @@ func hudSetupLines(ds damage.StateSnapshot) (string, string) {
 	}
 	if ds.GroupsLocked {
 		title += " · 已抽签锁定"
+	} else if ds.FloorOrdered {
+		title += " · 按选人楼层"
 	} else {
 		title += " · 尚未抽签"
 	}
@@ -221,6 +223,7 @@ func (e *Engine) BuildAssistantSetup() cloud.AssistantSetupPayload {
 		ModeLabel:    ModeLabel(play),
 		Formula:      ds.ModeFormula,
 		GroupsLocked: ds.GroupsLocked,
+		FloorOrdered: ds.FloorOrdered,
 		RosterSource: ds.RosterSource,
 		Rev:          ds.Rev,
 		Players:      make([]cloud.AssistantSetupPlayer, 0, len(ds.Players)),
@@ -235,6 +238,7 @@ func (e *Engine) BuildAssistantSetup() cloud.AssistantSetupPayload {
 			GameName:      p.GameName,
 			TagLine:       p.TagLine,
 			ProfileIconID: p.ProfileIconID,
+			Floor:         p.Floor,
 			Multiplier:    1,
 			FactorPct:     int(p.Factor),
 			IsHost:        p.IsHost,

@@ -7,6 +7,8 @@ export interface AssistantRowInfo {
   displayName?: string;
   /** Group the assistant settled this player in: A/B/C/OUT (2+2+1, 2+2) or BLUE/RED (十人). */
   assistantGroup?: AssistantGroupId;
+  /** Group multiplier (e.g. 2 for the 3F B-group solo player in 212). */
+  assistantGroupMultiplier?: number;
   /** Personal factor in hundredths (115 = 1.15x). */
   assistantFactorPct?: number;
   /** In the game, but the host marked them as 路人 (not counted). */

@@ -24,7 +24,7 @@ import (
 )
 
 // AppVersion is the semantic version of this binary (overridable via -ldflags -X).
-var AppVersion = "2.5.0"
+var AppVersion = "2.5.1"
 
 // SavedConfig persists non-sensitive assistant settings under %LOCALAPPDATA%\HexAramAssistant.
 type SavedConfig struct {
@@ -1656,13 +1656,15 @@ func (e *Engine) runConnectedLCUSession(ctx context.Context, creds lcu.Credentia
 	if fatal := e.handlePhaseQuery(ctx, client, &lastPhase); fatal {
 		return
 	}
-	if lastPhase == "" || lastPhase == "Matchmaking" || lastPhase == "ReadyCheck" {
+	if lastPhase == "" || lastPhase == "Matchmaking" || lastPhase == "ReadyCheck" ||
+		lastPhase == "ChampSelect" || lastPhase == "GameStart" || lastPhase == "InProgress" || lastPhase == "Reconnect" {
 		pollCtx, cancelPoll := context.WithTimeout(ctx, 3*time.Second)
 		e.pollLobby(pollCtx, client)
 		cancelPoll()
-		if lastPhase == "Matchmaking" || lastPhase == "ReadyCheck" {
+		if lastPhase != "" {
 			e.latchLobbyForMatch(true)
 		}
+		e.applyCurrentFloorsToDamage()
 	}
 
 	// Start LCU WebSocket listener in background for zero-delay ChampSelect/EndOfGame events
@@ -2038,7 +2040,7 @@ func (e *Engine) handleWSEvent(ctx context.Context, client *lcu.Client, ev lcu.W
 		}
 		var sess map[string]any
 		if lcu.DecodeJSONUseNumber(ev.Data, &sess) == nil && sess != nil {
-			e.captureGameIDFromSession(sess)
+			e.captureGameIDFromSessionWithClient(ctx, client, sess)
 		}
 	case uri == "/lol-champ-select/v1/session":
 		if strings.EqualFold(ev.EventType, "Delete") {
@@ -2193,6 +2195,7 @@ func (e *Engine) captureLobby(ctx context.Context, client *lcu.Client, lobby map
 	if changed := e.damage.SyncLobbyMembers(snap); changed {
 		e.addLog("ok", fmt.Sprintf("已同步客户端大厅成员（共 %d 人）", len(snap.Members)))
 	}
+	e.applyCurrentFloorsToDamage()
 }
 
 // FetchLCUBackdrop fetches the current summoner's profile splash art (read-only, per-account cached).
@@ -2321,10 +2324,17 @@ func (e *Engine) onPhaseTransition(ctx context.Context, client *lcu.Client, phas
 			e.sessionModeGID = ""
 			e.sessionFetchTried = ""
 			e.mu.Unlock()
+		}
+		e.mu.RLock()
+		needChampPoll := prev != "ChampSelect" || e.floors == nil || len(e.floors.Entries) == 0 || !e.wsConnected
+		e.mu.RUnlock()
+		if needChampPoll && client != nil {
+			csCtx, csCancel := context.WithTimeout(ctx, 2*time.Second)
 			var session map[string]any
-			if err := client.GetJSON(ctx, "/lol-champ-select/v1/session", &session); err == nil && session != nil {
+			if err := client.GetJSON(csCtx, "/lol-champ-select/v1/session", &session); err == nil && session != nil {
 				e.captureChampSelect(ctx, client, session)
 			}
+			csCancel()
 		}
 	case "GameStart", "InProgress", "Reconnect":
 		e.latchLobbyForMatch(false)
@@ -2438,7 +2448,33 @@ func (e *Engine) getFreshExpectedGameID() string {
 	return gid
 }
 
+func (e *Engine) applyCurrentFloorsToDamage() {
+	e.mu.RLock()
+	snap := e.floors
+	e.mu.RUnlock()
+	if snap == nil || len(snap.Entries) == 0 {
+		return
+	}
+	seats := make([]damage.FloorSeat, 0, len(snap.Entries))
+	for _, entry := range snap.Entries {
+		seats = append(seats, damage.FloorSeat{
+			Floor:      entry.Floor,
+			PUUID:      entry.PUUID,
+			SummonerID: entry.SummonerID,
+			Name:       entry.SummonerName,
+			TagLine:    entry.TagLine,
+		})
+	}
+	if e.damage.ApplyChampSelectFloors(seats) {
+		e.addLog("ok", "已按选人楼层顺序排好「对局」页（212 即 1-2楼 / 3楼 / 4-5楼）")
+	}
+}
+
 func (e *Engine) captureGameIDFromSession(sess map[string]any) {
+	e.captureGameIDFromSessionWithClient(context.Background(), nil, sess)
+}
+
+func (e *Engine) captureGameIDFromSessionWithClient(ctx context.Context, client *lcu.Client, sess map[string]any) {
 	if sess == nil {
 		return
 	}
@@ -2449,17 +2485,71 @@ func (e *Engine) captureGameIDFromSession(sess map[string]any) {
 	e.noteSessionMode(sess)
 	e.noteSessionParty(sess)
 	gid := lcu.AsIDString(gd["gameId"])
-	if gid == "" || gid == "0" {
-		return
+	if gid != "" && gid != "0" {
+		e.bindHandoffGameID(gid)
+		e.mu.Lock()
+		e.lastActiveGameID = gid
+		if !e.seenGameIDs[gid] && !e.capturedGameIDs[gid] {
+			e.gameIDQueriedForMatch = true
+			e.postGameSettled = false
+		}
+		e.mu.Unlock()
 	}
-	e.bindHandoffGameID(gid)
-	e.mu.Lock()
-	e.lastActiveGameID = gid
-	if !e.seenGameIDs[gid] && !e.capturedGameIDs[gid] {
-		e.gameIDQueriedForMatch = true
-		e.postGameSettled = false
+
+	// Fallback floor recovery when assistant starts mid-game (GameStart / InProgress / Reconnect / post-game)
+	// and missed ChampSelect: never overrides true ChampSelect cellId floors and never runs in Lobby/ChampSelect.
+	sessPhase, _ := sess["phase"].(string)
+	e.mu.RLock()
+	curPhase := e.phase
+	needFallbackFloors := e.floors == nil || len(e.floors.Entries) == 0
+	localPUUID := e.localPUUID
+	localSID := e.localSummonerID
+	e.mu.RUnlock()
+	effectivePhase := strings.TrimSpace(sessPhase)
+	if effectivePhase == "" {
+		effectivePhase = curPhase
 	}
-	e.mu.Unlock()
+	isPostChampMatchPhase := effectivePhase == "GameStart" || effectivePhase == "InProgress" ||
+		effectivePhase == "Reconnect" || effectivePhase == "WaitingForStats" ||
+		effectivePhase == "PreEndOfGame" || effectivePhase == "EndOfGame"
+	if isPostChampMatchPhase && needFallbackFloors {
+		if v := sessionGameVerdict(sess); !v.Known || v.Counted {
+			if fb := lcu.ExtractSessionTeamFloors(sess, localPUUID, localSID, e.champs); fb != nil && len(fb.Entries) >= 2 {
+				if client != nil {
+					enriched := false
+					entries := append([]lcu.FloorEntry(nil), fb.Entries...)
+					for i := range entries {
+						if entries[i].SummonerName == "" || entries[i].TagLine == "" {
+							if prof, ok := e.lookupSummonerProfileCached(ctx, client, entries[i].PUUID, entries[i].SummonerID); ok {
+								if entries[i].SummonerName == "" && prof.GameName != "" {
+									entries[i].SummonerName = prof.GameName
+									enriched = true
+								}
+								if entries[i].TagLine == "" && prof.TagLine != "" {
+									entries[i].TagLine = prof.TagLine
+									enriched = true
+								}
+							}
+						}
+					}
+					if enriched {
+						fb = lcu.RebuildFloorSnapshot(entries)
+					}
+				}
+				installed := false
+				e.mu.Lock()
+				if e.floors == nil || len(e.floors.Entries) == 0 {
+					e.floors = fb
+					installed = true
+				}
+				e.mu.Unlock()
+				if installed {
+					e.addLog("ok", fmt.Sprintf("已从对局会话恢复楼层顺序（共 %d 楼，用于 212 分组与结算匹配）", len(fb.Entries)))
+					e.applyCurrentFloorsToDamage()
+				}
+			}
+		}
+	}
 }
 
 func (e *Engine) captureActiveGameID(ctx context.Context, client *lcu.Client) {
@@ -2478,7 +2568,7 @@ func (e *Engine) captureActiveGameID(ctx context.Context, client *lcu.Client) {
 	if err := client.GetJSON(qCtx, "/lol-gameflow/v1/session", &sess); err != nil || sess == nil {
 		return
 	}
-	e.captureGameIDFromSession(sess)
+	e.captureGameIDFromSessionWithClient(qCtx, client, sess)
 }
 
 func (e *Engine) captureChampSelect(ctx context.Context, client *lcu.Client, session map[string]any) {
@@ -2556,19 +2646,7 @@ func (e *Engine) captureChampSelect(ctx context.Context, client *lcu.Client, ses
 		e.addLog("ok", fmt.Sprintf("已捕获选人楼层顺序（共 %d 楼，用于分组与楼层精准匹配）", len(snap.Entries)))
 	}
 	// Seat tonight's roster by floor: 212 reads 1-2楼 / 3楼 / 4-5楼 before the game even starts.
-	seats := make([]damage.FloorSeat, 0, len(snap.Entries))
-	for _, entry := range snap.Entries {
-		seats = append(seats, damage.FloorSeat{
-			Floor:      entry.Floor,
-			PUUID:      entry.PUUID,
-			SummonerID: entry.SummonerID,
-			Name:       entry.SummonerName,
-			TagLine:    entry.TagLine,
-		})
-	}
-	if e.damage.ApplyChampSelectFloors(seats) {
-		e.addLog("ok", "已按选人楼层顺序排好「对局」页（212 即 1-2楼 / 3楼 / 4-5楼）")
-	}
+	e.applyCurrentFloorsToDamage()
 
 	if !shouldPush {
 		return

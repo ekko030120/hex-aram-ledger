@@ -65,6 +65,7 @@ export interface AssistantSetupPlayer {
   profileIconId?: number;
   group?: AssistantGroupId;
   groupLabel?: string;
+  floor?: number;
   multiplier: number;
   factorPct: number;
   isHost: boolean;
@@ -89,6 +90,7 @@ export interface AssistantSetupPayload {
   modeLabel: string;
   formula: string;
   groupsLocked: boolean;
+  floorOrdered?: boolean;
   rosterSource: string;
   players: AssistantSetupPlayer[];
   hooks: AssistantSetupHook[];

@@ -383,3 +383,42 @@ func TestTencentHN10Queue2400And2450ExcludeArena1700AndGameClientEogAnd64BitIDs(
 		t.Fatalf("red Jayce must receive 1025, got %+v", mirrorTarget.Players[1].Augments)
 	}
 }
+
+func TestExtractSessionTeamFloorsFallback(t *testing.T) {
+	champs := NewChampionLookup()
+	sess := map[string]any{
+		"phase": "InProgress",
+		"gameData": map[string]any{
+			"gameId": 99001122,
+			"queue":  map[string]any{"id": 2400, "gameMode": "KIWI", "mapId": 12},
+			"teamOne": []any{
+				map[string]any{"puuid": "e1", "summonerId": 1, "riotIdGameName": "敌一"},
+				map[string]any{"puuid": "e2", "summonerId": 2, "riotIdGameName": "敌二"},
+			},
+			"teamTwo": []any{
+				map[string]any{"puuid": "p-a", "summonerId": 11, "riotIdGameName": "无关风月", "riotIdTagLine": "86762"},
+				map[string]any{"puuid": "p-b", "summonerId": 12, "riotIdGameName": "Deft", "riotIdTagLine": "55761"},
+				map[string]any{"puuid": "p-c", "summonerId": 13, "riotIdGameName": "任朝暮OwO", "riotIdTagLine": "33998"},
+				map[string]any{"puuid": "p-d", "summonerId": 14, "riotIdGameName": "41200002", "riotIdTagLine": "73810"},
+				map[string]any{"puuid": "p-e", "summonerId": 15, "riotIdGameName": "听细雨点点", "riotIdTagLine": "60711"},
+			},
+			"playerChampionSelections": []any{
+				map[string]any{"puuid": "p-a", "championId": 126},
+				map[string]any{"puuid": "p-c", "championId": 99},
+			},
+		},
+	}
+
+	floors := ExtractSessionTeamFloors(sess, "p-a", 11, champs)
+	if floors == nil || len(floors.Entries) != 5 {
+		t.Fatalf("expected 5 session team floor entries, got %+v", floors)
+	}
+	if floors.ResolveFloor("p-a", 0, "", 0, "") != 1 ||
+		floors.ResolveFloor("p-c", 0, "", 0, "") != 3 ||
+		floors.ResolveFloor("p-e", 0, "", 0, "") != 5 {
+		t.Fatalf("unexpected floor order: %+v", floors.Entries)
+	}
+	if floors.Entries[0].ChampionID != 126 || floors.Entries[2].ChampionID != 99 {
+		t.Fatalf("expected championId backfilled from playerChampionSelections, got %+v", floors.Entries)
+	}
+}

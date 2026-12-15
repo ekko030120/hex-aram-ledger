@@ -15,7 +15,7 @@ import (
 	"hex-aram-assistant/internal/protocol"
 )
 
-const defaultUserAgent = "HexAramAssistant/2.5.0 (OfficialReadOnly)"
+const defaultUserAgent = "HexAramAssistant/2.5.1 (OfficialReadOnly)"
 
 // HTTPError represents a non-2xx response from the cloud sync server.
 type HTTPError struct {
@@ -91,7 +91,8 @@ type AssistantSetupPlayer struct {
 	ProfileIconID int    `json:"profileIconId,omitempty"`
 	Group         string `json:"group,omitempty"` // A / B / C / OUT / BLUE / RED ("" = 个人赛)
 	GroupLabel    string `json:"groupLabel,omitempty"`
-	Multiplier    int    `json:"multiplier"` // group multiplier (C组单人双倍 = 2)
+	Floor         int    `json:"floor,omitempty"` // 1..5 champ-select floor when known
+	Multiplier    int    `json:"multiplier"`      // group multiplier (3楼单人双倍 = 2)
 	FactorPct     int    `json:"factorPct"`  // personal factor in hundredths (115 = 1.15x)
 	IsHost        bool   `json:"isHost,omitempty"`
 	Excluded      bool   `json:"excluded,omitempty"`
@@ -117,6 +118,7 @@ type AssistantSetupPayload struct {
 	ModeLabel        string                 `json:"modeLabel"`
 	Formula          string                 `json:"formula,omitempty"`
 	GroupsLocked     bool                   `json:"groupsLocked"`
+	FloorOrdered     bool                   `json:"floorOrdered,omitempty"`
 	RosterSource     string                 `json:"rosterSource,omitempty"`
 	Players          []AssistantSetupPlayer `json:"players"`
 	Hooks            []AssistantSetupHook   `json:"hooks,omitempty"`

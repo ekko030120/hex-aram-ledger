@@ -3216,7 +3216,26 @@ func (e *Engine) ApplyMatchIngestWithOptions(ing cloud.MatchIngestPayload, opts 
 		appendExcludedSP(sp)
 	}
 
-	// Update latest champion / icon metadata on matched live roster players (never overwriting CustomName)
+	// Update latest champion / icon / floor metadata on matched live roster players (never overwriting CustomName)
+	activeFloorSeen := make(map[int]bool, len(e.players))
+	completeIngestFloors := true
+	activeMatchedCount := 0
+	for _, p := range e.players {
+		if p.Excluded {
+			continue
+		}
+		ip, ok := matchedByPlayerID[p.ID]
+		if !ok || ip.Floor <= 0 || activeFloorSeen[ip.Floor] {
+			completeIngestFloors = false
+			break
+		}
+		activeFloorSeen[ip.Floor] = true
+		activeMatchedCount++
+	}
+	if activeMatchedCount == 0 {
+		completeIngestFloors = false
+	}
+	floorsUpdated := false
 	for i := range e.players {
 		if ip, ok := matchedByPlayerID[e.players[i].ID]; ok {
 			if ip.ChampionID > 0 {
@@ -3228,7 +3247,14 @@ func (e *Engine) ApplyMatchIngestWithOptions(ing cloud.MatchIngestPayload, opts 
 			if ip.ProfileIconID > 0 {
 				e.players[i].ProfileIconID = ip.ProfileIconID
 			}
+			if completeIngestFloors && ip.Floor > 0 && e.players[i].Floor != ip.Floor {
+				e.players[i].Floor = ip.Floor
+				floorsUpdated = true
+			}
 		}
+	}
+	if completeIngestFloors && !e.groupsLocked && (floorsUpdated || !e.groupsFollowFloorsLocked()) {
+		e.buildDefaultGroupsLocked(false)
 	}
 
 	bannedByPlayerID, allBanned := attributeIngestBannedAugments(e.players, matchedByPlayerID, ing.BannedAugmentsDetected)
@@ -3283,6 +3309,16 @@ func (e *Engine) ApplyMatchIngestWithOptions(ing cloud.MatchIngestPayload, opts 
 	rr.ReportText = formatRoundReport(rr)
 
 	e.completeSingleRoundHooksLocked(rr.HookResults)
+	if !opts.Historical {
+		// Clear finished game's champ-select floors and 212 shuffle lock so the next game's
+		// ChampSelect always auto-seats fresh 1-2F / 3F / 4-5F floors without carrying stale locks.
+		for i := range e.players {
+			e.players[i].Floor = 0
+		}
+		if e.mode == Mode221 && e.groupsLocked {
+			e.groupsLocked = false
+		}
+	}
 	wasEmpty := len(e.history) == 0
 	e.history = append(e.history, rr)
 	e.activeRoundID = rr.ID
