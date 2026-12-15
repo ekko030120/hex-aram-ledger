@@ -18,13 +18,13 @@ import (
 const DefaultLiveClientURL = "https://127.0.0.1:2999/liveclientdata/allgamedata"
 
 type ActivePlayer struct {
-	RiotIDGameName string             `json:"riotIdGameName"`
-	RiotIDTagLine  string             `json:"riotIdTagLine"`
-	RiotID         string             `json:"riotId"`
-	SummonerName   string             `json:"summonerName"`
-	Level          int                `json:"level"`
-	CurrentGold    float64            `json:"currentGold"`
-	ChampionStats  map[string]float64 `json:"championStats"`
+	RiotIDGameName string         `json:"riotIdGameName"`
+	RiotIDTagLine  string         `json:"riotIdTagLine"`
+	RiotID         string         `json:"riotId"`
+	SummonerName   string         `json:"summonerName"`
+	Level          int            `json:"level"`
+	CurrentGold    float64        `json:"currentGold"`
+	ChampionStats  map[string]any `json:"championStats"`
 }
 
 type LiveItem struct {
@@ -183,6 +183,24 @@ func mapDisplayName(gd LiveGameData) string {
 	return "英雄联盟对局"
 }
 
+func formatEventActor(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "未知"
+	}
+	lower := strings.ToLower(s)
+	switch {
+	case strings.HasPrefix(lower, "minion_"):
+		return "小兵"
+	case strings.HasPrefix(lower, "turret_"):
+		return "防御塔"
+	case strings.HasPrefix(lower, "sru_") || strings.HasPrefix(lower, "ha_"):
+		return "中立单位"
+	default:
+		return s
+	}
+}
+
 func formatMMSS(sec float64) string {
 	if sec < 0 || math.IsNaN(sec) {
 		sec = 0
@@ -306,11 +324,12 @@ func BuildTelemetry(
 				Summary:      fmt.Sprintf("团灭 (Ace) · %s (%s)", ev.Acer, formatMMSS(ev.EventTime)),
 			})
 		case "TurretKilled":
+			actor := formatEventActor(ev.KillerName)
 			notable = append(notable, cloud.LiveTelemetryEvent{
 				EventName:    ev.EventName,
 				EventTimeSec: evSec,
-				KillerName:   ev.KillerName,
-				Summary:      fmt.Sprintf("推掉防御塔 · %s (%s)", ev.KillerName, formatMMSS(ev.EventTime)),
+				KillerName:   actor,
+				Summary:      fmt.Sprintf("推掉防御塔 · %s (%s)", actor, formatMMSS(ev.EventTime)),
 			})
 		}
 	}

@@ -324,10 +324,18 @@ func discoverInstallDirsPlatform() []string {
 		{hkeyLocalMachine, `SOFTWARE\WOW6432Node\Tencent\LOL`, "InstallPath"},
 		{hkeyLocalMachine, `SOFTWARE\Tencent\LOL`, "InstallPath"},
 		{hkeyLocalMachine, `SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\英雄联盟`, "InstallLocation"},
+		{hkeyLocalMachine, `SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\英雄联盟`, "InstallSource"},
+		{hkeyLocalMachine, `SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\英雄联盟`, "UninstallString"},
 		{hkeyLocalMachine, `SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\英雄联盟`, "InstallLocation"},
+		{hkeyLocalMachine, `SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\英雄联盟`, "InstallSource"},
+		{hkeyLocalMachine, `SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\英雄联盟`, "UninstallString"},
 	}
 	for _, rc := range regChecks {
 		if p := readRegistryStringValue(rc.root, rc.key, rc.val); p != "" {
+			p = strings.Trim(strings.TrimSpace(p), `"`)
+			if strings.HasSuffix(strings.ToLower(p), ".exe") {
+				p = filepath.Dir(p)
+			}
 			addDir(p)
 			base := filepath.Base(p)
 			if strings.EqualFold(base, "TCLS") || strings.EqualFold(base, "Game") || strings.EqualFold(base, "LeagueClient") {

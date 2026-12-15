@@ -270,3 +270,52 @@ func TestTightenedProbeCredentialsRejectsNonLCUServices(t *testing.T) {
 		t.Fatal("expected 401 Unauthorized to be rejected")
 	}
 }
+
+func TestTencentWeGameRootUxLogAndDualPIDLowSpecMatching(t *testing.T) {
+	// Real Tencent CN WeGame v16.24 layout:
+	// - <installRoot>\LeagueClient\lockfile is 0 bytes
+	// - <installRoot>\LeagueClient\2026-12-15T11-54-43_446708_432056_LeagueClientUx.log sits directly in LeagueClient\
+	// - In low-spec mode (or elevated UX), only LeagueClient.exe (PID 446708) may be matched while cmdline is empty.
+	root := t.TempDir()
+	lcDir := filepath.Join(root, "LeagueClient")
+	if err := os.MkdirAll(lcDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lcDir, "lockfile"), []byte{}, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	staleLog := filepath.Join(lcDir, "2026-12-15T10-00-00_111111_222222_LeagueClientUx.log")
+	activeLog := filepath.Join(lcDir, "2026-12-15T11-54-43_446708_432056_LeagueClientUx.log")
+	if err := os.WriteFile(staleLog, []byte("Command line arguments: --app-port=51111 --remoting-auth-token=StaleTok --app-pid=111111\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(activeLog, []byte("000000.000| OKAY| Command line arguments: --riotclient-auth-token=RiotTok --riotclient-app-port=64402 --remoting-auth-token=RealCNTok_123 --app-port=62673 --app-pid=446708\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	pids := ExtractPIDsFromUxLogName(filepath.Base(activeLog))
+	if len(pids) != 2 || pids[0] != 432056 || pids[1] != 446708 {
+		t.Fatalf("expected dual PIDs [432056 446708], got %v", pids)
+	}
+
+	// Simulate low-spec mode: only LeagueClient.exe (PID 446708) running, cmdline unreadable (empty)
+	res := Discover(DiscoverOptions{
+		CandidatePaths: []string{filepath.Join(lcDir, "lockfile")},
+		DiscoverDirs:   func() []string { return []string{root} },
+		FindProcess: func() ProcessInfo {
+			return ProcessInfo{Found: true, PID: 446708, Name: "LeagueClient.exe", ExePath: filepath.Join(lcDir, "LeagueClient.exe")}
+		},
+		QueryCmdLine: func() string { return "" },
+		IsElevatedFn: func() bool { return false },
+		ProbeFn: func(c *Credentials) bool {
+			return c.Port == 62673 && c.Password == "RealCNTok_123"
+		},
+	})
+	if res.Status != StatusConnected || res.Creds == nil {
+		t.Fatalf("expected connected via Tencent root ux_log without UAC, got %+v", res)
+	}
+	if res.Creds.Port != 62673 || res.Creds.Password != "RealCNTok_123" || res.Creds.Source != "ux_log" {
+		t.Fatalf("unexpected creds: %+v", res.Creds)
+	}
+}

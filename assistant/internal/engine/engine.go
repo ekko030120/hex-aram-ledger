@@ -1482,6 +1482,7 @@ func (e *Engine) runLiveClientLoop(ctx context.Context) {
 
 	wasActive := false
 	idleTicks := 0
+	loggedDecodeErr := false
 	for {
 		select {
 		case <-ctx.Done():
@@ -1513,9 +1514,18 @@ func (e *Engine) runLiveClientLoop(ctx context.Context) {
 			cancel()
 
 			if err != nil || data == nil || len(data.AllPlayers) == 0 {
+				if err != nil && !loggedDecodeErr {
+					var syntaxErr *json.SyntaxError
+					var typeErr *json.UnmarshalTypeError
+					if errors.As(err, &syntaxErr) || errors.As(err, &typeErr) {
+						loggedDecodeErr = true
+						e.addLog("warn", fmt.Sprintf("对局实时接口 (2999) JSON 解析异常: %v", err))
+					}
+				}
 				if wasActive {
 					wasActive = false
 					idleTicks = 0
+					loggedDecodeErr = false
 					e.mu.Lock()
 					e.liveActive = false
 					lcuConn := e.lcuStatus == lcu.StatusConnected
@@ -1533,6 +1543,7 @@ func (e *Engine) runLiveClientLoop(ctx context.Context) {
 				continue
 			}
 
+			loggedDecodeErr = false
 			if !wasActive {
 				wasActive = true
 				idleTicks = 0

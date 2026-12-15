@@ -136,3 +136,85 @@ func TestLiveClientFirstBloodRecipientAndExactRiotIDTeamMatching(t *testing.T) {
 		t.Fatalf("expected FirstBlood event from Recipient '小明#2222', got %+v", tel.RecentEvents)
 	}
 }
+
+func TestFetchAllGameDataRealTencentKiwiPayloadWithResourceTypeString(t *testing.T) {
+	// Real payload shape captured from live Tencent CN v16.24 KIWI (海克斯大乱斗) at 127.0.0.1:2999.
+	// activePlayer.championStats contains `"resourceType": "MANA"` (string, not float64),
+	// which previously broke json.Unmarshal across 100% of real games!
+	realPayload := `{
+		"activePlayer": {
+			"abilities": {"Q": {"abilityLevel": 1, "displayName": "圣锤猛击"}},
+			"championStats": {
+				"abilityHaste": 0.0,
+				"attackDamage": 61.9,
+				"maxHealth": 860.48,
+				"moveSpeed": 345.0,
+				"resourceMax": 366.375,
+				"resourceType": "MANA",
+				"resourceValue": 366.375
+			},
+			"currentGold": 1472.25,
+			"fullRunes": {},
+			"level": 3,
+			"riotId": "眼泪成诗#45213",
+			"riotIdGameName": "眼泪成诗",
+			"riotIdTagLine": "45213",
+			"summonerName": "眼泪成诗#45213",
+			"teamRelativeColors": true
+		},
+		"allPlayers": [
+			{
+				"championName": "圣锤之毅",
+				"isBot": false,
+				"isDead": false,
+				"items": [
+					{"canUse": true, "consumable": true, "count": 1, "displayName": "魄罗佳肴", "itemID": 220013, "price": 0, "slot": 6},
+					{"canUse": false, "consumable": false, "count": 1, "displayName": "守护者号角", "itemID": 2051, "price": 950, "slot": 0}
+				],
+				"level": 3,
+				"position": "NONE",
+				"rawChampionName": "game_character_displayname_Poppy",
+				"respawnTimer": 0.0,
+				"riotId": "眼泪成诗#45213",
+				"riotIdGameName": "眼泪成诗",
+				"riotIdTagLine": "45213",
+				"runes": null,
+				"scores": {"assists": 2, "creepScore": 4, "deaths": 0, "kills": 1, "wardScore": 0.0},
+				"skinID": 5,
+				"skinName": "军神战甲 波比",
+				"summonerName": "眼泪成诗#45213",
+				"team": "ORDER"
+			}
+		],
+		"events": {
+			"Events": [
+				{"EventID": 0, "EventName": "GameStart", "EventTime": 0.026},
+				{"EventID": 1, "EventName": "MinionsSpawning", "EventTime": 50.056},
+				{"EventID": 2, "EventName": "TurretKilled", "EventTime": 380.0, "KillerName": "Minion_T200L1S11N0067"}
+			]
+		},
+		"gameData": {"gameMode": "KIWI", "gameTime": 68.317, "mapName": "Map12", "mapNumber": 12, "mapTerrain": "Default"}
+	}`
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(realPayload))
+	}))
+	defer srv.Close()
+
+	client := NewClient(srv.URL)
+	data, err := client.FetchAllGameData(context.Background())
+	if err != nil {
+		t.Fatalf("FetchAllGameData must decode real Riot championStats with string resourceType, got err: %v", err)
+	}
+	tel := BuildTelemetry(data, nil, false, "眼泪成诗")
+	if !tel.Active || tel.GameMode != "KIWI" || tel.MapName != "嚎哭深渊 · 海克斯大乱斗" || tel.GameTimeSec != 68 {
+		t.Fatalf("unexpected KIWI telemetry: %+v", tel)
+	}
+	if len(tel.Players) != 1 || tel.Players[0].ChampionName != "圣锤之毅" || tel.Players[0].ItemGold != 950 || tel.Players[0].Kills != 1 {
+		t.Fatalf("unexpected KIWI player: %+v", tel.Players)
+	}
+	if len(tel.RecentEvents) != 1 || tel.RecentEvents[0].KillerName != "小兵" || tel.RecentEvents[0].Summary != "推掉防御塔 · 小兵 (06:20)" {
+		t.Fatalf("expected humanized Minion turret kill event, got %+v", tel.RecentEvents)
+	}
+}

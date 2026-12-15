@@ -45,7 +45,8 @@ BANNED_HEXTECH_AUGMENTS: Dict[int, Dict[str, str]] = {
     2032: {"apiName": "FishBait", "cnName": "鲨鱼诱饵", "tier": "金色"},
 }
 
-ARAM_QUEUE_IDS = {450, 930, 2400, 2450}
+ARAM_QUEUE_IDS = {450, 930, 2400, 2401, 2410, 2450, 3200, 3210, 3220, 3230, 3240, 3270, 3280}
+HEXTECH_QUEUE_IDS = {2400, 2401, 2410, 2450, 3240, 3270, 3280}
 EMPTY_PUUID = "00000000-0000-0000-0000-000000000000"
 UX_LOG_HEAD_MAX_BYTES = 64 * 1024
 
@@ -60,6 +61,14 @@ DEFAULT_LOCKFILE_CANDIDATES = [
     r"D:\WeGameApps\英雄联盟(26)\LeagueClient\lockfile",
     r"E:\WeGameApps\英雄联盟(26)\LeagueClient\lockfile",
     r"F:\WeGameApps\英雄联盟(26)\LeagueClient\lockfile",
+    r"C:\WeGame\英雄联盟\LeagueClient\lockfile",
+    r"D:\WeGame\英雄联盟\LeagueClient\lockfile",
+    r"E:\WeGame\英雄联盟\LeagueClient\lockfile",
+    r"F:\WeGame\英雄联盟\LeagueClient\lockfile",
+    r"C:\WeGame\英雄联盟(26)\LeagueClient\lockfile",
+    r"D:\WeGame\英雄联盟(26)\LeagueClient\lockfile",
+    r"E:\WeGame\英雄联盟(26)\LeagueClient\lockfile",
+    r"F:\WeGame\英雄联盟(26)\LeagueClient\lockfile",
     r"C:\Program Files\Tencent\英雄联盟\LeagueClient\lockfile",
     r"D:\Program Files\Tencent\英雄联盟\LeagueClient\lockfile",
     r"C:\Program Files (x86)\Tencent\英雄联盟\LeagueClient\lockfile",
@@ -328,6 +337,22 @@ def extract_pid_from_ux_log_name(name: str) -> Optional[int]:
     return pid if pid > 0 else None
 
 
+def extract_pids_from_ux_log_name(name: str) -> List[int]:
+    cleaned = (name or "").strip()
+    m = re.search(r"_(\d+)_(\d+)_LeagueClientUx\.log$", cleaned, flags=re.IGNORECASE)
+    if m:
+        out: List[int] = []
+        p2, p1 = int(m.group(2)), int(m.group(1))
+        if p2 > 0:
+            out.append(p2)
+        if p1 > 0 and p1 not in out:
+            out.append(p1)
+        if out:
+            return out
+    single = extract_pid_from_ux_log_name(cleaned)
+    return [single] if single else []
+
+
 def parse_all_ux_log_credentials(
     content: str, fallback_pid: Optional[int] = None
 ) -> List[LcuCredentials]:
@@ -430,7 +455,11 @@ def discover_windows_install_dirs() -> List[Path]:
                 (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Tencent\LOL", "InstallPath"),
                 (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Tencent\LOL", "InstallPath"),
                 (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\英雄联盟", "InstallLocation"),
+                (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\英雄联盟", "InstallSource"),
+                (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\英雄联盟", "UninstallString"),
                 (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\英雄联盟", "InstallLocation"),
+                (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\英雄联盟", "InstallSource"),
+                (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\英雄联盟", "UninstallString"),
             ):
                 try:
                     with winreg.OpenKey(root, subkey) as key:
@@ -438,7 +467,10 @@ def discover_windows_install_dirs() -> List[Path]:
                         if vtype in (winreg.REG_SZ, winreg.REG_EXPAND_SZ) and isinstance(val, str):
                             if vtype == winreg.REG_EXPAND_SZ and "%" in val:
                                 val = os.path.expandvars(val)
-                            add_dir(val)
+                            cleaned_val = val.strip().strip('"')
+                            if cleaned_val.lower().endswith(".exe"):
+                                cleaned_val = str(Path(cleaned_val).parent)
+                            add_dir(cleaned_val)
                 except OSError:
                     continue
         except ImportError:
@@ -486,8 +518,10 @@ def discover_ux_log_credentials(
                 mtime = entry.stat().st_mtime
             except OSError:
                 continue
-            pid = extract_pid_from_ux_log_name(entry.name)
-            candidates.append((bool(pid and pid in pid_set), mtime, pid, entry))
+            pids = extract_pids_from_ux_log_name(entry.name)
+            pid = pids[0] if pids else None
+            pid_matched = any(p in pid_set for p in pids)
+            candidates.append((pid_matched, mtime, pid, entry))
 
     candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
     seen_creds: set[str] = set()
@@ -578,14 +612,21 @@ def discover_lcu_credentials(
     elif candidate_paths is None:
         for inst_dir in install_dirs:
             for ld in (
+                inst_dir,
+                inst_dir / "LeagueClient",
                 inst_dir / "Logs" / "LeagueClient Logs",
                 inst_dir / "LeagueClient" / "Logs" / "LeagueClient Logs",
+                inst_dir / "Game" / "Logs" / "LeagueClient Logs",
             ):
                 if ld not in resolved_log_dirs:
                     resolved_log_dirs.append(ld)
         for p in paths_to_check:
-            for base in (p.parent, p.parent.parent):
-                ld = base / "Logs" / "LeagueClient Logs"
+            for ld in (
+                p.parent,
+                p.parent / "Logs" / "LeagueClient Logs",
+                p.parent.parent / "Logs" / "LeagueClient Logs",
+                p.parent.parent / "Game" / "Logs" / "LeagueClient Logs",
+            ):
                 if ld not in resolved_log_dirs:
                     resolved_log_dirs.append(ld)
     if resolved_log_dirs:
@@ -921,8 +962,8 @@ def normalize_match_detail(
         "自定义内战"
         if is_custom
         else "海克斯大乱斗"
-        if queue_id in (2400, 2450)
-        or game_mode == "KIWI"
+        if queue_id in HEXTECH_QUEUE_IDS
+        or "KIWI" in game_mode
         or any(p["augments"] for p in players)
         else "极地大乱斗"
     )
@@ -1106,8 +1147,8 @@ def normalize_eog_stats_block(
         "自定义内战"
         if is_custom
         else "海克斯大乱斗"
-        if queue_id in (2400, 2450)
-        or game_mode == "KIWI"
+        if queue_id in HEXTECH_QUEUE_IDS
+        or "KIWI" in game_mode
         or any(p["augments"] for p in players)
         else "极地大乱斗"
     )

@@ -579,3 +579,50 @@ func TestFormatLeaderboardTextOmitsEmptyChampionBullet(t *testing.T) {
 		t.Fatalf("expected champion name + bullet when present, got %q", txtWithChamp)
 	}
 }
+
+func TestSoloLobbyAdoptsFullFivePlayerMatchRosterOnIngest(t *testing.T) {
+	eng := NewEngine(filepath.Join(t.TempDir(), "session.json"))
+	// Solo player queued alone in ARAM lobby (1 member)
+	eng.SyncLobbyMembers(&lcu.LobbySnapshot{
+		QueueID: 2400,
+		Members: []lcu.LobbyMember{
+			{PUUID: "solo-p1", DisplayName: "眼泪成诗", TagLine: "45213", ProfileIconID: 5, IsLeader: true},
+		},
+	})
+	// Approve 1.50x factor on solo player
+	if _, err := eng.StartFactorVote("solo-p1", 150); err != nil {
+		t.Fatal(err)
+	}
+
+	// Real 5-player Hextech ARAM game finishes
+	rr, err := eng.ApplyMatchIngest(cloud.MatchIngestPayload{
+		Source:          "lcu",
+		GameID:          "11491937261",
+		QueueName:       "海克斯大乱斗",
+		GameDurationSec: 1190,
+		MatchOutcome:    "win",
+		Players: []cloud.MatchIngestPlayer{
+			{PUUID: "solo-p1", SummonerName: "眼泪成诗#45213", ChampionID: 166, ChampionName: "阿克尚", Damage: 71226, Kills: 20, Deaths: 15, Assists: 31},
+			{PUUID: "p2", SummonerName: "召唤师72050#48016", ChampionID: 904, ChampionName: "不落魔锋", Damage: 78659, Kills: 27, Deaths: 22, Assists: 33, Augments: []int{1310}},
+			{PUUID: "p3", SummonerName: "最喜欢汉堡了#71217", ChampionID: 799, ChampionName: "铁血狼母", Damage: 88939, Kills: 24, Deaths: 18, Assists: 40},
+			{PUUID: "p4", SummonerName: "adore#54258", ChampionID: 63, ChampionName: "布兰德", Damage: 71439, Kills: 20, Deaths: 20, Assists: 34},
+			{PUUID: "p5", SummonerName: "LUA#84361", ChampionID: 30, ChampionName: "卡尔萨斯", Damage: 68786, Kills: 9, Deaths: 22, Assists: 67},
+		},
+		BannedAugmentsDetected: []cloud.BannedAugmentHit{
+			{SummonerName: "召唤师72050#48016", PUUID: "p2", AugmentID: 1310, CNName: "小丑学院"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap := eng.Snapshot()
+	if len(snap.Players) != 5 {
+		t.Fatalf("expected solo lobby to adopt all 5 match teammates on ingest, got %d", len(snap.Players))
+	}
+	if snap.Players[0].Factor != 150 {
+		t.Fatalf("expected solo player's 1.50x factor preserved, got %d", snap.Players[0].Factor)
+	}
+	if len(rr.BannedAugments) != 1 || rr.BannedAugments[0].AugmentID != 1310 {
+		t.Fatalf("expected banned augment 1310 attributed, got %+v", rr.BannedAugments)
+	}
+}

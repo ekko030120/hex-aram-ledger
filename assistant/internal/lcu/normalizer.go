@@ -22,13 +22,22 @@ var BannedHextechAugments = map[int]struct {
 	2032: {APIName: "FishBait", CNName: "鲨鱼诱饵", Tier: "金色"},
 }
 
-// ARAMQueueIDs matches Howling Abyss / ARAM / Hextech ARAM (Mayhem) queues.
+// ARAMQueueIDs matches Howling Abyss / ARAM / Hextech ARAM (Mayhem/KIWI) queues.
 // Explicitly excludes Arena (queueId 1700 / CHERRY).
 var ARAMQueueIDs = map[int]bool{
 	450:  true,
 	930:  true,
-	2400: true,
-	2450: true, // Mayhem Classic / Hextech ARAM variant
+	2400: true, // 海克斯大乱斗 (KIWI)
+	2401: true,
+	2410: true, // 海克斯大乱斗 巅峰赛
+	2450: true, // 海克斯大乱斗 经典模式版 (KIWI_JADE)
+	3200: true, // 嚎哭深渊 自选 自定义
+	3210: true, // 嚎哭深渊 征召 自定义
+	3220: true, // 嚎哭深渊 全随机 自定义
+	3230: true, // 嚎哭深渊 比赛征召 自定义
+	3240: true, // 海克斯大乱斗 自定义
+	3270: true, // 海克斯大乱斗 自定义 (KIWI)
+	3280: true, // 海克斯大乱斗 经典模式版 自定义 (KIWI_JADE)
 }
 
 // FloorEntry holds one teammate's 1F-5F position captured in ChampSelect.
@@ -354,7 +363,7 @@ func IsHextechQueueOrMode(game map[string]any) bool {
 		return false
 	}
 	queueID := safeInt(game["queueId"])
-	if queueID == 2400 || queueID == 2450 {
+	if queueID == 2400 || queueID == 2401 || queueID == 2410 || queueID == 2450 || queueID == 3240 || queueID == 3270 || queueID == 3280 {
 		return true
 	}
 	mode := strings.ToUpper(asString(game["gameMode"]))

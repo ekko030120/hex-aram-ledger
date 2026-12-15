@@ -466,6 +466,98 @@
       .steps-bar { grid-template-columns: repeat(2, 1fr); }
     }
 
+    /* Live In-Game Telemetry Strip (auto-shown during ChampSelect / InProgress) */
+    .live-telemetry-panel {
+      display: none;
+      flex-direction: column;
+      gap: 10px;
+      padding: 13px 16px;
+      border-radius: 15px;
+      background: linear-gradient(155deg, var(--ok-soft), var(--bg-elevated) 58%);
+      border: 1px solid var(--ok-border);
+      box-shadow: var(--shadow-card);
+      backdrop-filter: blur(14px);
+    }
+    .live-telemetry-panel.show { display: flex; }
+    .live-tel-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 12px;
+    }
+    .live-tel-left {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .live-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 700;
+      background: var(--ok-soft);
+      border: 1px solid var(--ok-border);
+      color: var(--ok);
+      font-variant-numeric: tabular-nums;
+    }
+    .live-badge .dot {
+      background: var(--ok);
+      box-shadow: 0 0 8px var(--ok);
+    }
+    .live-event-pill {
+      padding: 3px 9px;
+      border-radius: 8px;
+      font-size: 11.5px;
+      font-weight: 600;
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      color: var(--accent);
+    }
+    .live-players-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 8px;
+    }
+    .live-player-chip {
+      padding: 9px 11px;
+      border-radius: 11px;
+      background: var(--bg-recess);
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 0;
+    }
+    .live-player-top, .live-player-mid {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      min-width: 0;
+    }
+    .live-player-name {
+      font-weight: 700;
+      font-size: 12.5px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .live-floor-tag {
+      color: var(--accent);
+      font-weight: 800;
+      margin-right: 4px;
+    }
+    .live-status-ok { font-size: 11px; color: var(--ok); font-weight: 600; flex-shrink: 0; }
+    .live-status-dead { font-size: 11px; color: var(--danger); font-weight: 600; flex-shrink: 0; font-variant-numeric: tabular-nums; }
+    .live-status-penta { font-size: 10.5px; padding: 1px 6px; border-radius: 6px; background: var(--accent-soft); color: var(--accent); font-weight: 700; flex-shrink: 0; }
+    .live-kda { font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .live-metric { font-size: 11.5px; font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; }
+
     .group-card {
       background: var(--bg-elevated);
       border: 1px solid var(--border);
@@ -1288,6 +1380,8 @@
           分组已解锁：点击任意两位召唤师即可快速互换分组，或点击右上角「重新抽签」。
         </div>
 
+        <section class="live-telemetry-panel" id="liveTelemetryPanel" aria-label="对局实时动态"></section>
+
         <div id="groupsContainer" class="groups-grid-3"></div>
       </section>
 
@@ -1749,9 +1843,95 @@
       } catch {}
     }
 
+    function renderLiveTelemetryPanel() {
+      const panel = document.getElementById('liveTelemetryPanel');
+      if (!panel) return;
+      const sys = state.sys;
+      const t = sys?.liveTelemetry;
+      const isPostGame = ['WaitingForStats', 'PreEndOfGame', 'EndOfGame'].includes(sys?.phase || '');
+      if (!t || !t.active || !t.players || t.players.length === 0 || isPostGame) {
+        panel.classList.remove('show');
+        panel.innerHTML = '';
+        return;
+      }
+
+      const isCS = t.phase === 'ChampSelect';
+      const is10p = t.players.length > 5;
+      const badgeLabel = isCS
+        ? (is10p ? '选人中 · 10人内战' : '选人阶段 · 1F-5F 楼层已锁定')
+        : `${t.isDemo ? '演示 ' : ''}对局中 ${fmtDur(t.gameTimeSec)}`;
+      const events = t.recentEvents || [];
+      const latestEv = events.length > 0 ? events[events.length - 1] : null;
+      const rightNote = t.damageAvailable
+        ? '官方只读接口实时同步'
+        : '只读 127.0.0.1:2999 实时 KDA/装备经济 · 局末自动结算精准对英雄伤害';
+
+      const cards = t.players.slice(0, 10).map((pl, idx) => {
+        const prefix = is10p
+          ? (pl.team10p === 'blue' ? '[蓝] ' : pl.team10p === 'red' ? '[红] ' : '')
+          : `${pl.floor || (idx + 1)}F `;
+        const shortN = String(pl.summonerName || '').split('#')[0] || `玩家${idx + 1}`;
+        let statusHtml = '<span class="live-status-ok">存活</span>';
+        if (isCS) {
+          statusHtml = '<span class="live-status-ok">已锁楼层</span>';
+        } else if (pl.pentakills > 0) {
+          statusHtml = `<span class="live-status-penta">🔥 五杀×${pl.pentakills}</span>`;
+        } else if (pl.isDead) {
+          statusHtml = `<span class="live-status-dead">复活 ${Math.ceil(pl.respawnTimerSec || 0)}s</span>`;
+        }
+
+        const midHtml = isCS
+          ? `<div class="live-player-mid">
+               <span class="sub-tag" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(pl.championName || '等待选人')}</span>
+               <span class="sub-tag">准备载入</span>
+             </div>`
+          : `<div class="live-player-mid">
+               <span class="sub-tag" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(pl.championName || '对局中')}${pl.level ? ` · Lv.${pl.level}` : ''}</span>
+               <span class="live-kda">${pl.kills || 0}/${pl.deaths || 0}/${pl.assists || 0}</span>
+             </div>
+             <div class="live-player-mid">
+               <span class="sub-tag">${t.damageAvailable && typeof pl.damageDealtToChampions === 'number' ? '实时对英雄伤害' : '实时装备经济'}</span>
+               <span class="live-metric">${t.damageAvailable && typeof pl.damageDealtToChampions === 'number' ? fmtNum(pl.damageDealtToChampions) : fmtNum(pl.itemGold || 0) + 'g'}</span>
+             </div>`;
+
+        return `
+          <div class="live-player-chip">
+            <div class="live-player-top">
+              <div class="live-player-name"><span class="live-floor-tag">${esc(prefix)}</span>${esc(shortN)}</div>
+              ${statusHtml}
+            </div>
+            ${midHtml}
+          </div>
+        `;
+      }).join('');
+
+      panel.innerHTML = `
+        <div class="live-tel-head">
+          <div class="live-tel-left">
+            <span class="live-badge"><span class="dot"></span>${esc(badgeLabel)}</span>
+            <span style="font-weight:700;font-size:12.5px;">${esc(t.mapName || '嚎哭深渊 · 海克斯大乱斗')}</span>
+            ${latestEv ? `<span class="live-event-pill">${esc(latestEv.summary)}</span>` : ''}
+          </div>
+          <span class="sub-tag">${esc(rightNote)}</span>
+        </div>
+        <div class="live-players-grid">${cards}</div>
+      `;
+      panel.classList.add('show');
+    }
+
     function renderTabMatch() {
       const dmg = state.damage;
       if (!dmg) return;
+
+      renderLiveTelemetryPanel();
+
+      const liveChampByNorm = {};
+      if (state.sys?.liveTelemetry?.active && Array.isArray(state.sys.liveTelemetry.players)) {
+        state.sys.liveTelemetry.players.forEach(lp => {
+          const key = String(lp.summonerName || '').split('#')[0].trim().toLowerCase();
+          if (key && lp.championName) liveChampByNorm[key] = lp.championName;
+        });
+      }
 
       document.querySelectorAll('.mode-pill').forEach(btn => {
         btn.classList.toggle('active', btn.dataset.mode === dmg.mode);
@@ -1785,6 +1965,8 @@
         const rowsHtml = players.map(p => {
           const isBoosted = (p.factor || 100) > 100 || isSoloDouble;
           const factorLabel = `系数 ${fmtFactor(p.factor)}×`;
+          const normKey = String(p.name || '').split('#')[0].trim().toLowerCase();
+          const liveChamp = liveChampByNorm[normKey] || p.championName || '';
           const swapCls = !dmg.groupsLocked
             ? ('swap-ready' + (state.swapSourceId === p.id ? ' swap-selected' : ''))
             : '';
@@ -1799,7 +1981,7 @@
                   </div>
                   <div class="p-sub">
                     <span class="factor-chip ${isBoosted ? 'boosted' : ''}">${factorLabel}</span>
-                    ${p.championName ? `<span>${esc(p.championName)}</span>` : ''}
+                    ${liveChamp ? `<span>${esc(liveChamp)}</span>` : ''}
                   </div>
                 </div>
               </div>

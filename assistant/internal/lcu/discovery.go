@@ -26,6 +26,14 @@ var DefaultLockfileCandidates = []string{
 	`D:\WeGameApps\英雄联盟(26)\LeagueClient\lockfile`,
 	`E:\WeGameApps\英雄联盟(26)\LeagueClient\lockfile`,
 	`F:\WeGameApps\英雄联盟(26)\LeagueClient\lockfile`,
+	`C:\WeGame\英雄联盟\LeagueClient\lockfile`,
+	`D:\WeGame\英雄联盟\LeagueClient\lockfile`,
+	`E:\WeGame\英雄联盟\LeagueClient\lockfile`,
+	`F:\WeGame\英雄联盟\LeagueClient\lockfile`,
+	`C:\WeGame\英雄联盟(26)\LeagueClient\lockfile`,
+	`D:\WeGame\英雄联盟(26)\LeagueClient\lockfile`,
+	`E:\WeGame\英雄联盟(26)\LeagueClient\lockfile`,
+	`F:\WeGame\英雄联盟(26)\LeagueClient\lockfile`,
 	`C:\Program Files\Tencent\英雄联盟\LeagueClient\lockfile`,
 	`D:\Program Files\Tencent\英雄联盟\LeagueClient\lockfile`,
 	`C:\Program Files (x86)\Tencent\英雄联盟\LeagueClient\lockfile`,
@@ -87,6 +95,7 @@ var (
 	reAppPID         = regexp.MustCompile(`--app-pid=["']?(\d+)["']?`)
 	reLogRemotingURL = regexp.MustCompile(`(https?)://riot:([^@\s"'<>]+)@127\.0\.0\.1:(\d{2,5})`)
 	reUxLogPID       = regexp.MustCompile(`(?i)_(\d+)_LeagueClientUx\.log$`)
+	reUxLogDualPID   = regexp.MustCompile(`(?i)_(\d+)_(\d+)_LeagueClientUx\.log$`)
 )
 
 // ParseLockfileContent parses `processName:pid:port:password:protocol`.
@@ -185,7 +194,8 @@ func ParseCommandLine(cmdline string) *Credentials {
 	return all[0]
 }
 
-// ExtractPIDFromUxLogName extracts the numeric PID from `<timestamp>_<pid>_LeagueClientUx.log`.
+// ExtractPIDFromUxLogName extracts the numeric UX PID from `<timestamp>_<pid>_LeagueClientUx.log`
+// or `<timestamp>_<appPid>_<uxPid>_LeagueClientUx.log`.
 func ExtractPIDFromUxLogName(name string) int {
 	m := reUxLogPID.FindStringSubmatch(strings.TrimSpace(name))
 	if len(m) < 2 {
@@ -196,6 +206,29 @@ func ExtractPIDFromUxLogName(name string) int {
 		return 0
 	}
 	return pid
+}
+
+// ExtractPIDsFromUxLogName returns all numeric PIDs present in a `*_LeagueClientUx.log` filename.
+// Tencent CN client names logs `<timestamp>_<leagueClientAppPid>_<uxPid>_LeagueClientUx.log`,
+// so matching BOTH PIDs preserves active-PID priority even in low-spec mode when LeagueClientUx.exe exits.
+func ExtractPIDsFromUxLogName(name string) []int {
+	trimmed := strings.TrimSpace(name)
+	if m := reUxLogDualPID.FindStringSubmatch(trimmed); len(m) >= 3 {
+		var out []int
+		if p2, err := strconv.Atoi(m[2]); err == nil && p2 > 0 {
+			out = append(out, p2)
+		}
+		if p1, err := strconv.Atoi(m[1]); err == nil && p1 > 0 && (len(out) == 0 || out[0] != p1) {
+			out = append(out, p1)
+		}
+		if len(out) > 0 {
+			return out
+		}
+	}
+	if p := ExtractPIDFromUxLogName(trimmed); p > 0 {
+		return []int{p}
+	}
+	return nil
 }
 
 // IsUxLogFileName checks whether a filename is a non-tracing `*_LeagueClientUx.log`.
@@ -386,12 +419,22 @@ func discoverFromUxLogs(
 			if err != nil {
 				continue
 			}
-			pid := ExtractPIDFromUxLogName(name)
+			pids := ExtractPIDsFromUxLogName(name)
+			pid := 0
+			matched := false
+			for _, p := range pids {
+				if pid == 0 {
+					pid = p
+				}
+				if activePIDs[p] {
+					matched = true
+				}
+			}
 			candidates = append(candidates, uxLogCandidate{
 				path:       full,
 				pid:        pid,
 				modTime:    info.ModTime(),
-				pidMatched: pid > 0 && activePIDs[pid],
+				pidMatched: matched,
 			})
 		}
 	}
@@ -606,19 +649,30 @@ func Discover(opts DiscoverOptions) DiscoveryResult {
 			for _, pi := range allProcs {
 				if pi.ExePath != "" {
 					dir := filepath.Dir(pi.ExePath)
+					parent := filepath.Dir(dir)
+					// Tencent CN client writes `<ts>_<appPid>_<uxPid>_LeagueClientUx.log` directly into LeagueClient\
+					// and places LeagueClient Logs under `<installRoot>\Game\Logs\LeagueClient Logs`.
+					addLogDir(dir)
 					addLogDir(filepath.Join(dir, "Logs", "LeagueClient Logs"))
-					addLogDir(filepath.Join(filepath.Dir(dir), "Logs", "LeagueClient Logs"))
+					addLogDir(filepath.Join(parent, "Logs", "LeagueClient Logs"))
+					addLogDir(filepath.Join(parent, "Game", "Logs", "LeagueClient Logs"))
 				}
 			}
 			for _, dir := range discoveredInstallDirs {
+				addLogDir(dir)
+				addLogDir(filepath.Join(dir, "LeagueClient"))
 				addLogDir(filepath.Join(dir, "Logs", "LeagueClient Logs"))
 				addLogDir(filepath.Join(dir, "LeagueClient", "Logs", "LeagueClient Logs"))
+				addLogDir(filepath.Join(dir, "Game", "Logs", "LeagueClient Logs"))
 			}
 			if opts.ReadFile == nil && opts.CandidatePaths == nil {
 				for _, p := range paths {
 					dir := filepath.Dir(p)
+					parent := filepath.Dir(dir)
+					addLogDir(dir)
 					addLogDir(filepath.Join(dir, "Logs", "LeagueClient Logs"))
-					addLogDir(filepath.Join(filepath.Dir(dir), "Logs", "LeagueClient Logs"))
+					addLogDir(filepath.Join(parent, "Logs", "LeagueClient Logs"))
+					addLogDir(filepath.Join(parent, "Game", "Logs", "LeagueClient Logs"))
 				}
 			}
 		}

@@ -599,6 +599,33 @@ class TestLcuCompanionHardening(unittest.TestCase):
             finally:
                 CloseHandle(handle)
 
+    def test_tencent_dual_pid_ux_log_and_v16_kiwi_queues(self) -> None:
+        self.assertEqual(
+            lcu_bridge.extract_pids_from_ux_log_name(
+                "2026-12-15T11-54-43_446708_432056_LeagueClientUx.log"
+            ),
+            [432056, 446708],
+        )
+        self.assertTrue(lcu_bridge.is_aram_or_hextech_game({"queueId": 3270, "gameMode": "KIWI", "mapId": 12}))
+        self.assertTrue(lcu_bridge.is_aram_or_hextech_game({"queueId": 2410, "gameMode": "KIWI", "mapId": 12}))
+        with tempfile.TemporaryDirectory() as tmpdir:
+            lc_dir = Path(tmpdir) / "LeagueClient"
+            lc_dir.mkdir(parents=True, exist_ok=True)
+            log_path = lc_dir / "2026-12-15T11-54-43_446708_432056_LeagueClientUx.log"
+            log_path.write_text(
+                "Command line arguments: --riotclient-app-port=64402 --remoting-auth-token=CNRootTok --app-port=62673 --app-pid=446708\n",
+                encoding="utf-8",
+            )
+            creds, diags = lcu_bridge.discover_ux_log_credentials(
+                [lc_dir],
+                active_pids=[446708],
+                probe_fn=lambda c: c.port == 62673 and c.password == "CNRootTok",
+            )
+            self.assertIsNotNone(creds, f"expected CN root ux_log hit, diags={diags}")
+            assert creds is not None
+            self.assertEqual(creds.port, 62673)
+            self.assertEqual(creds.password, "CNRootTok")
+
 
 if __name__ == "__main__":
     unittest.main()

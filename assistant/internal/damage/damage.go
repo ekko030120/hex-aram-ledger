@@ -1129,8 +1129,11 @@ func (e *Engine) ApplyMatchIngest(ing cloud.MatchIngestPayload) (*RoundResult, e
 			e.adoptRosterFromIngestLocked(ing)
 			e.rosterSource = "lcu"
 		}
-	} else if e.rosterSource != "lcu" && !e.isDemo && len(ing.Players) >= 2 && isDefaultSlotRoster(e.players) {
+	} else if !e.isDemo && len(ing.Players) >= 2 && (len(e.players) < 2 || (e.rosterSource != "lcu" && isDefaultSlotRoster(e.players))) {
 		e.adoptRosterFromIngestLocked(ing)
+		if ing.Source == "lcu" {
+			e.rosterSource = "lcu"
+		}
 	}
 
 	// Avoid duplicating the same gameId
