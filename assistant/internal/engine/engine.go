@@ -285,6 +285,7 @@ func (e *Engine) syncHUD() {
 	dsnap := e.damage.Snapshot()
 	winnerSummary := ""
 	bannedAlert := ""
+	var soloRows []hud.HUDSoloRow
 	if ar := dsnap.ActiveRound; ar != nil {
 		if ar.IsRemake {
 			winnerSummary = "本局判定提前重开 · 自动作废（个人系数保留）"
@@ -295,6 +296,22 @@ func (e *Engine) syncHUD() {
 			}
 			if ar.Mode == damage.ModeSolo {
 				winnerSummary = fmt.Sprintf("🏆 个人第1：%s · 计分 %d", strings.Join(ar.WinnerLabels, " / "), topScore)
+				if len(ar.SoloRanking) > 0 {
+					soloRows = make([]hud.HUDSoloRow, 0, len(ar.SoloRanking))
+					for _, sr := range ar.SoloRanking {
+						soloRows = append(soloRows, hud.HUDSoloRow{
+							Rank:         sr.Rank,
+							Name:         sr.Player.Name,
+							ChampionName: sr.Player.ChampionName,
+							Kills:        sr.Player.Kills,
+							Deaths:       sr.Player.Deaths,
+							Assists:      sr.Player.Assists,
+							RawDamage:    sr.Player.RawDamage,
+							ScoredDamage: sr.Player.ScoredDamage,
+							IsWinner:     sr.IsWinner,
+						})
+					}
+				}
 			} else {
 				winnerSummary = fmt.Sprintf("🏆 胜出：%s · 计分 %d", strings.Join(ar.WinnerLabels, " / "), topScore)
 			}
@@ -328,14 +345,29 @@ func (e *Engine) syncHUD() {
 	if e.lastIngest != nil {
 		cp := *e.lastIngest
 		if len(e.lastIngest.Players) > 0 {
+			hasNonDefaultRoster := !e.damage.IsUntouchedDefaultRoster() && len(dsnap.Players) > 0
+			resolveIn := make([]damage.TeamResolveInput, len(e.lastIngest.Players))
+			for i, ip := range e.lastIngest.Players {
+				resolveIn[i] = damage.TeamResolveInput{
+					PUUID:        ip.PUUID,
+					SummonerName: ip.SummonerName,
+					Floor:        ip.Floor,
+					ChampionName: ip.ChampionName,
+				}
+			}
+			resolved := e.damage.ResolveTeamDisplayNames(resolveIn)
 			cp.Players = make([]cloud.MatchIngestPlayer, 0, len(e.lastIngest.Players))
-			for _, ip := range e.lastIngest.Players {
-				resolved, isEx, matched := e.damage.ResolvePlayerDisplayName(ip.PUUID, 0, ip.SummonerName, ip.Floor, ip.ChampionName)
-				if isEx {
+			for i, ip := range e.lastIngest.Players {
+				res := resolved[i]
+				if res.Excluded {
 					continue
 				}
-				if matched && resolved != "" {
-					ip.SummonerName = resolved
+				// Filter out unmatched random stranger (e.g. 5th random teammate in a 4-friend lobby)
+				if !res.Matched && hasNonDefaultRoster && len(dsnap.Players) < len(e.lastIngest.Players) && len(e.lastIngest.Players) <= 5 {
+					continue
+				}
+				if res.Matched && res.DisplayName != "" {
+					ip.SummonerName = res.DisplayName
 				}
 				cp.Players = append(cp.Players, ip)
 			}
@@ -351,6 +383,7 @@ func (e *Engine) syncHUD() {
 		BannedAlert:   bannedAlert,
 		Live:          e.liveTelemetry,
 		LastIngest:    hudIngest,
+		SoloRows:      soloRows,
 	}
 	if e.lcuStatus == lcu.StatusConnected {
 		st.StatusDetail = fmt.Sprintf("已连上本机 LOL 客户端 (端口 %d)", e.lcuPort)
@@ -1503,14 +1536,29 @@ func (e *Engine) captureChampSelect(ctx context.Context, client *lcu.Client, ses
 		return
 	}
 
+	resolveIn := make([]damage.TeamResolveInput, len(snap.Entries))
+	for i, entry := range snap.Entries {
+		resolveIn[i] = damage.TeamResolveInput{
+			PUUID:        entry.PUUID,
+			SummonerID:   entry.SummonerID,
+			SummonerName: entry.SummonerName,
+			Floor:        entry.Floor,
+			ChampionName: entry.ChampionName,
+		}
+	}
+	resolved := e.damage.ResolveTeamDisplayNames(resolveIn)
+	dsnap := e.damage.Snapshot()
+	hasNonDefaultRoster := !e.damage.IsUntouchedDefaultRoster() && len(dsnap.Players) > 0
 	players := make([]cloud.LiveTelemetryPlayer, 0, len(snap.Entries))
-	for _, entry := range snap.Entries {
-		resolved, isEx, _ := e.damage.ResolvePlayerDisplayName(entry.PUUID, entry.SummonerID, entry.SummonerName, entry.Floor, entry.ChampionName)
-		name := resolved
+	for i, entry := range snap.Entries {
+		res := resolved[i]
+		name := res.DisplayName
 		if name == "" {
 			name = fmt.Sprintf("%d楼", entry.Floor)
-		} else if isEx && !strings.Contains(name, "路人") {
+		} else if res.Matched && res.Excluded && !strings.Contains(name, "路人") {
 			name = name + " (路人不算)"
+		} else if !res.Matched && hasNonDefaultRoster && len(dsnap.Players) < len(snap.Entries) && len(snap.Entries) <= 5 && !strings.Contains(name, "路人") {
+			name = name + " (路人)"
 		}
 		players = append(players, cloud.LiveTelemetryPlayer{
 			SummonerName: name,

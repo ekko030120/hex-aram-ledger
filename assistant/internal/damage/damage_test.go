@@ -990,3 +990,281 @@ func TestDemo22PresetCompliantAndValid(t *testing.T) {
 		}
 	}
 }
+
+func TestReloadPreservesCustomSwappedAndLockedGroups(t *testing.T) {
+	store := filepath.Join(t.TempDir(), "persist_groups.json")
+	eng := NewEngine(store)
+	eng.SetSeed(42)
+	if err := eng.SetManualRoster([]string{"主播A", "好友B", "好友C", "好友D", "场外E"}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.SetMode(Mode22); err != nil {
+		t.Fatal(err)
+	}
+	snap := eng.Snapshot()
+	// 1. Swap 主播A (group A) with 场外E (group OUT), then reload: swapped groups MUST survive!
+	if err := eng.SwapPlayers(snap.Players[0].ID, snap.Players[4].ID); err != nil {
+		t.Fatalf("SwapPlayers failed: %v", err)
+	}
+	reloadedSwap := NewEngine(store)
+	rsSwap := reloadedSwap.Snapshot()
+	if len(rsSwap.Groups) != 3 || rsSwap.Groups[2].ID != "OUT" || len(rsSwap.Groups[2].PlayerIDs) != 1 || rsSwap.Groups[2].PlayerIDs[0] != snap.Players[0].ID {
+		t.Fatalf("expected swapped OUT group to still contain 主播A after reload, got %+v", rsSwap.Groups)
+	}
+	if rsSwap.Groups[0].PlayerIDs[0] != snap.Players[4].ID {
+		t.Fatalf("expected group A[0] to still be 场外E after reload, got %+v", rsSwap.Groups[0])
+	}
+
+	// 2. Shuffle & lock groups, then reload: shuffled group order & GroupsLocked=true MUST survive!
+	if err := eng.ShuffleGroups(); err != nil {
+		t.Fatalf("ShuffleGroups failed: %v", err)
+	}
+	shuffledSnap := eng.Snapshot()
+	reloadedLocked := NewEngine(store)
+	rsLocked := reloadedLocked.Snapshot()
+	if !rsLocked.GroupsLocked {
+		t.Fatal("expected GroupsLocked=true preserved after disk reload")
+	}
+	if len(rsLocked.Groups) != len(shuffledSnap.Groups) {
+		t.Fatalf("expected %d groups after reload, got %d", len(shuffledSnap.Groups), len(rsLocked.Groups))
+	}
+	for i := range shuffledSnap.Groups {
+		if strings.Join(rsLocked.Groups[i].PlayerIDs, ",") != strings.Join(shuffledSnap.Groups[i].PlayerIDs, ",") {
+			t.Fatalf("group %d changed across disk reload: before=%v after=%v", i, shuffledSnap.Groups[i].PlayerIDs, rsLocked.Groups[i].PlayerIDs)
+		}
+	}
+}
+
+func TestCustomizedDefaultSlotsSurviveLCUIngestWithoutWipingNamesOrHooks(t *testing.T) {
+	eng := NewEngine(filepath.Join(t.TempDir(), "custom_slots.json"))
+	// Streamer renames default slot_1..slot_4 inline, excludes slot_5, and adds a side hook
+	if err := eng.RenamePlayer("slot_1", "主播大司马"); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.RenamePlayer("slot_2", "好友姿态"); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.RenamePlayer("slot_3", "好友严君泽"); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.RenamePlayer("slot_4", "好友水晶哥"); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.SetPlayerExcluded("slot_5", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.AddHook("slot_1", "slot_2", 100, 150, false, "主播把挂"); err != nil {
+		t.Fatal(err)
+	}
+
+	rr, err := eng.ApplyMatchIngest(cloud.MatchIngestPayload{
+		Source:       "lcu",
+		GameID:       "CUSTOM_SLOT_G1",
+		MatchOutcome: "win",
+		Players: []cloud.MatchIngestPlayer{
+			{PUUID: "r1", SummonerName: "RiotName1#1111", ChampionName: "杰斯", Damage: 60000},
+			{PUUID: "r2", SummonerName: "RiotName2#2222", ChampionName: "卡莎", Damage: 35000},
+			{PUUID: "r3", SummonerName: "RiotName3#3333", ChampionName: "拉克丝", Damage: 40000},
+			{PUUID: "r4", SummonerName: "RiotName4#4444", ChampionName: "布隆", Damage: 25000},
+			{PUUID: "r5", SummonerName: "", ChampionName: "卡莎", Damage: 50000},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap := eng.Snapshot()
+	if snap.Players[0].ID != "slot_1" || snap.Players[0].Name != "主播大司马" {
+		t.Fatalf("customized default slots must NOT be wiped by LCU ingest, got %+v", snap.Players[0])
+	}
+	if len(snap.Hooks) != 1 || len(rr.HookResults) != 1 || rr.HookResults[0].PlayerAName != "主播大司马" {
+		t.Fatalf("expected side hook on customized slots to stay intact & settle, got hooks=%+v res=%+v", snap.Hooks, rr.HookResults)
+	}
+	// Anonymous unmatched 5th stranger must NOT show bare champion name "卡莎"
+	if len(rr.ExcludedNames) == 0 {
+		t.Fatalf("expected excluded names recorded, got %+v", rr.ExcludedNames)
+	}
+	for _, ex := range rr.ExcludedNames {
+		if ex == "卡莎" {
+			t.Fatalf("unmatched anonymous stranger must not fall back to bare champion name '卡莎', got %+v", rr.ExcludedNames)
+		}
+	}
+}
+
+func TestAnonymousStrangerNeverStealsFriendNameInTeamResolve(t *testing.T) {
+	eng := NewEngine(filepath.Join(t.TempDir(), "anon_stranger.json"))
+	eng.SyncLobbyMembers(&lcu.LobbySnapshot{
+		QueueID: 2400,
+		Members: []lcu.LobbyMember{
+			{PUUID: "f1", DisplayName: "好友1", IsLeader: true},
+			{PUUID: "f2", DisplayName: "好友2"},
+			{PUUID: "f3", DisplayName: "好友3"},
+			{PUUID: "f4", DisplayName: "好友4"},
+		},
+	})
+	if err := eng.RenamePlayer("f3", "主播三号"); err != nil {
+		t.Fatal(err)
+	}
+
+	// 4 friends + 1 anonymous stranger at Floor 3 (streamer privacy hides stranger's name, while f3 is at Floor 4!)
+	tel := cloud.LiveTelemetryPayload{
+		Active: true,
+		Phase:  "ChampSelect",
+		Players: []cloud.LiveTelemetryPlayer{
+			{SummonerName: "好友1#1111", ChampionName: "杰斯", Floor: 1},
+			{SummonerName: "好友2#2222", ChampionName: "卡莎", Floor: 2},
+			{SummonerName: "", ChampionName: "吉格斯", Floor: 3}, // anonymous stranger at floor 3!
+			{SummonerName: "好友3#3333", ChampionName: "泽丽", Floor: 4},
+			{SummonerName: "好友4#4444", ChampionName: "拉克丝", Floor: 5},
+		},
+	}
+	eng.ApplyAliasesToLiveTelemetry(&tel)
+	if tel.Players[3].SummonerName != "主播三号" {
+		t.Fatalf("expected f3 at floor 4 to resolve to 主播三号, got %q", tel.Players[3].SummonerName)
+	}
+	if strings.Contains(tel.Players[2].SummonerName, "主播三号") || strings.Contains(tel.Players[2].SummonerName, "好友3") {
+		t.Fatalf("anonymous stranger at floor 3 must NEVER steal friend #3's name, got %q", tel.Players[2].SummonerName)
+	}
+	if !strings.Contains(tel.Players[2].SummonerName, "路人") {
+		t.Fatalf("expected anonymous 5th stranger labeled as 路人, got %q", tel.Players[2].SummonerName)
+	}
+}
+
+func TestExcludePlayerFromRoundPreservesHistoricalGroupsFactorsHooksAndOutsideBannedAugments(t *testing.T) {
+	eng := NewEngine(filepath.Join(t.TempDir(), "hist_exclude.json"))
+	if err := eng.SetManualRoster([]string{"甲", "乙", "丙", "丁", "路人戊"}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.SetMode(Mode221); err != nil {
+		t.Fatal(err)
+	}
+	snap := eng.Snapshot()
+	ids := make([]string, 5)
+	for i, p := range snap.Players {
+		ids[i] = p.ID
+	}
+	// Custom group pairing: swap 乙(A) with 丙(B) -> A=[甲,丙], B=[乙,丁], C=[路人戊]
+	if err := eng.SwapPlayers(ids[1], ids[2]); err != nil {
+		t.Fatal(err)
+	}
+	// Add hook 甲 vs 乙 at 1 : 1
+	hk, err := eng.AddHook(ids[0], ids[1], 100, 100, false, "R1把挂")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Round 1 settles with A=[甲(40k),丙(30k)]=70k, B=[乙(50k),丁(25k)]=75k, C=[路人戊(45k)*2=90k]
+	r1, err := eng.ApplyMatchIngest(cloud.MatchIngestPayload{
+		Source:       "lcu",
+		GameID:       "HIST_G1",
+		MatchOutcome: "win",
+		Players: []cloud.MatchIngestPlayer{
+			{SummonerName: "甲", Damage: 40000},
+			{SummonerName: "乙", Damage: 50000},
+			{SummonerName: "丙", Damage: 30000},
+			{SummonerName: "丁", Damage: 25000},
+			{SummonerName: "路人戊", Damage: 45000},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Now user changes hook ratio to 2 : 1 (so 甲*2 vs 乙*1) and modifies 甲's factor AFTER Round 1!
+	noteChanged := "改后比例"
+	if _, err := eng.UpdateHook(hk.ID, ids[0], ids[1], 200, 100, nil, nil, &noteChanged); err != nil {
+		t.Fatal(err)
+	}
+	v, err := eng.StartFactorVote(ids[0], 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, voter := range v.Voters {
+		res, err := eng.CastVote(voter.PlayerID, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Status == VoteApproved {
+			break
+		}
+	}
+
+	// Now user clicks "路人重算" on Round 1 excluding 路人戊
+	rebuilt, err := eng.ExcludePlayerFromRound(r1.ID, ids[4])
+	if err != nil {
+		t.Fatalf("ExcludePlayerFromRound failed: %v", err)
+	}
+	// Historical groups MUST preserve A=[甲,丙] (70k) and B=[乙,丁] (75k), NOT rebuild default A=[甲,乙]!
+	if len(rebuilt.Groups) != 2 {
+		t.Fatalf("expected 2 groups after excluding C stranger, got %+v", rebuilt.Groups)
+	}
+	if rebuilt.Groups[0].Label != "B 组" || rebuilt.Groups[0].ScoredDamage != 75000 {
+		t.Fatalf("expected B=[乙,丁] to win with 75000 (preserving historical swap & historical 1.0x factor), got %+v", rebuilt.Groups[0])
+	}
+	if rebuilt.Groups[1].Label != "A 组" || rebuilt.Groups[1].ScoredDamage != 70000 {
+		t.Fatalf("expected A=[甲,丙] to keep historical 1.0x factor (70000, NOT current 2.0x!), got %+v", rebuilt.Groups[1])
+	}
+	// Historical hook MUST keep Round 1's 1:1 ratio (乙 wins 50k > 40k), NOT current 2:1 ratio (甲 80k > 50k)!
+	if len(rebuilt.HookResults) != 1 || rebuilt.HookResults[0].WinnerID != ids[1] || rebuilt.HookResults[0].RatioLabel != "1 : 1" {
+		t.Fatalf("expected historical R1 hook preserved at 1:1 with 乙 winning, got %+v", rebuilt.HookResults)
+	}
+}
+
+func TestEditHookOpponentsAndSwapNeverCorruptsHistoricalLeaderboardWins(t *testing.T) {
+	eng := NewEngine(filepath.Join(t.TempDir(), "hook_edit_lb.json"))
+	if err := eng.SetManualRoster([]string{"甲", "乙", "丙", "丁"}, 0); err != nil {
+		t.Fatal(err)
+	}
+	snap := eng.Snapshot()
+	p1, p2, p3, p4 := snap.Players[0].ID, snap.Players[1].ID, snap.Players[2].ID, snap.Players[3].ID
+
+	hk, err := eng.AddHook(p1, p2, 100, 100, false, "单挑")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Round 1: 乙 beats 甲
+	if _, err := eng.SettleManual(ManualSettleInput{
+		Players: []ManualSettlePlayer{
+			{PlayerID: p1, RawDamage: 30000},
+			{PlayerID: p2, RawDamage: 45000},
+			{PlayerID: p3, RawDamage: 35000},
+			{PlayerID: p4, RawDamage: 20000},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Swap A/B on the SAME pair (p2 vs p1): 乙's historical win MUST still belong to 乙 (now WinsA=1, WinsB=0)!
+	noteSwap := "对调后"
+	if _, err := eng.UpdateHook(hk.ID, p2, p1, 100, 100, nil, nil, &noteSwap); err != nil {
+		t.Fatal(err)
+	}
+	lbSwap := eng.Snapshot().Leaderboard
+	if len(lbSwap.HookEntries) != 1 || lbSwap.HookEntries[0].PlayerAID != p2 || lbSwap.HookEntries[0].WinsA != 1 || lbSwap.HookEntries[0].WinsB != 0 || lbSwap.HookEntries[0].Draws != 0 {
+		t.Fatalf("swapping hook A/B must attribute historical win to 乙 (WinsA=1), got %+v", lbSwap.HookEntries)
+	}
+
+	// Now edit hook opponents from p2 vs p1 -> p1 vs p3 and play Round 2 where 丙 beats 甲!
+	noteOpp := "换对手"
+	if _, err := eng.UpdateHook(hk.ID, p1, p3, 100, 100, nil, nil, &noteOpp); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.SettleManual(ManualSettleInput{
+		Players: []ManualSettlePlayer{
+			{PlayerID: p1, RawDamage: 25000},
+			{PlayerID: p2, RawDamage: 30000},
+			{PlayerID: p3, RawDamage: 50000},
+			{PlayerID: p4, RawDamage: 20000},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	lb := eng.Snapshot().Leaderboard
+	if len(lb.HookEntries) != 2 {
+		t.Fatalf("editing opponents must keep 2 separate matchup entries without turning historical wins into draws, got %+v", lb.HookEntries)
+	}
+	for _, he := range lb.HookEntries {
+		if he.Draws != 0 {
+			t.Fatalf("no historical win should be miscounted as a draw: %+v", he)
+		}
+	}
+}

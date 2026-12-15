@@ -3,13 +3,13 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-d97757.svg)](LICENSE)
 [![Release](https://img.shields.io/badge/Release-v2.0.0-5bb98c.svg)](https://github.com/ekko030120/hex-aram-ledger/releases/tag/v2.0.0)
 [![Live Web](https://img.shields.io/badge/在线牧场账本-hd.thewzy.com-d8b56c.svg)](https://hd.thewzy.com)
-[![Windows](https://img.shields.io/badge/Windows_10/11_64位-8.02_MB_免安装-3b82f6.svg)](https://hd.thewzy.com/downloads/HexAramAssistant.exe)
+[![Windows](https://img.shields.io/badge/Windows_10/11_64位-8.06_MB_免安装-3b82f6.svg)](https://hd.thewzy.com/downloads/HexAramAssistant.exe)
 [![Bilibili](https://img.shields.io/badge/B站实机演示-BV1QzUFzxEwN-fb7299.svg)](https://www.bilibili.com/video/BV1QzUFzxEwN)
 
 专为《英雄联盟》**极地大乱斗 / 海克斯大乱斗（ARAM）**熟人开黑打造的开源免费一体化工具：
 
 - **网页端「海克斯牧场账本」**（[https://hd.thewzy.com](https://hd.thewzy.com) · 适配手机 / 平板 / 电脑 / 微信浏览器）：完整支持 **鸡 / 羊 / 牛 / 馒头** 牧场单位、**5 位数伤害算牛牛 & `21111` 神龙炸弹**、**跨局把挂大比分**、**中途下桌提前结清**、**Bitmask DP 全局最少次转账**与**公网多桌扫码实时联机**。
-- **Windows 端「三标签自动抓伤害助手」**（`HexAramAssistant.exe` · 仅 `8.02 MB` 纯 Go 零依赖单文件免安装）：**`对局 / 结算 / 总榜`** 一目了然，支持大厅自动同步、**自定义主播/好友昵称**、**`2+2+1` 单人双倍**、**`2+2` 场外独立把挂（几比几透明计算）**、**个人赛直接按个人排行（4 人开黑一键排除路人）**、严格 **`>2/3` 系数投票**、**同刻度双层伤害占比条**、**暗/浅双主题**、**游戏内原生置顶 HUD** 与 **WeGame 免管理员自动抓伤害**，自动适配各种屏幕分辨率/DPI/代理环境，也可一键推送至云端牧场账本。
+- **Windows 端「三标签自动抓伤害助手」**（`HexAramAssistant.exe` · 仅 `8.06 MB` 纯 Go 零依赖单文件免安装）：**`对局 / 结算 / 总榜`** 一目了然，支持大厅自动同步、**自定义主播/好友昵称**、**`2+2+1` 单人双倍**、**`2+2` 场外独立把挂（几比几透明计算）**、**个人赛直接按个人排行（4 人开黑一键排除路人）**、严格 **`>2/3` 系数投票**、**同刻度双层伤害占比条**、**暗/浅双主题**、**游戏内原生置顶 HUD** 与 **WeGame 免管理员自动抓伤害**，自动适配各种屏幕分辨率/DPI/代理环境，也可一键推送至云端牧场账本。
 
 > **安全与开源声明**：Windows 助手严格仅调用 Riot 官方本机只读接口（LCU + `127.0.0.1:2999`），**零内存读取、零游戏修改、零注入**，仅静态依赖系统 `kernel32.dll`（无需安装 Python / Node / .NET / WebView2），全部源码基于 MIT 协议公开可审计。
 
@@ -28,12 +28,12 @@
 | 入口 / 下载线路 | 地址 | 说明 |
 | :--- | :--- | :--- |
 | **在线牧场账本（公网多桌联机）** | [https://hd.thewzy.com](https://hd.thewzy.com) | 电脑 / 手机 / 微信打开即用，扫码建桌实时 SSE 同步 |
-| **Windows 助手官网直连（推荐）** | [HexAramAssistant.exe](https://hd.thewzy.com/downloads/HexAramAssistant.exe) | 华为云高速直连（最新构建）· **`8.02 MB`**（`8,404,480` bytes）· 免安装双击即用 · [SHA-256 校验](https://hd.thewzy.com/downloads/HexAramAssistant.exe.sha256) |
+| **Windows 助手官网直连（推荐）** | [HexAramAssistant.exe](https://hd.thewzy.com/downloads/HexAramAssistant.exe) | 华为云高速直连（最新构建）· **`8.06 MB`**（`8,446,464` bytes）· 免安装双击即用 · [SHA-256 校验](https://hd.thewzy.com/downloads/HexAramAssistant.exe.sha256) |
 | **GitHub 加速镜像 1（ghfast）** | [ghfast.top/…/v2.0.0/HexAramAssistant.exe](https://ghfast.top/https://github.com/ekko030120/hex-aram-ledger/releases/download/v2.0.0/HexAramAssistant.exe) | 国内高速加速下载通道 |
 | **GitHub 加速镜像 2（gh-proxy）** | [gh-proxy.com/…/v2.0.0/HexAramAssistant.exe](https://gh-proxy.com/https://github.com/ekko030120/hex-aram-ledger/releases/download/v2.0.0/HexAramAssistant.exe) | 备用国内加速通道 |
 | **GitHub 官方 Release** | [v2.0.0 Release 页面](https://github.com/ekko030120/hex-aram-ledger/releases/tag/v2.0.0) | 原始归档与版本更新日志 |
 
-- **官网直连最新构建 SHA-256**：`ab8a1df19feee6ec43debbebac9aabb7c24330898de8016f2755cf4e9f5ec194`
+- **官网直连最新构建 SHA-256**：`68b6f9fbe62411077a13cdee5c2ce95fd1868cdc679d8f4d2b55bf702ef94c12`
 - **PowerShell 校验命令**：`Get-FileHash .\HexAramAssistant.exe -Algorithm SHA256`
 
 ---

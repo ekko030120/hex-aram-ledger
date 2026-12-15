@@ -3,6 +3,7 @@ import {
   createDefaultHouseRuleProfiles,
   validateHouseRuleProfile,
 } from './houseRules';
+import { normalizeHookRatio } from './roundEngine';
 import { computeRoomLedger, solveMinimalTransfers } from './settlement';
 import {
   AppStateV1,
@@ -420,10 +421,18 @@ export function renderSettlementCardToCanvas(
     for (const hs of activeHooks) {
       const nA = nameOf(hs.hook.playerAId);
       const nB = nameOf(hs.hook.playerBId);
+      const srA = normalizeHookRatio(hs.hook.scoreRatioA);
+      const srB = normalizeHookRatio(hs.hook.scoreRatioB);
+      const prA = normalizeHookRatio(hs.hook.payoutRatioA);
+      const prB = normalizeHookRatio(hs.hook.payoutRatioB);
+      const ratioBits: string[] = [];
+      if (srA !== 1 || srB !== 1) ratioBits.push(`伤害${srA}:${srB}`);
+      if (prA !== 1 || prB !== 1) ratioBits.push(`赔率${prA}:${prB}`);
+      const ratioTag = ratioBits.length > 0 ? ` [${ratioBits.join('/')}]` : '';
       ctx.textAlign = 'left';
       ctx.fillStyle = '#e2e8f0';
       ctx.font = `500 14px ${fontSans}`;
-      const leftHookText = `${nA}  vs  ${nB}   |   比分 ${hs.winsA} - ${hs.winsB}${
+      const leftHookText = `${nA}  vs  ${nB}${ratioTag}   |   比分 ${hs.winsA} - ${hs.winsB}${
         hs.draws > 0 ? ` (${hs.draws}平)` : ''
       }`;
       ctx.fillText(fitText(ctx, leftHookText, 530), padding + 22, hy, 530);

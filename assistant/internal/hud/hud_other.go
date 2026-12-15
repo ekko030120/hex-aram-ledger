@@ -4,6 +4,18 @@ package hud
 
 import "hex-aram-assistant/internal/cloud"
 
+type HUDSoloRow struct {
+	Rank         int    `json:"rank"`
+	Name         string `json:"name"`
+	ChampionName string `json:"championName,omitempty"`
+	Kills        int    `json:"kills"`
+	Deaths       int    `json:"deaths"`
+	Assists      int    `json:"assists"`
+	RawDamage    int    `json:"rawDamage"`
+	ScoredDamage int64  `json:"scoredDamage"`
+	IsWinner     bool   `json:"isWinner,omitempty"`
+}
+
 type HUDState struct {
 	RoomCode      string                      `json:"roomCode"`
 	LCUStatus     string                      `json:"lcuStatus"`
@@ -13,6 +25,7 @@ type HUDState struct {
 	BannedAlert   string                      `json:"bannedAlert,omitempty"`
 	Live          *cloud.LiveTelemetryPayload `json:"live,omitempty"`
 	LastIngest    *cloud.MatchIngestPayload   `json:"lastIngest,omitempty"`
+	SoloRows      []HUDSoloRow                `json:"soloRows,omitempty"`
 	StatusDetail  string                      `json:"statusDetail"`
 }
 

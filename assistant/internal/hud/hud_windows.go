@@ -16,6 +16,19 @@ import (
 	"hex-aram-assistant/internal/cloud"
 )
 
+// HUDSoloRow represents one ranked participant in ModeSolo post-game HUD rendering.
+type HUDSoloRow struct {
+	Rank         int    `json:"rank"`
+	Name         string `json:"name"`
+	ChampionName string `json:"championName,omitempty"`
+	Kills        int    `json:"kills"`
+	Deaths       int    `json:"deaths"`
+	Assists      int    `json:"assists"`
+	RawDamage    int    `json:"rawDamage"`
+	ScoredDamage int64  `json:"scoredDamage"`
+	IsWinner     bool   `json:"isWinner,omitempty"`
+}
+
 // HUDState is the lightweight view model rendered by the native always-on-top HUD window.
 type HUDState struct {
 	RoomCode      string                      `json:"roomCode"`
@@ -26,6 +39,7 @@ type HUDState struct {
 	BannedAlert   string                      `json:"bannedAlert,omitempty"`
 	Live          *cloud.LiveTelemetryPayload `json:"live,omitempty"`
 	LastIngest    *cloud.MatchIngestPayload   `json:"lastIngest,omitempty"`
+	SoloRows      []HUDSoloRow                `json:"soloRows,omitempty"`
 	StatusDetail  string                      `json:"statusDetail"`
 }
 
@@ -743,6 +757,46 @@ func paintHUD(hwnd, hdc uintptr, st HUDState, dpi int32) {
 		_, _, _ = procSelectObject.Call(memDC, fontSmall)
 		drawTextLine(memDC, "不计入今晚场次与胜场，已通过的个人系数原样保留。", s(14), s(114), w-s(14), s(138), ivory, dtLeft)
 		drawTextLine(memDC, "返回大厅开始下一局后将自动恢复实时追踪。", s(14), s(142), w-s(14), s(166), muted, dtLeft)
+	} else if st.MatchMode == "solo" && len(st.SoloRows) > 0 {
+		hdrLeft := "个人赛结算 · 个人排行"
+		if strings.TrimSpace(st.WinnerSummary) != "" && strings.TrimSpace(st.BannedAlert) != "" {
+			hdrLeft = strings.TrimSpace(st.WinnerSummary)
+		}
+		drawTextLine(memDC, hdrLeft, s(12), y, s(206), y+s(18), gold, dtLeft)
+		drawTextLine(memDC, "K/D/A", s(208), y, s(272), y+s(18), muted, dtRight)
+		drawTextLine(memDC, "最终计分", s(276), y, s(344), y+s(18), gold, dtRight)
+		drawTextLine(memDC, "原始伤害", s(348), y, w-s(10), y+s(18), muted, dtRight)
+		y += s(22)
+
+		limit := len(st.SoloRows)
+		if limit > 5 {
+			limit = 5
+		}
+		_, _, _ = procSelectObject.Call(memDC, fontBody)
+		for i := 0; i < limit; i++ {
+			row := st.SoloRows[i]
+			if i%2 == 1 {
+				r := rect{Left: s(6), Top: y, Right: w - s(6), Bottom: y + s(28)}
+				_, _, _ = procFillRect.Call(memDC, uintptr(unsafe.Pointer(&r)), rowAltBrush)
+			}
+			prefix := fmt.Sprintf("#%d ", row.Rank)
+			if row.Rank <= 0 {
+				prefix = fmt.Sprintf("#%d ", i+1)
+			}
+			label := prefix + shortName(row.Name)
+			if row.ChampionName != "" {
+				label += "(" + row.ChampionName + ")"
+			}
+			nameColor := ivory
+			if row.IsWinner {
+				nameColor = gold
+			}
+			drawTextLine(memDC, label, s(12), y, s(206), y+s(28), nameColor, dtLeft)
+			drawTextLine(memDC, fmt.Sprintf("%d/%d/%d", row.Kills, row.Deaths, row.Assists), s(208), y, s(272), y+s(28), ivory, dtRight)
+			drawTextLine(memDC, formatExactNum(int(row.ScoredDamage)), s(276), y, s(344), y+s(28), gold, dtRight)
+			drawTextLine(memDC, formatCompactNum(row.RawDamage), s(348), y, w-s(10), y+s(28), muted, dtRight)
+			y += s(30)
+		}
 	} else if st.LastIngest != nil && len(st.LastIngest.Players) > 0 {
 		is10p := len(st.LastIngest.Players) > 5
 		hdrLeft := "最近精准结算 · 伤害排行"

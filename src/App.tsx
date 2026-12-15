@@ -380,7 +380,7 @@ export function App() {
     );
     const namesToAdd: string[] = [];
     for (let seatNum = 1; namesToAdd.length < needed && seatNum <= 20; seatNum++) {
-      const candidate = `${seatNum}楼队友`;
+      const candidate = `${seatNum}号玩家`;
       if (!existingNames.has(candidate.toLowerCase())) {
         existingNames.add(candidate.toLowerCase());
         namesToAdd.push(candidate);
@@ -951,8 +951,17 @@ export function App() {
             onQuickFillFiveSeats={handleQuickFillFiveSeats}
             onRenamePlayer={(playerId, newName) => {
               const target = activeRoom.players.find((p) => p.id === playerId);
-              const clean = newName.trim();
+              const clean = newName.trim().slice(0, 24);
               if (!target || !clean) return;
+              const dup = activeRoom.players.some(
+                (p) =>
+                  p.id !== playerId &&
+                  p.name.trim().toLowerCase() === clean.toLowerCase()
+              );
+              if (dup) {
+                showToast(`昵称「${clean}」与同桌其他玩家重复，请换一个名称`);
+                return;
+              }
               store.upsertPlayer({ ...target, name: clean });
               showToast(`已改名为「${clean}」`);
             }}

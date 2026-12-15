@@ -253,10 +253,16 @@ export function calculateRoundSettlement(
   const rules = input.ruleSnapshot;
   const rng = createSeededRng(input.luckySeed || 1);
 
-  // Compute metric scores and rankings (even if voided, useful for display)
+  // Compute metric scores and rankings (even if voided, useful for display).
+  // In mode_212, 'OUT' (场外把挂位) players sit outside the main pot so they must NOT affect
+  // main-pot ranking, damageGapCrit, or 1st/last place counts, while retaining full scoreMap for hooks.
   const scoreMap = computeMetricScores(stats, playersById, rules.metric);
+  const mainRankStats =
+    rules.main.mode === 'mode_212'
+      ? stats.filter((s) => s.team212 !== 'OUT')
+      : stats;
   const ranked = rankRoundPlayers(
-    stats,
+    mainRankStats,
     scoreMap,
     rules.metric.rankDirection,
     rules.pentakill.exemptFromBottom
@@ -971,12 +977,19 @@ export function calculateRoundSettlement(
     const exactWeightedB = scoreB * scoreRatioB;
     const weightedScoreA = Math.round(exactWeightedA * 100) / 100;
     const weightedScoreB = Math.round(exactWeightedB * 100) / 100;
+    // Exact integer-hundredths cross-product avoids IEEE 754 drift (e.g. 1.15 * 10000)
+    const intRatioA = Math.round(scoreRatioA * 100);
+    const intRatioB = Math.round(scoreRatioB * 100);
 
     let winnerId: string | 'draw' = 'draw';
     if (entry && entry.overrideWinner !== 'auto') {
       winnerId = entry.overrideWinner;
     } else {
-      const cmp = compareMetricScore(exactWeightedA, exactWeightedB, hookDirection);
+      const cmp = compareMetricScore(
+        scoreA * intRatioA,
+        scoreB * intRatioB,
+        hookDirection
+      );
       if (cmp > 0) winnerId = hook.playerAId;
       else if (cmp < 0) winnerId = hook.playerBId;
     }
@@ -995,12 +1008,18 @@ export function calculateRoundSettlement(
     const hasPayoutRatio = payoutRatioA !== 1 || payoutRatioB !== 1;
     const noteParts: string[] = [];
     if (hasScoreRatio) {
+      const needRatio =
+        scoreRatioB > scoreRatioA
+          ? `A需超B的${formatHookRatioNum(scoreRatioB / scoreRatioA)}倍`
+          : `B需超A的${formatHookRatioNum(scoreRatioA / scoreRatioB)}倍`;
       noteParts.push(
-        `伤害比 ${formatHookRatioLabel(scoreRatioA, scoreRatioB)} (${Math.round(scoreA)}×${formatHookRatioNum(scoreRatioA)}=${Math.round(weightedScoreA)} vs ${Math.round(scoreB)}×${formatHookRatioNum(scoreRatioB)}=${Math.round(weightedScoreB)})`
+        `伤害比 ${formatHookRatioLabel(scoreRatioA, scoreRatioB)} (${needRatio} · ${Math.round(scoreA)}×${formatHookRatioNum(scoreRatioA)}=${Math.round(weightedScoreA)} vs ${Math.round(scoreB)}×${formatHookRatioNum(scoreRatioB)}=${Math.round(weightedScoreB)})`
       );
     }
     if (hasPayoutRatio) {
-      noteParts.push(`赔率 ${formatHookRatioLabel(payoutRatioA, payoutRatioB)}`);
+      noteParts.push(
+        `赔率 ${formatHookRatioLabel(payoutRatioA, payoutRatioB)} (A胜收${formatHookRatioNum(payoutRatioB)}份/B胜收${formatHookRatioNum(payoutRatioA)}份)`
+      );
     }
     const formulaNote = noteParts.length > 0 ? noteParts.join(' · ') : undefined;
 
@@ -1065,8 +1084,8 @@ export function calculateRoundSettlement(
       } else if (adhoc.resolution === 'metric') {
         const oppScore = scoreMap.get(oppId) ?? 0;
         const cmp = compareMetricScore(
-          challengerScore * srA,
-          oppScore * srB,
+          challengerScore * Math.round(srA * 100),
+          oppScore * Math.round(srB * 100),
           rules.metric.rankDirection
         );
         if (cmp > 0) outcome = 'challenger_win';

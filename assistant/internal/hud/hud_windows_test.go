@@ -99,5 +99,16 @@ func TestHUDFormattingDPIAndWindowLifecycle(t *testing.T) {
 		BannedAlert:   "⚠ 禁选海克斯：老陈(俯冲轰炸)",
 		LastIngest:    nil,
 	})
+	// Verify ModeSolo post-game HUD renders direct #1..#N SoloRows cleanly
+	ctrl.Update(HUDState{
+		LCUStatus:     "connected",
+		Phase:         "EndOfGame",
+		MatchMode:     "solo",
+		WinnerSummary: "🏆 个人第1：主播A · 计分 64000",
+		SoloRows: []HUDSoloRow{
+			{Rank: 1, Name: "主播A", ChampionName: "卡莎", Kills: 15, Deaths: 4, Assists: 18, RawDamage: 64000, ScoredDamage: 64000, IsWinner: true},
+			{Rank: 2, Name: "好友B", ChampionName: "杰斯", Kills: 11, Deaths: 6, Assists: 15, RawDamage: 48000, ScoredDamage: 57600},
+		},
+	})
 	ctrl.Hide()
 }

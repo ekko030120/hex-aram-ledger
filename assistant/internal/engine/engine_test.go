@@ -806,3 +806,43 @@ func TestPullLatestMatchImportsPreSeededHistoryAndClearsLiveTelemetryOn2999Exit(
 		t.Fatalf("expected PullLatestMatch to push match ingest to bound cloud room, got %d", ingCount)
 	}
 }
+
+func TestSyncHUDFiltersUnmatchedFifthStrangerAndPopulatesSoloRows(t *testing.T) {
+	eng := New(Options{})
+	eng.Damage().SyncLobbyMembers(&lcu.LobbySnapshot{
+		QueueID: 2400,
+		Members: []lcu.LobbyMember{
+			{PUUID: "f1", DisplayName: "主播一", IsLeader: true},
+			{PUUID: "f2", DisplayName: "好友二"},
+			{PUUID: "f3", DisplayName: "好友三"},
+			{PUUID: "f4", DisplayName: "好友四"},
+		},
+	})
+	if err := eng.Damage().SetMode(damage.ModeSolo); err != nil {
+		t.Fatal(err)
+	}
+	ing := cloud.MatchIngestPayload{
+		Source:       "lcu",
+		GameID:       "HUD_SOLO_4P",
+		MatchOutcome: "win",
+		Players: []cloud.MatchIngestPlayer{
+			{PUUID: "stranger-x", SummonerName: "路人甲#9999", ChampionName: "吉格斯", Damage: 99999},
+			{PUUID: "f1", SummonerName: "主播一#1111", ChampionName: "杰斯", Damage: 58000},
+			{PUUID: "f2", SummonerName: "好友二#2222", ChampionName: "卡莎", Damage: 64000},
+			{PUUID: "f3", SummonerName: "好友三#3333", ChampionName: "泽丽", Damage: 49000},
+			{PUUID: "f4", SummonerName: "好友四#4444", ChampionName: "拉克丝", Damage: 42000},
+		},
+	}
+	rr, err := eng.Damage().ApplyMatchIngest(ing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng.mu.Lock()
+	eng.lastIngest = &ing
+	eng.mu.Unlock()
+	// Exercise syncHUD path (no panic, filters unmatched stranger cleanly)
+	eng.RefreshHUD()
+	if len(rr.SoloRanking) != 4 || rr.SoloRanking[0].Player.Name != "好友二" {
+		t.Fatalf("expected 4p solo ranking excluding 路人甲, got %+v", rr.SoloRanking)
+	}
+}

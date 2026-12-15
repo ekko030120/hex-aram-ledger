@@ -386,4 +386,80 @@ describe('Screenshot OCR scoreboard parser & LCU JSON importer', () => {
     expect(applied.playerStats.find((s) => s.playerId === 'demo_p4')?.team212).toBe('B'); // 3F
     expect(applied.playerStats.find((s) => s.playerId === 'demo_p5')?.team212).toBe('C'); // 5F
   });
+
+  it('preserves user-configured 2+2 + OUT outside side-hook teams on LCU import', () => {
+    const demo = createDemoRoom();
+    const existing22Out: RoundPlayerStats[] = demo.players
+      .filter((p) => p.role === 'player')
+      .map((p, idx) => ({
+        playerId: p.id,
+        damage: 0,
+        damageTaken: 0,
+        gold: 0,
+        kills: 0,
+        deaths: 0,
+        assists: 0,
+        healing: 0,
+        heartsteelStacks: 0,
+        customScore: 0,
+        pentakills: 0,
+        forcedBottom: false,
+        team212: idx < 2 ? 'A' : idx < 4 ? 'B' : 'OUT',
+      }));
+    const applied = applyMappedRowsToRoundStats(
+      existing22Out,
+      [
+        {
+          rowId: 'r1',
+          sourceName: '炫神',
+          targetPlayerId: 'demo_p1',
+          matchScore: 1,
+          floor: 1,
+          kills: 10,
+          deaths: 5,
+          assists: 12,
+          damage: 45000,
+          damageTaken: 20000,
+          gold: 14000,
+          healing: 1000,
+          pentakills: 0,
+        },
+        {
+          rowId: 'r4',
+          sourceName: '老陈',
+          targetPlayerId: 'demo_p4',
+          matchScore: 1,
+          floor: 4, // floor 4 would normally map to 'C', MUST preserve 'B' in 2+2+OUT!
+          kills: 8,
+          deaths: 7,
+          assists: 15,
+          damage: 38000,
+          damageTaken: 22000,
+          gold: 13000,
+          healing: 1000,
+          pentakills: 0,
+        },
+        {
+          rowId: 'r5',
+          sourceName: '小胖',
+          targetPlayerId: 'demo_p5',
+          matchScore: 1,
+          floor: 5, // floor 5 would normally map to 'C', MUST preserve 'OUT'!
+          kills: 12,
+          deaths: 4,
+          assists: 18,
+          damage: 61000,
+          damageTaken: 19000,
+          gold: 15000,
+          healing: 1500,
+          pentakills: 0,
+        },
+      ],
+      demo.players,
+      { applyFloorTo212: true }
+    );
+    expect(applied.playerStats.find((s) => s.playerId === 'demo_p4')?.team212).toBe('B');
+    expect(applied.playerStats.find((s) => s.playerId === 'demo_p5')?.team212).toBe('OUT');
+    expect(applied.playerStats.find((s) => s.playerId === 'demo_p5')?.damage).toBe(61000);
+  });
 });

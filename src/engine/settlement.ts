@@ -108,9 +108,15 @@ export function computeRoomLedger(room: Room): RoomLedgerSummary {
     return entry;
   };
 
+  const canonicalPairKey = (a: string, b: string) =>
+    a < b ? `${a}::${b}` : `${b}::${a}`;
+
   const hookStatsMap = new Map<string, PersistentHookStats>();
+  const currentHookById = new Map<string, PersistentHook>();
   for (const h of room.persistentHooks) {
-    hookStatsMap.set(h.id, {
+    currentHookById.set(h.id, h);
+    const key = `${h.id}::${canonicalPairKey(h.playerAId, h.playerBId)}`;
+    hookStatsMap.set(key, {
       hook: h,
       winsA: 0,
       winsB: 0,
@@ -168,11 +174,22 @@ export function computeRoomLedger(room: Room): RoomLedgerSummary {
     }
 
     for (const hr of round.result.persistentHookResults) {
-      let hs = hookStatsMap.get(hr.hookId);
+      const hrPairKey = canonicalPairKey(hr.playerAId, hr.playerBId);
+      const exactKey = `${hr.hookId}::${hrPairKey}`;
+      let hs = hookStatsMap.get(exactKey);
       if (!hs) {
-        // Preserve historical H2H stats even if the hook was later deleted from room.persistentHooks
+        // Also match if hookId matches a current hook with the same canonical pair (even after A<->B swap)
+        const cur = currentHookById.get(hr.hookId);
+        if (cur && canonicalPairKey(cur.playerAId, cur.playerBId) === hrPairKey) {
+          hs = hookStatsMap.get(`${cur.id}::${hrPairKey}`);
+        }
+      }
+      if (!hs) {
+        // Preserve historical H2H stats even if the hook was deleted or its opponents were edited later
         const snapHook = round.ruleSnapshot.persistentHooksSnapshot?.find(
-          (sh) => sh.id === hr.hookId
+          (sh) =>
+            sh.id === hr.hookId &&
+            canonicalPairKey(sh.playerAId, sh.playerBId) === hrPairKey
         );
         hs = {
           hook: snapHook
@@ -186,6 +203,10 @@ export function computeRoomLedger(room: Room): RoomLedgerSummary {
                 active: false,
                 createdAt: round.createdAt,
                 note: '已归档历史把挂',
+                scoreRatioA: hr.scoreRatioA,
+                scoreRatioB: hr.scoreRatioB,
+                payoutRatioA: hr.payoutRatioA,
+                payoutRatioB: hr.payoutRatioB,
               },
           winsA: 0,
           winsB: 0,
@@ -193,14 +214,16 @@ export function computeRoomLedger(room: Room): RoomLedgerSummary {
           netAtoBCents: 0,
           roundsSettled: 0,
         };
-        hookStatsMap.set(hr.hookId, hs);
+        hookStatsMap.set(exactKey, hs);
       }
       hs.roundsSettled++;
       const actualPayout = hr.payoutCents ?? hr.stakeCents;
-      if (hr.winnerId === hr.playerAId) {
+      // Always compare winnerId against hs.hook.playerAId / playerBId (NOT hr.playerAId!)
+      // so clicking "⇄对调" NEVER inverts historical wins or net money to the wrong player!
+      if (hr.winnerId === hs.hook.playerAId) {
         hs.winsA++;
         hs.netAtoBCents += actualPayout;
-      } else if (hr.winnerId === hr.playerBId) {
+      } else if (hr.winnerId === hs.hook.playerBId) {
         hs.winsB++;
         hs.netAtoBCents -= actualPayout;
       } else {

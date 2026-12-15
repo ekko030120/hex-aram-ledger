@@ -974,23 +974,35 @@ export const RoomSettingsTab: React.FC<RoomSettingsTabProps> = ({
                       className="w-12 px-1 py-0.5 rounded input-luxe text-center text-emerald-300 tabular-nums"
                     />
                   </span>
-                  {hookA && hookB && hookStakeCents >= 1 && (
-                    <span className="text-zinc-400">
-                      ({nameOf(hookA)}胜收{' '}
-                      {formatRanch(
-                        Math.round(hookStakeCents * normalizeHookRatio(Number(hookPayoutRatioB))),
-                        room.unitPreset,
-                        { withEmoji: false }
-                      )}{' '}
-                      / {nameOf(hookB)}胜收{' '}
-                      {formatRanch(
-                        Math.round(hookStakeCents * normalizeHookRatio(Number(hookPayoutRatioA))),
-                        room.unitPreset,
-                        { withEmoji: false }
-                      )}
-                      )
-                    </span>
-                  )}
+                  {hookA && hookB && hookStakeCents >= 1 && (() => {
+                    const srA = normalizeHookRatio(Number(hookScoreRatioA));
+                    const srB = normalizeHookRatio(Number(hookScoreRatioB));
+                    const prA = normalizeHookRatio(Number(hookPayoutRatioA));
+                    const prB = normalizeHookRatio(Number(hookPayoutRatioB));
+                    const equiv =
+                      srA === srB
+                        ? '伤害 1:1 直比'
+                        : srB > srA
+                        ? `${nameOf(hookA)}需超${nameOf(hookB)}的${Math.round((srB / srA) * 100) / 100}倍才胜`
+                        : `${nameOf(hookB)}需超${nameOf(hookA)}的${Math.round((srA / srB) * 100) / 100}倍才胜`;
+                    return (
+                      <span className="text-zinc-300">
+                        ({nameOf(hookA)}×{srA} vs {nameOf(hookB)}×{srB} · {equiv} · {nameOf(hookA)}胜收{' '}
+                        {formatRanch(
+                          Math.round(hookStakeCents * prB),
+                          room.unitPreset,
+                          { withEmoji: false }
+                        )}{' '}
+                        / {nameOf(hookB)}胜收{' '}
+                        {formatRanch(
+                          Math.round(hookStakeCents * prA),
+                          room.unitPreset,
+                          { withEmoji: false }
+                        )}
+                        )
+                      </span>
+                    );
+                  })()}
                 </div>
                 <button
                   type="submit"

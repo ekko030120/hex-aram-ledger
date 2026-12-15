@@ -2505,9 +2505,12 @@
       const listWrap = document.getElementById('hooksListWrap');
       if (!listWrap) return;
       const hooks = dmg.hooks || [];
-      const h2hByHookId = {};
+      const h2hByPair = {};
       ((dmg.leaderboard && dmg.leaderboard.hookEntries) || []).forEach(he => {
-        if (he.hookId) h2hByHookId[he.hookId] = he;
+        if (he.playerAId && he.playerBId) {
+          const pk = [he.playerAId, he.playerBId].sort().join('::');
+          h2hByPair[pk] = he;
+        }
       });
 
       const groupLabelByPid = {};
@@ -2527,7 +2530,14 @@
           const invalidEx = pA.excluded || pB.excluded;
           const ratioLbl = fmtHookRatio(h.ratioA, h.ratioB);
           const ruleText = buildHookPreviewText(pA.name, pB.name, h.ratioA, h.ratioB, h.usePersonalFactor);
-          const he = h2hByHookId[h.id];
+          const pairKey = [h.playerAId, h.playerBId].sort().join('::');
+          const he = h2hByPair[pairKey];
+          let h2hScore = '';
+          if (he) {
+            const wA = he.playerAId === h.playerAId ? he.winsA : he.winsB;
+            const wB = he.playerAId === h.playerAId ? he.winsB : he.winsA;
+            h2hScore = `${wA} : ${wB}` + (he.draws > 0 ? ` (${he.draws}平)` : '');
+          }
           const grpA = dmg.mode !== 'solo' && groupLabelByPid[pA.id] ? `<span class="sub-tag" style="font-size:11px;">(${esc(groupLabelByPid[pA.id])})</span>` : '';
           const grpB = dmg.mode !== 'solo' && groupLabelByPid[pB.id] ? `<span class="sub-tag" style="font-size:11px;">(${esc(groupLabelByPid[pB.id])})</span>` : '';
           return `
@@ -2539,7 +2549,7 @@
                   <span>${esc(pB.name)} ${grpB}</span>
                   <span class="ratio-badge">${esc(ratioLbl)}</span>
                   ${h.usePersonalFactor ? '<span class="factor-chip">叠加个人系数</span>' : ''}
-                  ${he ? `<span class="h2h-badge">今晚 ${esc(he.scoreLabel)}</span>` : ''}
+                  ${h2hScore ? `<span class="h2h-badge">今晚 ${esc(h2hScore)}</span>` : ''}
                   ${!h.active ? '<span class="sub-tag">已暂停</span>' : ''}
                   ${invalidEx ? '<span class="ban-tag">含已排除路人</span>' : ''}
                   ${h.note ? `<span class="sub-tag">· ${esc(h.note)}</span>` : ''}

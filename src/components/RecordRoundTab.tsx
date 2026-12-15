@@ -63,6 +63,7 @@ import {
   VoidScope,
 } from '../engine/types';
 import { applyMappedRowsToRoundStats } from '../ocr/scoreboardParser';
+import { hasActiveHookForPair } from '../store/ledgerHelpers';
 import { MappedPlayerImportRow } from '../ocr/types';
 import {
   DownloadArtifactInfo,
@@ -473,9 +474,23 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
     setOpenSidePanel('hooks');
   };
 
+  const isQuickHookPairAlreadyActive = useMemo(
+    () =>
+      Boolean(qhPlayerA && qhPlayerB && qhPlayerA !== qhPlayerB) &&
+      hasActiveHookForPair(room.persistentHooks, qhPlayerA, qhPlayerB),
+    [qhPlayerA, qhPlayerB, room.persistentHooks]
+  );
+
   const handleSubmitQuickHook = (e: React.FormEvent) => {
     e.preventDefault();
-    if (isReadOnlyView || !onAddHook || !qhPlayerA || !qhPlayerB || qhPlayerA === qhPlayerB) {
+    if (
+      isReadOnlyView ||
+      !onAddHook ||
+      !qhPlayerA ||
+      !qhPlayerB ||
+      qhPlayerA === qhPlayerB ||
+      isQuickHookPairAlreadyActive
+    ) {
       return;
     }
     const stakeCents = Math.max(1, toCents(Number(qhStake) || fromCents(draft.ruleSnapshot.main.baseStakeCents) || 100));
@@ -3110,10 +3125,17 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
 
                     <td className="py-2 pl-2 text-right whitespace-nowrap">
                       <div className="flex items-center justify-end gap-2">
-                        {bd && bd.rank > 0 && (
-                          <span className="text-[11px] text-zinc-500 tabular-nums">
-                            #{bd.rank}
+                        {rules.main.mode === 'mode_212' && s.team212 === 'OUT' ? (
+                          <span className="px-1.5 py-0.2 rounded bg-emerald-500/18 text-emerald-200 text-[10px] font-semibold">
+                            场外
                           </span>
+                        ) : (
+                          bd &&
+                          bd.rank > 0 && (
+                            <span className="text-[11px] text-zinc-500 tabular-nums">
+                              #{bd.rank}
+                            </span>
+                          )
                         )}
                         <AmountBadge
                           cents={bd?.totalCents ?? 0}
@@ -3134,6 +3156,35 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
             </tbody>
           </table>
         </div>
+
+        {/* Excluded / Dropped Players Restore Strip (e.g. 4 friends drop 1 matched stranger) */}
+        {(() => {
+          const inRoundIds = new Set(draft.playerStats.map((s) => s.playerId));
+          const droppedPlayers = room.players.filter(
+            (p) => p.role === 'player' && p.active && !inRoundIds.has(p.id)
+          );
+          if (droppedPlayers.length === 0) return null;
+          return (
+            <div className="px-3 py-2 rounded-xl border border-dashed border-amber-400/35 bg-amber-500/8 flex flex-wrap items-center gap-1.5 text-xs">
+              <span className="text-amber-200 font-medium">
+                已移出本局（路人不算）：
+              </span>
+              {droppedPlayers.map((dp) => (
+                <button
+                  key={dp.id}
+                  type="button"
+                  disabled={isReadOnlyView}
+                  onClick={() => toggleParticipant(dp.id)}
+                  title={`点击恢复「${dp.name}」参与本局`}
+                  className="px-2 py-0.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.12] text-zinc-200 text-[11px] inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                >
+                  <span>{dp.name}</span>
+                  <span className="text-[#f2dfb0]">↺ 恢复</span>
+                </button>
+              ))}
+            </div>
+          );
+        })()}
 
         {/* Compact Optional Side Pots Toggle Strip */}
         <div className="pt-3 border-t border-white/[0.07] space-y-2.5">
@@ -3361,10 +3412,20 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                       const base = Math.max(1, toCents(Number(qhStake) || fromCents(rules.main.baseStakeCents) || 100));
                       const aWinGet = formatRanch(Math.round(base * prB), room.unitPreset, { withEmoji: false });
                       const bWinGet = formatRanch(Math.round(base * prA), room.unitPreset, { withEmoji: false });
+                      const equivHint =
+                        srA === srB
+                          ? '双方 1:1 伤害直比'
+                          : srB > srA
+                          ? `等价于 ${nameOf(qhPlayerA)} 需超 ${nameOf(qhPlayerB)} 的 ${Math.round((srB / srA) * 100) / 100} 倍才胜`
+                          : `等价于 ${nameOf(qhPlayerB)} 需超 ${nameOf(qhPlayerA)} 的 ${Math.round((srA / srB) * 100) / 100} 倍才胜`;
                       return (
-                        <div className="px-2 py-1.5 rounded-lg bg-[#d8b56c]/10 border border-dashed border-[#d8b56c]/30 text-[11px] text-zinc-200">
-                          口径预览：{nameOf(qhPlayerA)}(伤×{srA}) vs {nameOf(qhPlayerB)}(伤×{srB}) ·{' '}
-                          {nameOf(qhPlayerA)}胜收 <strong>{aWinGet}</strong> / {nameOf(qhPlayerB)}胜收 <strong>{bWinGet}</strong>
+                        <div className="px-2 py-1.5 rounded-lg bg-[#d8b56c]/10 border border-dashed border-[#d8b56c]/30 text-[11px] text-zinc-200 space-y-0.5">
+                          <div>
+                            口径预览：{nameOf(qhPlayerA)}(伤×{srA}) vs {nameOf(qhPlayerB)}(伤×{srB})（{equivHint}）
+                          </div>
+                          <div>
+                            筹码赔率 {formatHookRatioLabel(prA, prB)}：{nameOf(qhPlayerA)}胜收 <strong>{aWinGet}</strong> / {nameOf(qhPlayerB)}胜收 <strong>{bWinGet}</strong>
+                          </div>
                         </div>
                       );
                     })()}
@@ -3378,10 +3439,16 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                       </button>
                       <button
                         type="submit"
-                        disabled={!qhPlayerA || !qhPlayerB || qhPlayerA === qhPlayerB}
+                        disabled={
+                          !qhPlayerA ||
+                          !qhPlayerB ||
+                          qhPlayerA === qhPlayerB ||
+                          isQuickHookPairAlreadyActive
+                        }
+                        title={isQuickHookPairAlreadyActive ? '这对玩家已有生效把挂' : undefined}
                         className="px-3 py-1 rounded-lg btn-gold disabled:opacity-40 font-semibold cursor-pointer"
                       >
-                        确认绑定
+                        {isQuickHookPairAlreadyActive ? '已绑定把挂' : '确认绑定'}
                       </button>
                     </div>
                   </form>
@@ -3763,6 +3830,21 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                     >
                       <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
+                    {(() => {
+                      const srA = normalizeHookRatio(ah.scoreRatioA);
+                      const srB = normalizeHookRatio(ah.scoreRatioB);
+                      const prA = normalizeHookRatio(ah.payoutRatioA);
+                      const prB = normalizeHookRatio(ah.payoutRatioB);
+                      if (srA === 1 && srB === 1 && prA === 1 && prB === 1) return null;
+                      const cName = nameOf(ah.challengerId);
+                      const cWin = formatRanch(Math.round(ah.stakePerOpponentCents * prB), room.unitPreset, { withEmoji: false });
+                      const cLose = formatRanch(Math.round(ah.stakePerOpponentCents * prA), room.unitPreset, { withEmoji: false });
+                      return (
+                        <div className="w-full text-[11px] text-zinc-400 pl-1">
+                          口径：{cName}(伤×{srA}) vs 对手(伤×{srB}) · 每家 {cName}胜收 {cWin} / 败付 {cLose}
+                        </div>
+                      );
+                    })()}
                   </div>
                 ))}
               </div>

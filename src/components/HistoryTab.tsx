@@ -343,6 +343,36 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                       </div>
                     )}
 
+                    {r.result.team212Summary && r.result.team212Summary.length > 0 && (() => {
+                      const outPlayers = r.playerStats.filter((s) => s.team212 === 'OUT');
+                      return (
+                        <div className="p-2 rounded-lg bg-white/[0.04] border border-white/[0.08] flex flex-wrap items-center gap-2 text-[11px]">
+                          <span className="font-semibold text-zinc-300">
+                            {r.result.team212Summary.length === 2 ? '2+2 分队总分：' : '212 分队总分：'}
+                          </span>
+                          {r.result.team212Summary.map((t, ti) => (
+                            <span
+                              key={t.team}
+                              className={`px-2 py-0.5 rounded tabular-nums ${
+                                ti === 0
+                                  ? 'bg-emerald-500/15 text-emerald-200'
+                                  : ti === r.result.team212Summary!.length - 1
+                                  ? 'bg-rose-500/15 text-rose-200'
+                                  : 'bg-white/[0.05] text-zinc-300'
+                              }`}
+                            >
+                              {t.team}队{t.isSolo ? '(×2)' : ''} ({t.playerIds.map(nameOf).join('+')}) = {t.teamScore.toLocaleString()}
+                            </span>
+                          ))}
+                          {outPlayers.length > 0 && (
+                            <span className="px-2 py-0.5 rounded bg-amber-500/12 border border-dashed border-amber-400/35 text-amber-200">
+                              场外把挂位：{outPlayers.map((op) => nameOf(op.playerId)).join('、')}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })()}
+
                     {r.result.persistentHookResults.length > 0 && (
                       <div className="p-2 rounded-lg bg-[#d8b56c]/10 border border-[#d8b56c]/25 space-y-1">
                         <div className="font-semibold text-[#f2dfb0]">本局把挂明细</div>
@@ -375,6 +405,42 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                       </div>
                     )}
 
+                    {r.adhocHooks.length > 0 && (
+                      <div className="p-2 rounded-lg bg-sky-500/10 border border-sky-500/25 space-y-1">
+                        <div className="font-semibold text-sky-200">本局临挂明细</div>
+                        {r.adhocHooks.map((ah) => {
+                          const srA = ah.scoreRatioA ?? 1;
+                          const srB = ah.scoreRatioB ?? 1;
+                          const prA = ah.payoutRatioA ?? 1;
+                          const prB = ah.payoutRatioB ?? 1;
+                          const tags: string[] = [];
+                          if (srA !== 1 || srB !== 1) tags.push(`伤害比 ${srA}:${srB}`);
+                          if (prA !== 1 || prB !== 1) tags.push(`赔率 ${prA}:${prB}`);
+                          return (
+                            <div
+                              key={ah.id}
+                              className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-200"
+                            >
+                              <span>
+                                {ah.label || '临挂'} · {nameOf(ah.challengerId)} 挂{' '}
+                                {ah.opponentIds.map(nameOf).join('、')}
+                                {tags.length > 0 && (
+                                  <span className="text-zinc-400 ml-1.5">({tags.join(' · ')})</span>
+                                )}
+                              </span>
+                              <span className="text-sky-200 tabular-nums">
+                                基注{' '}
+                                {formatAmount(ah.stakePerOpponentCents, room.unitPreset, displayMode, {
+                                  showSign: false,
+                                  withEmoji: false,
+                                })}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
                     <div className="overflow-x-auto">
                       <table className="w-full text-left border-collapse">
                         <thead>
@@ -388,6 +454,10 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                         </thead>
                         <tbody className="divide-y divide-white/[0.06]">
                           {r.result.playerBreakdowns.map((b) => {
+                            const stat = r.playerStats.find((s) => s.playerId === b.playerId);
+                            const isOutSeat =
+                              r.ruleSnapshot.main.mode === 'mode_212' &&
+                              stat?.team212 === 'OUT';
                             const sideTotal =
                               b.persistentHookCents +
                               b.adhocHookCents +
@@ -400,7 +470,15 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                             return (
                               <tr key={b.playerId}>
                                 <td className="py-1.5 pr-2 font-medium text-zinc-200">
-                                  {b.rank > 0 ? `#${b.rank} ` : ''}
+                                  {isOutSeat ? (
+                                    <span className="mr-1 px-1 py-0.2 rounded bg-emerald-500/18 text-emerald-200 text-[10px]">
+                                      场外
+                                    </span>
+                                  ) : b.rank > 0 ? (
+                                    `#${b.rank} `
+                                  ) : (
+                                    ''
+                                  )}
                                   {nameOf(b.playerId)}
                                 </td>
                                 <td className="py-1.5 px-2 text-right text-zinc-400 tabular-nums">

@@ -886,6 +886,9 @@ export function applyMappedRowsToRoundStats(
   const suggestedFines: BonusFineItem[] = [];
   let importedCount = 0;
   const seenTargets = new Set<string>();
+  // If the user explicitly configured a 2+2 + 场外把挂 ('OUT') layout, preserve their custom team212
+  // assignments instead of clobbering them back to 1F-5F 2+1+2 floors on LCU import.
+  const hasOutsideBenchSetup = existingStats.some((s) => s.team212 === 'OUT');
 
   for (const row of mappings) {
     if (!row.targetPlayerId || seenTargets.has(row.targetPlayerId)) continue;
@@ -902,6 +905,9 @@ export function applyMappedRowsToRoundStats(
           : ('C' as const)
         : undefined;
     const prev = statsByPlayerId.get(row.targetPlayerId);
+    const resolvedTeam212 = hasOutsideBenchSetup
+      ? prev?.team212 ?? floorTeam212
+      : floorTeam212 ?? prev?.team212;
     const updated: RoundPlayerStats = {
       playerId: row.targetPlayerId,
       damage: Math.max(0, Math.round(row.damage)),
@@ -918,7 +924,7 @@ export function applyMappedRowsToRoundStats(
       handicapMultiplier:
         prev?.handicapMultiplier ?? roomPlayer.handicapMultiplier,
       handicapBonus: prev?.handicapBonus ?? roomPlayer.handicapBonus,
-      team212: floorTeam212 ?? prev?.team212,
+      team212: resolvedTeam212,
       team10p: row.team10p ?? prev?.team10p,
       isPrince: prev?.isPrince ?? false,
       votesReceived: prev?.votesReceived ?? 0,

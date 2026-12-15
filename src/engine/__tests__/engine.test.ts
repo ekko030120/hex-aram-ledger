@@ -1326,5 +1326,170 @@ describe('additional edge cases & adversarial checks', () => {
     const report = generateWeChatReport(room, 'both');
     expect(report).toContain('伤害1:1.5/赔率2:1');
   });
+
+  it('preserves historical hook wins and net money after swapping A<->B or editing opponents', () => {
+    const players = makePlayers(4);
+    const rules = makeRuleSnapshot((r) => {
+      r.main.mode = 'none';
+    });
+    const hookOrig: PersistentHook = {
+      id: 'hk_swap_test',
+      playerAId: 'p1',
+      playerBId: 'p2',
+      stakeCents: 10000,
+      metric: 'inherit',
+      active: true,
+      createdAt: new Date().toISOString(),
+      payoutRatioA: 2,
+      payoutRatioB: 1,
+    };
+    // Round 1: p1 beats p2 -> p2 pays p1 10,000 (p1 +10,000, p2 -10,000)
+    const r1In = {
+      id: 'r_swap_1',
+      roundNumber: 1,
+      createdAt: new Date().toISOString(),
+      matchOutcome: 'win' as const,
+      variantTags: [],
+      note: '',
+      voidScope: 'none' as const,
+      luckySeed: 1,
+      ruleSnapshot: { ...rules, persistentHooksSnapshot: [hookOrig] },
+      playerStats: makeStats([50000, 30000, 20000, 10000]),
+      persistentHookEntries: [],
+      adhocHooks: [],
+      bonusFines: [],
+      sideBets: [],
+    };
+    const r1 = calculateRoundSettlement(r1In, players, [hookOrig]);
+
+    // User clicks "⇄对调" AFTER Round 1 (now playerAId = p2, playerBId = p1)
+    const hookSwapped: PersistentHook = {
+      ...hookOrig,
+      playerAId: 'p2',
+      playerBId: 'p1',
+      payoutRatioA: 1,
+      payoutRatioB: 2,
+    };
+    const room = createDemoRoom();
+    room.players = players;
+    room.persistentHooks = [hookSwapped];
+    room.settlementPayments = [];
+    room.rounds = [{ ...r1In, result: r1 }];
+
+    const ledgerAfterSwap = computeRoomLedger(room);
+    expect(ledgerAfterSwap.hookStats).toHaveLength(1);
+    // p2 is now playerA, p1 is now playerB -> p1's win MUST be winsB=1, winsA=0, netAtoBCents=-10000!
+    expect(ledgerAfterSwap.hookStats[0].hook.playerAId).toBe('p2');
+    expect(ledgerAfterSwap.hookStats[0].winsA).toBe(0);
+    expect(ledgerAfterSwap.hookStats[0].winsB).toBe(1);
+    expect(ledgerAfterSwap.hookStats[0].netAtoBCents).toBe(-10000);
+
+    // Now user edits the same hook to a totally different matchup (p1 vs p3) -> historical p1 vs p2 MUST NOT turn into a draw!
+    const hookEditedOpp: PersistentHook = {
+      ...hookOrig,
+      playerAId: 'p1',
+      playerBId: 'p3',
+    };
+    room.persistentHooks = [hookEditedOpp];
+    const ledgerAfterEdit = computeRoomLedger(room);
+    expect(ledgerAfterEdit.hookStats).toHaveLength(2);
+    const archived = ledgerAfterEdit.hookStats.find(
+      (s) => s.hook.playerAId === 'p1' && s.hook.playerBId === 'p2'
+    );
+    expect(archived).toBeDefined();
+    expect(archived?.winsA).toBe(1);
+    expect(archived?.draws).toBe(0);
+    expect(archived?.netAtoBCents).toBe(10000);
+  });
+
+  it('excludes mode_212 OUT bench seat from main ranking, damageGapCrit, and 1st/last counts while using exact integer-hundredths hook ratio', () => {
+    const players = makePlayers(5);
+    const rules = makeRuleSnapshot((r) => {
+      r.main.mode = 'mode_212';
+      r.main.baseStakeCents = 20000;
+      r.damageGapCrit.enabled = true;
+      r.damageGapCrit.minDamageThreshold = 10000;
+      r.damageGapCrit.halfOfFirstEnabled = true;
+      r.damageGapCrit.ratioThreshold = 0.5;
+      r.damageGapCrit.multiplier = 2;
+    });
+    const exactTieHook: PersistentHook = {
+      id: 'hk_exact_tie',
+      playerAId: 'p1',
+      playerBId: 'p5',
+      stakeCents: 10000,
+      metric: 'inherit',
+      active: true,
+      createdAt: new Date().toISOString(),
+      scoreRatioA: 1.15, // 10000 * 1.15 = 11500 vs 11500 * 1 -> exact tie (no IEEE 754 drift)
+      scoreRatioB: 1,
+    };
+    // Main players A=[p1(40k), p2(35k)], B=[p3(38k), p4(32k)] -> NONE below 10k or half of 40k!
+    // OUT player p5 dealt only 2,000 (far below 10,000!) -> MUST NOT trigger damageGapCrit ×2!
+    const rIn = {
+      id: 'r_out_nocrit',
+      roundNumber: 1,
+      createdAt: new Date().toISOString(),
+      matchOutcome: 'win' as const,
+      variantTags: [],
+      note: '',
+      voidScope: 'none' as const,
+      luckySeed: 1,
+      ruleSnapshot: { ...rules, persistentHooksSnapshot: [exactTieHook] },
+      playerStats: makeStats(
+        [40000, 35000, 38000, 32000, 2000],
+        [
+          { team212: 'A' },
+          { team212: 'A' },
+          { team212: 'B' },
+          { team212: 'B' },
+          { team212: 'OUT' },
+        ]
+      ),
+      persistentHookEntries: [],
+      adhocHooks: [],
+      bonusFines: [],
+      sideBets: [],
+    };
+    const res = calculateRoundSettlement(rIn, players, [exactTieHook]);
+    expect(res.zeroSumCheckCents).toBe(0);
+    expect(res.mainAppliedMultiplier).toBe(1); // NOT 2!
+    const bdP5 = res.playerBreakdowns.find((b) => b.playerId === 'p5');
+    expect(bdP5?.rank).toBe(0); // OUT seat has rank 0
+    expect(bdP5?.mainCents).toBe(0);
+
+    // Check computeRoomLedger: p5 (OUT) must NOT be counted as lastPlaceCount!
+    const room = createDemoRoom();
+    room.players = players;
+    room.persistentHooks = [exactTieHook];
+    room.settlementPayments = [];
+    room.rounds = [{ ...rIn, result: res }];
+    const ledger = computeRoomLedger(room);
+    const lp5 = ledger.players.find((p) => p.playerId === 'p5');
+    const lp4 = ledger.players.find((p) => p.playerId === 'p4');
+    expect(lp5?.lastPlaceCount).toBe(0);
+    expect(lp4?.lastPlaceCount).toBe(1);
+
+    // Exact IEEE-754 tie check: 10000 * 1.15 vs 11500 * 1 must be exact draw
+    const tieRes = calculateRoundSettlement(
+      {
+        ...rIn,
+        id: 'r_ieee_tie',
+        playerStats: makeStats(
+          [10000, 35000, 38000, 32000, 11500],
+          [
+            { team212: 'A' },
+            { team212: 'A' },
+            { team212: 'B' },
+            { team212: 'B' },
+            { team212: 'OUT' },
+          ]
+        ),
+      },
+      players,
+      [exactTieHook]
+    );
+    expect(tieRes.persistentHookResults[0].winnerId).toBe('draw');
+  });
 });
 
