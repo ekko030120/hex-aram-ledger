@@ -42,6 +42,59 @@ export interface MatchIngestPlayer {
   healing: number;
   pentakills: number;
   augments?: number[];
+  /** Set by the desktop assistant: nickname the host uses for this player (e.g. streamer name). */
+  displayName?: string;
+  /** Set by the desktop assistant: group used for this round (A/B/C/OUT/BLUE/RED, none in 个人赛). */
+  group?: AssistantGroupId;
+  /** Group multiplier, e.g. 2 for the C-group solo player in 2+2+1. */
+  groupMultiplier?: number;
+  /** Personal factor in hundredths (115 = 1.15x). */
+  factorPct?: number;
+  /** In the game but not counted by the assistant (路人). */
+  excluded?: boolean;
+}
+
+/** Desktop assistant modes: 2+2+1, 2+2 (with 场外把挂), 个人赛, 十人自定义. */
+export type AssistantMode = '2+2+1' | '2+2' | 'solo' | 'custom10';
+export type AssistantGroupId = 'A' | 'B' | 'C' | 'OUT' | 'BLUE' | 'RED';
+
+export interface AssistantSetupPlayer {
+  name: string;
+  gameName?: string;
+  tagLine?: string;
+  profileIconId?: number;
+  group?: AssistantGroupId;
+  groupLabel?: string;
+  multiplier: number;
+  factorPct: number;
+  isHost: boolean;
+  excluded: boolean;
+}
+
+export interface AssistantSetupHook {
+  playerA: string;
+  playerB: string;
+  ratioA: number;
+  ratioB: number;
+  ratioLabel: string;
+  usePersonalFactor: boolean;
+  singleRound?: boolean;
+  active: boolean;
+}
+
+/** What the host currently picked in the desktop assistant, mirrored live to every viewer. */
+export interface AssistantSetupPayload {
+  active: boolean;
+  mode: AssistantMode;
+  modeLabel: string;
+  formula: string;
+  groupsLocked: boolean;
+  rosterSource: string;
+  players: AssistantSetupPlayer[];
+  hooks: AssistantSetupHook[];
+  rev: number;
+  senderName: string;
+  updatedAt: string;
 }
 
 export interface LiveTelemetryPlayer {
@@ -104,6 +157,10 @@ export interface MatchIngestPayload {
   createdAt: string;
   players: MatchIngestPlayer[];
   bannedAugmentsDetected: IngestBannedAugment[];
+  /** Mode the desktop assistant settled this game with (absent for OCR / old assistants). */
+  assistantMode?: AssistantMode;
+  assistantModeLabel?: string;
+  winnerLabels?: string[];
   consumed: boolean;
 }
 
@@ -123,6 +180,7 @@ export interface RemoteRoomSnapshot {
   participants: SyncParticipant[];
   pendingIngests: MatchIngestPayload[];
   liveTelemetry?: LiveTelemetryPayload | null;
+  assistantSetup?: AssistantSetupPayload | null;
 }
 
 export interface LobbyTableSummary {

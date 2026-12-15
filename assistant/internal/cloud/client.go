@@ -37,17 +37,24 @@ type MatchIngestPlayer struct {
 	ProfileIconID int    `json:"profileIconId,omitempty"`
 	ChampionID    int    `json:"championId,omitempty"`
 	ChampionName  string `json:"championName,omitempty"`
-	Floor        int    `json:"floor,omitempty"`
-	Team10p      string `json:"team10p,omitempty"`
-	Damage       int    `json:"damage"`
-	DamageTaken  int    `json:"damageTaken"`
-	Gold         int    `json:"gold"`
-	Kills        int    `json:"kills"`
-	Deaths       int    `json:"deaths"`
-	Assists      int    `json:"assists"`
-	Healing      int    `json:"healing"`
-	Pentakills   int    `json:"pentakills"`
-	Augments     []int  `json:"augments"`
+	Floor         int    `json:"floor,omitempty"`
+	Team10p       string `json:"team10p,omitempty"`
+	Damage        int    `json:"damage"`
+	DamageTaken   int    `json:"damageTaken"`
+	Gold          int    `json:"gold"`
+	Kills         int    `json:"kills"`
+	Deaths        int    `json:"deaths"`
+	Assists       int    `json:"assists"`
+	Healing       int    `json:"healing"`
+	Pentakills    int    `json:"pentakills"`
+	Augments      []int  `json:"augments"`
+
+	// Desktop-assistant grouping at game end so the web ledger settles exactly what the host clicked.
+	DisplayName     string `json:"displayName,omitempty"`     // custom streamer/friend nickname
+	Group           string `json:"group,omitempty"`           // A / B / C / OUT / BLUE / RED ("" = 个人赛)
+	GroupMultiplier int    `json:"groupMultiplier,omitempty"` // 2 for C组单人双倍
+	FactorPct       int    `json:"factorPct,omitempty"`       // personal factor in hundredths (115 = 1.15x)
+	Excluded        bool   `json:"excluded,omitempty"`        // 路人 / not counted
 }
 
 // BannedAugmentHit records a detected banned Hextech augment.
@@ -67,6 +74,53 @@ type MatchIngestPayload struct {
 	MatchOutcome           string              `json:"matchOutcome"`
 	Players                []MatchIngestPlayer `json:"players"`
 	BannedAugmentsDetected []BannedAugmentHit  `json:"bannedAugmentsDetected"`
+
+	// Optional desktop-assistant verdict (mode + winners) attached when the match was settled locally.
+	AssistantMode      string   `json:"assistantMode,omitempty"`      // 2+2+1 / 2+2 / solo / custom10
+	AssistantModeLabel string   `json:"assistantModeLabel,omitempty"` // 2+2+1 / 2+2 / 个人赛 / 十人自定义
+	WinnerLabels       []string `json:"winnerLabels,omitempty"`
+}
+
+// AssistantSetupPlayer describes one roster member exactly as the desktop assistant currently groups them.
+type AssistantSetupPlayer struct {
+	Name          string `json:"name"`
+	GameName      string `json:"gameName,omitempty"`
+	TagLine       string `json:"tagLine,omitempty"`
+	ProfileIconID int    `json:"profileIconId,omitempty"`
+	Group         string `json:"group,omitempty"` // A / B / C / OUT / BLUE / RED ("" = 个人赛)
+	GroupLabel    string `json:"groupLabel,omitempty"`
+	Multiplier    int    `json:"multiplier"` // group multiplier (C组单人双倍 = 2)
+	FactorPct     int    `json:"factorPct"`  // personal factor in hundredths (115 = 1.15x)
+	IsHost        bool   `json:"isHost,omitempty"`
+	Excluded      bool   `json:"excluded,omitempty"`
+}
+
+// AssistantSetupHook mirrors one independent 1v1 side hook ("把挂" or "单局挂包").
+type AssistantSetupHook struct {
+	PlayerA           string `json:"playerA"`
+	PlayerB           string `json:"playerB"`
+	RatioA            int    `json:"ratioA"`
+	RatioB            int    `json:"ratioB"`
+	RatioLabel        string `json:"ratioLabel"`
+	UsePersonalFactor bool   `json:"usePersonalFactor,omitempty"`
+	SingleRound       bool   `json:"singleRound,omitempty"`
+	Active            bool   `json:"active"`
+}
+
+// AssistantSetupPayload is posted to POST /api/rooms/:code/assistant-setup whenever the host changes
+// the mode, draws/swaps groups, renames, excludes or votes, so web viewers see the same setup instantly.
+type AssistantSetupPayload struct {
+	Active       bool                   `json:"active"`
+	Mode         string                 `json:"mode"`
+	ModeLabel    string                 `json:"modeLabel"`
+	Formula      string                 `json:"formula,omitempty"`
+	GroupsLocked bool                   `json:"groupsLocked"`
+	RosterSource string                 `json:"rosterSource,omitempty"`
+	Players      []AssistantSetupPlayer `json:"players"`
+	Hooks        []AssistantSetupHook   `json:"hooks,omitempty"`
+	Rev          uint64                 `json:"rev"`
+	SenderName   string                 `json:"senderName,omitempty"`
+	UpdatedAt    string                 `json:"updatedAt,omitempty"`
 }
 
 // LiveTelemetryPlayer mirrors /api/rooms/:code/live-telemetry player schema.
@@ -287,6 +341,35 @@ func (c *Client) PushLiveTelemetry(
 		return err
 	}
 	endpoint := fmt.Sprintf("%s/api/rooms/%s/live-telemetry", base, url.PathEscape(code))
+	resp, err := c.doRequest(ctx, base, http.MethodPost, endpoint, bodyBytes, pin)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return &HTTPError{StatusCode: resp.StatusCode, Message: extractErrText(raw)}
+	}
+	return nil
+}
+
+// PushAssistantSetup posts the desktop assistant's current mode / groups / factors to
+// /api/rooms/:code/assistant-setup (ephemeral on the server, re-pushed on every change).
+func (c *Client) PushAssistantSetup(
+	ctx context.Context,
+	serverURL, roomCode, pin string,
+	payload AssistantSetupPayload,
+) error {
+	base := protocol.NormalizeServerURL(serverURL)
+	code := protocol.NormalizeRoomCode(roomCode)
+	if !protocol.IsValidRoomCode(code) {
+		return fmt.Errorf("无效房间码: %q", roomCode)
+	}
+	bodyBytes, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	endpoint := fmt.Sprintf("%s/api/rooms/%s/assistant-setup", base, url.PathEscape(code))
 	resp, err := c.doRequest(ctx, base, http.MethodPost, endpoint, bodyBytes, pin)
 	if err != nil {
 		return err

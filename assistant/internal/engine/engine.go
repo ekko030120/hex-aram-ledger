@@ -21,7 +21,7 @@ import (
 	"hex-aram-assistant/internal/registry"
 )
 
-const AppVersion = "2.0.0"
+const AppVersion = "2.1.0"
 
 // SavedConfig persists non-sensitive assistant settings under %LOCALAPPDATA%\HexAramAssistant.
 type SavedConfig struct {
@@ -68,6 +68,47 @@ type Snapshot struct {
 	LastIngestPushed   bool                        `json:"lastIngestPushed"`
 	PushedCount        int                         `json:"pushedCount"`
 	Logs               []LogEntry                  `json:"logs"`
+
+	// StatusSeq increases on every status change; Summoner is the account logged into the client;
+	// SetupSync reports whether the current mode / groups are mirrored to the cloud room.
+	StatusSeq uint64         `json:"statusSeq"`
+	Summoner  *LocalSummoner `json:"summoner,omitempty"`
+	SetupSync string         `json:"setupSync,omitempty"`
+	// ModeNotice explains that the running game / current lobby is not ARAM and is ignored.
+	ModeNotice string `json:"modeNotice,omitempty"`
+}
+
+// LocalSummoner is the account currently logged into the League client on this PC.
+type LocalSummoner struct {
+	Name          string `json:"name"`
+	TagLine       string `json:"tagLine,omitempty"`
+	ProfileIconID int    `json:"profileIconId,omitempty"`
+	Level         int    `json:"level,omitempty"`
+}
+
+// RecentMatchSummary describes one counted ARAM / Hextech ARAM game from the local client's match history.
+type RecentMatchSummary struct {
+	GameID          string `json:"gameId"`
+	QueueID         int    `json:"queueId"`
+	QueueName       string `json:"queueName"`
+	Hextech         bool   `json:"hextech"`
+	ChampionID      int    `json:"championId,omitempty"`
+	ChampionName    string `json:"championName,omitempty"`
+	Win             bool   `json:"win"`
+	Kills           int    `json:"kills"`
+	Deaths          int    `json:"deaths"`
+	Assists         int    `json:"assists"`
+	Damage          int    `json:"damage"`
+	DurationSec     int    `json:"durationSec"`
+	CreatedAt       string `json:"createdAt,omitempty"`
+	AlreadyImported bool   `json:"alreadyImported"`
+}
+
+// RecentMatchesResult is returned by GET /api/recent-matches.
+type RecentMatchesResult struct {
+	Summoner          *LocalSummoner       `json:"summoner,omitempty"`
+	Matches           []RecentMatchSummary `json:"matches"`
+	SkippedOtherCount int                  `json:"skippedOtherCount"`
 }
 
 type cachedAsset struct {
@@ -106,6 +147,12 @@ type Engine struct {
 	phase                 string
 	wsConnected           bool
 	liveActive            bool
+	liveSkipLabel         string // running game is not ARAM / Hextech ARAM (e.g. 召唤师峡谷): nothing shown or pushed
+	lobbySkipLabel        string // current lobby is not ARAM / Hextech ARAM: roster left alone
+	sessionSkipLabel      string // queue of the client's current game session is not ARAM / Hextech ARAM
+	sessionModeKnown      bool   // sessionSkipLabel comes from a real gameflow session
+	sessionModeGID        string // game id that session belonged to ("" while still in the lobby)
+	sessionFetchTried     string // champ select whose session was already read once (no retry storm)
 	cloudTelemetryActive  bool
 	protoRegistered       bool
 	floors                *lcu.FloorSnapshot
@@ -133,15 +180,22 @@ type Engine struct {
 	localPUUID            string
 	localSummonerID       int64
 	localGameName         string
+	localTagLine          string
+	localProfileIconID    int
+	localLevel            int
+
+	ui        uiHub
+	statusSeq uint64
+	setup     setupSyncState
 
 	// Tunable retry/cache intervals (defaults set in New, overridable in tests)
-	negCacheTTL           time.Duration
-	eogRetryDelay         time.Duration
-	eogMaxAttempts        int
-	directGameBackoffs    []time.Duration
-	mhRetryDelay          time.Duration
-	backfillRetryDelay    time.Duration
-	livePollInterval      time.Duration
+	negCacheTTL        time.Duration
+	eogRetryDelay      time.Duration
+	eogMaxAttempts     int
+	directGameBackoffs []time.Duration
+	mhRetryDelay       time.Duration
+	backfillRetryDelay time.Duration
+	livePollInterval   time.Duration
 }
 
 type Options struct {
@@ -242,6 +296,7 @@ func New(opts Options) *Engine {
 		backfillRetryDelay:   350 * time.Millisecond,
 	}
 	e.addLog("info", "海克斯大乱斗桌面助手已启动（严格只读官方本地接口，零内存读取、零游戏修改）")
+	go e.runDamageFanout()
 	return e
 }
 
@@ -252,7 +307,6 @@ func (e *Engine) Damage() *damage.Engine {
 
 func (e *Engine) addLog(level, msg string) {
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	entry := LogEntry{
 		Time:    time.Now().Format("15:04:05"),
 		Level:   level,
@@ -262,6 +316,8 @@ func (e *Engine) addLog(level, msg string) {
 	if len(e.logs) > 50 {
 		e.logs = e.logs[len(e.logs)-50:]
 	}
+	e.mu.Unlock()
+	e.notifyUI()
 }
 
 func (e *Engine) saveConfigLocked() {
@@ -385,17 +441,34 @@ func (e *Engine) syncHUD() {
 		LastIngest:    hudIngest,
 		SoloRows:      soloRows,
 	}
+	st.SetupTitle, st.SetupGroups = hudSetupLines(dsnap)
+	if label := e.gameSkipLabelLocked(); label != "" {
+		st.SetupTitle = "本局是" + label + " · 不是大乱斗"
+		st.SetupGroups = "不计入结算，也不推送到网页"
+	}
 	if e.lcuStatus == lcu.StatusConnected {
 		st.StatusDetail = fmt.Sprintf("已连上本机 LOL 客户端 (端口 %d)", e.lcuPort)
 	}
 	e.mu.RUnlock()
 	e.hudCtrl.Update(st)
+	e.notifyUI()
 }
 
 // Snapshot returns a thread-safe copy of engine status for the local UI.
 func (e *Engine) Snapshot() Snapshot {
+	setupView := e.setupSyncSnapshot()
+	seq := e.StatusSeq()
 	e.mu.RLock()
 	defer e.mu.RUnlock()
+	var summoner *LocalSummoner
+	if e.lcuStatus == lcu.StatusConnected && strings.TrimSpace(e.localGameName) != "" {
+		summoner = &LocalSummoner{
+			Name:          e.localGameName,
+			TagLine:       e.localTagLine,
+			ProfileIconID: e.localProfileIconID,
+			Level:         e.localLevel,
+		}
+	}
 	var floors []lcu.FloorEntry
 	if e.floors != nil {
 		floors = append([]lcu.FloorEntry(nil), e.floors.Entries...)
@@ -429,6 +502,10 @@ func (e *Engine) Snapshot() Snapshot {
 		LastIngestPushed:   e.lastIngestPushed,
 		PushedCount:        e.pushedCount,
 		Logs:               logsCopy,
+		StatusSeq:          seq,
+		Summoner:           summoner,
+		SetupSync:          setupSyncLabel(setupView, e.cfg.RoomCode, e.cloudStatus == "connected"),
+		ModeNotice:         e.modeNoticeLocked(),
 	}
 }
 
@@ -530,6 +607,8 @@ func (e *Engine) BindRoom(ctx context.Context, serverURL, roomInput, pin string,
 	e.mu.Unlock()
 	e.addLog("ok", fmt.Sprintf("已绑定云端房间 %s「%s」(%s)", curCode, summary.Room.Name, curSrv))
 	e.syncHUD()
+	e.resetSetupSyncForRebind()
+	e.scheduleSetupPush(0)
 	return nil
 }
 
@@ -552,24 +631,191 @@ func (e *Engine) RepushLastIngest(ctx context.Context) error {
 	if !protocol.IsValidRoomCode(code) || status != "connected" {
 		return fmt.Errorf("请先成功绑定有效的云端房间码后再重推")
 	}
+	payloadToPush := *ing
+	payloadToPush.Players = append([]cloud.MatchIngestPlayer(nil), ing.Players...)
+	if rr := e.damage.RoundByGameID(payloadToPush.GameID); rr != nil && !rr.IsRemake {
+		annotateIngestWithRoundAndRoster(&payloadToPush, rr, e.damage.Snapshot().Players)
+	}
 	pCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	resp, err := e.cloudClient.PushMatchIngest(pCtx, srv, code, pin, *ing)
+	resp, err := e.cloudClient.PushMatchIngest(pCtx, srv, code, pin, payloadToPush)
 	if err != nil {
 		e.addLog("error", fmt.Sprintf("手动重推最近战绩失败: %v", err))
 		return err
 	}
 	e.mu.Lock()
-	if ing.GameID != "" {
-		e.seenGameIDs[ing.GameID] = true
+	stored := payloadToPush
+	e.lastIngest = &stored
+	if payloadToPush.GameID != "" {
+		e.seenGameIDs[payloadToPush.GameID] = true
 	}
 	e.lastIngestPushed = true
 	if !resp.Duplicate {
 		e.pushedCount++
 	}
 	e.mu.Unlock()
-	e.addLog("ok", fmt.Sprintf("已成功补推最近战绩到房号 %s（%d人）", code, len(ing.Players)))
+	e.addLog("ok", fmt.Sprintf("已成功补推最近战绩到房号 %s（%d人）", code, len(payloadToPush.Players)))
 	return nil
+}
+
+// ListRecentMatches reads the currently logged-in account's last 20 match-history games (read-only LCU)
+// and returns every counted ARAM / Hextech ARAM game so the user can inspect and import any recent match.
+func (e *Engine) ListRecentMatches(ctx context.Context) (*RecentMatchesResult, error) {
+	e.mu.RLock()
+	client := e.lcuClient
+	needHydrate := e.localPUUID == "" || !e.championsHydrated
+	e.mu.RUnlock()
+	if client == nil {
+		return nil, fmt.Errorf("未检测到运行中的英雄联盟客户端，请先启动并登录游戏客户端")
+	}
+	if needHydrate {
+		hCtx, hCancel := context.WithTimeout(ctx, 3*time.Second)
+		e.ensureSummonerHydrated(hCtx, client, false)
+		hCancel()
+	}
+
+	qCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	var hist map[string]any
+	err := client.GetJSON(qCtx, "/lol-match-history/v1/products/lol/current-summoner/matches?begIndex=0&endIndex=19", &hist)
+	cancel()
+	if err != nil {
+		return nil, fmt.Errorf("读取客户端近期战绩失败: %v", err)
+	}
+
+	// Track which gameIds are already in tonight's ledger
+	dsnap := e.damage.Snapshot()
+	imported := make(map[string]bool, len(dsnap.History))
+	for _, r := range dsnap.History {
+		if r.GameID != "" {
+			imported[r.GameID] = true
+		}
+	}
+
+	rawGames := extractHistoryGames(hist)
+	matches := make([]RecentMatchSummary, 0, len(rawGames))
+	skippedOther := 0
+
+	for _, rawG := range rawGames {
+		gm, ok := rawG.(map[string]any)
+		if !ok {
+			continue
+		}
+		v := lcu.ClassifyGame(gm)
+		if !v.Counted {
+			skippedOther++
+			continue
+		}
+		gid := lcu.AsIDString(gm["gameId"])
+		if gid == "" || gid == "0" {
+			continue
+		}
+		var champID, kills, deaths, assists, dmg int
+		var win bool
+		if parts, ok := gm["participants"].([]any); ok && len(parts) > 0 {
+			if p0, ok := parts[0].(map[string]any); ok {
+				champID = int(lcu.SafeInt64(p0["championId"]))
+				if st, ok := p0["stats"].(map[string]any); ok {
+					win, _ = st["win"].(bool)
+					kills = int(lcu.SafeInt64(st["kills"]))
+					deaths = int(lcu.SafeInt64(st["deaths"]))
+					assists = int(lcu.SafeInt64(st["assists"]))
+					dmg = int(lcu.SafeInt64(st["totalDamageDealtToChampions"]))
+				}
+			}
+		}
+		champName := ""
+		if champID > 0 {
+			champName = e.champs.Lookup(champID)
+		}
+		createdStr := ""
+		if rawDate, ok := gm["gameCreationDate"].(string); ok && strings.TrimSpace(rawDate) != "" {
+			if ts, pErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(rawDate)); pErr == nil {
+				createdStr = ts.Local().Format("01-02 15:04")
+			} else if ts, pErr := time.Parse(time.RFC3339, strings.TrimSpace(rawDate)); pErr == nil {
+				createdStr = ts.Local().Format("01-02 15:04")
+			}
+		}
+		matches = append(matches, RecentMatchSummary{
+			GameID:          gid,
+			QueueID:         int(lcu.SafeInt64(gm["queueId"])),
+			QueueName:       v.Label,
+			Hextech:         v.Hextech,
+			ChampionID:      champID,
+			ChampionName:    champName,
+			Win:             win,
+			Kills:           kills,
+			Deaths:          deaths,
+			Assists:         assists,
+			Damage:          dmg,
+			DurationSec:     int(lcu.SafeInt64(gm["gameDuration"])),
+			CreatedAt:       createdStr,
+			AlreadyImported: imported[gid],
+		})
+	}
+
+	snap := e.Snapshot()
+	return &RecentMatchesResult{
+		Summoner:          snap.Summoner,
+		Matches:           matches,
+		SkippedOtherCount: skippedOther,
+	}, nil
+}
+
+// PullMatchByID fetches a specific ARAM / Hextech ARAM game from the local LCU match history,
+// settles it locally under the currently selected mode, and pushes it to cloud if bound.
+func (e *Engine) PullMatchByID(ctx context.Context, gameID string) (*cloud.MatchIngestPayload, error) {
+	gid := strings.TrimSpace(gameID)
+	if gid == "" || gid == "0" {
+		return e.PullLatestMatch(ctx)
+	}
+	for _, ch := range gid {
+		if ch < '0' || ch > '9' {
+			return nil, fmt.Errorf("无效的对局 ID: %s", gid)
+		}
+	}
+
+	e.mu.RLock()
+	client := e.lcuClient
+	needHydrate := e.localPUUID == "" || !e.championsHydrated
+	e.mu.RUnlock()
+	if client == nil {
+		return nil, fmt.Errorf("未检测到运行中的英雄联盟客户端，请先启动游戏客户端")
+	}
+	if needHydrate {
+		hCtx, hCancel := context.WithTimeout(ctx, 2*time.Second)
+		e.ensureSummonerHydrated(hCtx, client, false)
+		hCancel()
+	}
+
+	e.mu.RLock()
+	puuid := e.localPUUID
+	sid := e.localSummonerID
+	floors := e.floors
+	includeAll := e.cfg.IncludeAllTeams || e.damage.Mode() == damage.ModeCustom10
+	e.mu.RUnlock()
+
+	dCtx, dCancel := context.WithTimeout(ctx, 5*time.Second)
+	var detail map[string]any
+	dErr := client.GetJSON(dCtx, "/lol-match-history/v1/games/"+gid, &detail)
+	dCancel()
+	if dErr != nil || len(detail) == 0 {
+		return nil, fmt.Errorf("读取对局 %s 详情失败: %v", gid, dErr)
+	}
+	if v := lcu.ClassifyGame(detail); !v.Counted {
+		lbl := v.Label
+		if lbl == "" {
+			lbl = "其他模式"
+		}
+		return nil, fmt.Errorf("该局是%s，不是极地大乱斗 / 海克斯大乱斗，无法导入", lbl)
+	}
+	p := lcu.NormalizeMatchDetail(detail, puuid, sid, floors, e.champs, includeAll)
+	if len(p.Players) == 0 && p.MatchOutcome != "remake" {
+		return nil, fmt.Errorf("对局 %s 中没有可解析的玩家伤害数据", gid)
+	}
+	e.addLog("info", fmt.Sprintf("手动导入历史战绩：%s (gameId=%s · %d人)", p.QueueName, p.GameID, len(p.Players)))
+	e.deliverMatchIngestWithForce(ctx, p, true)
+	cp := p
+	return &cp, nil
 }
 
 // PullLatestMatch manually reads the latest ARAM / Hextech ARAM match from the connected LCU client
@@ -622,11 +868,11 @@ func (e *Engine) PullLatestMatch(ctx context.Context) (*cloud.MatchIngestPayload
 		break
 	}
 
-	// 2. Fallback to recent match history (last 8 games) for latest ARAM / Hextech ARAM game
+	// 2. Fallback to recent match history (last 20 games) for latest ARAM / Hextech ARAM game
 	if payload == nil {
 		qCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		var hist map[string]any
-		err := client.GetJSON(qCtx, "/lol-match-history/v1/products/lol/current-summoner/matches?begIndex=0&endIndex=8", &hist)
+		err := client.GetJSON(qCtx, "/lol-match-history/v1/products/lol/current-summoner/matches?begIndex=0&endIndex=19", &hist)
 		cancel()
 		if err != nil {
 			return nil, fmt.Errorf("读取客户端历史战绩失败: %v", err)
@@ -657,7 +903,7 @@ func (e *Engine) PullLatestMatch(ctx context.Context) (*cloud.MatchIngestPayload
 	}
 
 	if payload == nil {
-		return nil, fmt.Errorf("最近 8 局历史记录中未找到大乱斗 / 海克斯大乱斗战绩")
+		return nil, fmt.Errorf("最近 20 局里没有极地大乱斗 / 海克斯大乱斗（召唤师峡谷、斗魂竞技场、人机等其他模式不计入）")
 	}
 
 	e.addLog("info", fmt.Sprintf("手动拉取客户端最近战绩：%s (gameId=%s · %d人)", payload.QueueName, payload.GameID, len(payload.Players)))
@@ -914,6 +1160,14 @@ func (e *Engine) resetLCUSessionState() {
 	e.localPUUID = ""
 	e.localSummonerID = 0
 	e.localGameName = ""
+	e.localTagLine = ""
+	e.localProfileIconID = 0
+	e.localLevel = 0
+	e.lobbySkipLabel = ""
+	e.sessionSkipLabel = ""
+	e.sessionModeKnown = false
+	e.sessionModeGID = ""
+	e.sessionFetchTried = ""
 	e.summonerProfileCache = make(map[string]cachedProfile)
 	e.assetCache = make(map[string]cachedAsset)
 	e.floors = nil
@@ -940,10 +1194,13 @@ func (e *Engine) ensureSummonerHydrated(ctx context.Context, client *lcu.Client,
 	acquiredNow := false
 	if !hasPUUID {
 		var cur struct {
-			PUUID       string      `json:"puuid"`
-			SummonerID  json.Number `json:"summonerId"`
-			GameName    string      `json:"gameName"`
-			DisplayName string      `json:"displayName"`
+			PUUID         string      `json:"puuid"`
+			SummonerID    json.Number `json:"summonerId"`
+			GameName      string      `json:"gameName"`
+			DisplayName   string      `json:"displayName"`
+			TagLine       string      `json:"tagLine"`
+			ProfileIconID json.Number `json:"profileIconId"`
+			SummonerLevel json.Number `json:"summonerLevel"`
 		}
 		if err := client.GetJSON(ctx, "/lol-summoner/v1/current-summoner", &cur); err == nil {
 			puuid := lcu.CleanPUUID(cur.PUUID)
@@ -966,9 +1223,15 @@ func (e *Engine) ensureSummonerHydrated(ctx context.Context, client *lcu.Client,
 				if name != "" {
 					e.localGameName = name
 				}
+				e.localTagLine = strings.TrimSpace(cur.TagLine)
+				e.localProfileIconID = int(lcu.SafeInt64(cur.ProfileIconID))
+				e.localLevel = int(lcu.SafeInt64(cur.SummonerLevel))
 				e.mu.Unlock()
-				if name != "" && acquiredNow {
-					e.addLog("info", fmt.Sprintf("当前登录召唤师: %s", name))
+				if acquiredNow {
+					if name != "" {
+						e.addLog("info", fmt.Sprintf("当前登录召唤师: %s", name))
+					}
+					e.syncHUD()
 				}
 			}
 		}
@@ -997,10 +1260,13 @@ func (e *Engine) ensureSummonerHydrated(ctx context.Context, client *lcu.Client,
 
 func (e *Engine) handleCurrentSummonerEvent(ctx context.Context, client *lcu.Client, raw json.RawMessage) {
 	var cur struct {
-		PUUID       string      `json:"puuid"`
-		SummonerID  json.Number `json:"summonerId"`
-		GameName    string      `json:"gameName"`
-		DisplayName string      `json:"displayName"`
+		PUUID         string      `json:"puuid"`
+		SummonerID    json.Number `json:"summonerId"`
+		GameName      string      `json:"gameName"`
+		DisplayName   string      `json:"displayName"`
+		TagLine       string      `json:"tagLine"`
+		ProfileIconID json.Number `json:"profileIconId"`
+		SummonerLevel json.Number `json:"summonerLevel"`
 	}
 	if err := lcu.DecodeJSONUseNumber(raw, &cur); err != nil {
 		return
@@ -1021,6 +1287,35 @@ func (e *Engine) handleCurrentSummonerEvent(ctx context.Context, client *lcu.Cli
 	if accountSwitched {
 		e.summonerProfileCache = make(map[string]cachedProfile)
 		e.assetCache = make(map[string]cachedAsset)
+		e.seenGameIDs = make(map[string]bool)
+		e.capturedGameIDs = make(map[string]bool)
+		e.seenSeeded = false
+		e.lastIngest = nil
+		e.lastIngestAt = ""
+		e.lastIngestPushed = false
+		e.floors = nil
+		e.lobbySkipLabel = ""
+		e.sessionSkipLabel = ""
+		e.sessionModeKnown = false
+		e.sessionModeGID = ""
+		e.sessionFetchTried = ""
+		e.localGameName = name
+		e.localTagLine = strings.TrimSpace(cur.TagLine)
+		e.localProfileIconID = int(lcu.SafeInt64(cur.ProfileIconID))
+		e.localLevel = int(lcu.SafeInt64(cur.SummonerLevel))
+	} else {
+		if name != "" {
+			e.localGameName = name
+		}
+		if tl := strings.TrimSpace(cur.TagLine); tl != "" {
+			e.localTagLine = tl
+		}
+		if icon := int(lcu.SafeInt64(cur.ProfileIconID)); icon > 0 {
+			e.localProfileIconID = icon
+		}
+		if lv := int(lcu.SafeInt64(cur.SummonerLevel)); lv > 0 {
+			e.localLevel = lv
+		}
 	}
 	if puuid != "" {
 		e.localPUUID = puuid
@@ -1028,11 +1323,13 @@ func (e *Engine) handleCurrentSummonerEvent(ctx context.Context, client *lcu.Cli
 	if sid > 0 {
 		e.localSummonerID = sid
 	}
-	if name != "" {
-		e.localGameName = name
-	}
 	curPhase := e.phase
 	e.mu.Unlock()
+	if accountSwitched {
+		e.syncHUD()
+	} else {
+		e.notifyUI()
+	}
 
 	if firstAcquire {
 		if name != "" {
@@ -1078,8 +1375,10 @@ func extractHistoryGames(hist map[string]any) []any {
 }
 
 func (e *Engine) seedSeenMatches(ctx context.Context, client *lcu.Client) bool {
+	// Always request begIndex=0&endIndex=19 (20 games): Riot LCU caches match-history by PUUID
+	// using the first requested endIndex, so requesting endIndex=5 would truncate later 20-game reads.
 	var hist map[string]any
-	if err := client.GetJSON(ctx, "/lol-match-history/v1/products/lol/current-summoner/matches?begIndex=0&endIndex=5", &hist); err != nil {
+	if err := client.GetJSON(ctx, "/lol-match-history/v1/products/lol/current-summoner/matches?begIndex=0&endIndex=19", &hist); err != nil {
 		return false
 	}
 	rawGames := extractHistoryGames(hist)
@@ -1224,6 +1523,9 @@ func (e *Engine) captureLobby(ctx context.Context, client *lcu.Client, lobby map
 	if snap == nil || len(snap.Members) == 0 {
 		return
 	}
+	if !e.lobbyCounts(snap) {
+		return // not an ARAM / Hextech ARAM lobby: leave the roster and mode alone
+	}
 
 	// Enrich any member missing Riot ID name (including stale summonerInternalName-only) or profileIconId
 	for i := range snap.Members {
@@ -1338,6 +1640,13 @@ func (e *Engine) onPhaseTransition(ctx context.Context, client *lcu.Client, phas
 	e.mu.Unlock()
 
 	if phase != prev {
+		switch phase {
+		case "ChampSelect", "GameStart", "InProgress", "Reconnect":
+			// A real game is starting: never show demo groups in the HUD or settle into them.
+			if e.damage.ExitDemo() {
+				e.addLog("info", "真实对局开始，已自动退出示例数据")
+			}
+		}
 		e.addLog("info", fmt.Sprintf("客户端阶段切换: %s", phase))
 		e.syncHUD()
 	}
@@ -1352,6 +1661,9 @@ func (e *Engine) onPhaseTransition(ctx context.Context, client *lcu.Client, phas
 			e.mu.Lock()
 			e.gameIDQueriedForMatch = false
 			e.postGameSettled = false
+			e.sessionModeKnown = false
+			e.sessionModeGID = ""
+			e.sessionFetchTried = ""
 			e.mu.Unlock()
 			var session map[string]any
 			if err := client.GetJSON(ctx, "/lol-champ-select/v1/session", &session); err == nil && session != nil {
@@ -1402,6 +1714,13 @@ func (e *Engine) onPhaseTransition(ctx context.Context, client *lcu.Client, phas
 		e.postGameSettled = false
 		e.floors = nil
 		e.lastChampSelectSig = ""
+		if phase == "None" {
+			e.lobbySkipLabel = ""
+			e.sessionSkipLabel = ""
+			e.sessionModeKnown = false
+			e.sessionModeGID = ""
+			e.sessionFetchTried = ""
+		}
 		shouldPollLobby := phase == "Lobby" && (prev != "Lobby" || time.Since(e.lastLobbyPoll) >= 5*time.Second)
 		if shouldPollLobby {
 			e.lastLobbyPoll = time.Now()
@@ -1440,6 +1759,7 @@ func (e *Engine) captureGameIDFromSession(sess map[string]any) {
 	if !ok || gd == nil {
 		return
 	}
+	e.noteSessionMode(sess)
 	gid := lcu.AsIDString(gd["gameId"])
 	if gid == "" || gid == "0" {
 		return
@@ -1473,6 +1793,9 @@ func (e *Engine) captureActiveGameID(ctx context.Context, client *lcu.Client) {
 }
 
 func (e *Engine) captureChampSelect(ctx context.Context, client *lcu.Client, session map[string]any) {
+	if e.champSelectSkipped(ctx, client, session) {
+		return // not ARAM / Hextech ARAM: no floors, nothing shown or pushed
+	}
 	// Enrich missing summoner names preferring puuid -> summonerId with non-poisoning cache
 	if rawTeam, ok := session["myTeam"].([]any); ok {
 		for _, item := range rawTeam {
@@ -1702,6 +2025,7 @@ func (e *Engine) runLiveClientLoop(ctx context.Context) {
 			cancel()
 
 			if err != nil || data == nil || len(data.AllPlayers) == 0 {
+				e.clearSkippedLiveGame()
 				if err != nil && !loggedDecodeErr {
 					var syntaxErr *json.SyntaxError
 					var typeErr *json.UnmarshalTypeError
@@ -1728,6 +2052,13 @@ func (e *Engine) runLiveClientLoop(ctx context.Context) {
 			}
 
 			loggedDecodeErr = false
+			if label := e.liveSkipLabelFor(data); label != "" {
+				// Not ARAM / Hextech ARAM: no live overlay and nothing pushed to the web room.
+				if e.noteSkippedLiveGame(label) {
+					e.addLog("info", fmt.Sprintf("当前对局是%s，不是大乱斗：不显示实时数据、不推送到网页，赛后也不计入", label))
+				}
+				continue
+			}
 			if !wasActive {
 				wasActive = true
 				idleTicks = 0
@@ -1845,11 +2176,11 @@ func (e *Engine) fetchAndPushPostGame(ctx context.Context, client *lcu.Client) {
 			dErr := client.GetJSON(qCtx, "/lol-match-history/v1/games/"+expectedGID, &detail)
 			cancel()
 			if dErr == nil && len(detail) > 0 {
-				if !lcu.IsAramOrHextechGame(detail) {
-					e.mu.Lock()
-					e.capturedGameIDs[expectedGID] = true
-					e.postGameSettled = true
-					e.mu.Unlock()
+				if v := lcu.ClassifyGame(detail); !v.Counted {
+					if v.Label == "" {
+						v.Label = "未知模式"
+					}
+					e.skipNonCountedGame(expectedGID, v)
 					return
 				}
 				e.deliverNormalizedMatchDetail(ctx, client, detail)
@@ -1879,7 +2210,7 @@ func (e *Engine) fetchAndPushPostGame(ctx context.Context, client *lcu.Client) {
 		}
 		qCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		var hist map[string]any
-		err := client.GetJSON(qCtx, "/lol-match-history/v1/products/lol/current-summoner/matches?begIndex=0&endIndex=5", &hist)
+		err := client.GetJSON(qCtx, "/lol-match-history/v1/products/lol/current-summoner/matches?begIndex=0&endIndex=19", &hist)
 		if err == nil {
 			expectedGID = e.getFreshExpectedGameID()
 			rawGames := extractHistoryGames(hist)
@@ -2006,13 +2337,12 @@ func (e *Engine) processEogPayload(ctx context.Context, client *lcu.Client, eog 
 		return false
 	}
 
-	if !lcu.IsAramOrHextechGame(eog) {
-		// If expectedGID matches a non-ARAM game (e.g. Summoner's Rift), stop wasted retries immediately
-		if effectiveExpected != "" && gid == effectiveExpected {
-			e.mu.Lock()
-			e.capturedGameIDs[gid] = true
-			e.postGameSettled = true
-			e.mu.Unlock()
+	if v := lcu.ClassifyGame(eog); !v.Counted {
+		// The game that just ended is known not to be ARAM / Hextech ARAM (Summoner's Rift, Arena,
+		// bots, ARAM 1v1 ...): never settle it and stop retrying. An EOG that does not say which
+		// mode it was keeps waiting for the match-history detail instead.
+		if v.Known && effectiveExpected != "" && gid == effectiveExpected {
+			e.skipNonCountedGame(gid, v)
 			return true
 		}
 		return false
@@ -2129,6 +2459,16 @@ func (e *Engine) deliverMatchIngestWithForce(ctx context.Context, payload cloud.
 			e.addLog("warn", "检测到客户端提前重开，已自动作废本局（不计场次与胜场，个人系数原样保留）")
 		} else {
 			e.addLog("ok", fmt.Sprintf("赛后伤害已自动结算：第 %d 局胜出 %s", rr.RoundNumber, strings.Join(rr.WinnerLabels, " / ")))
+			// Stamp the cloud push with the exact groups / nicknames / factors used for this settlement,
+			// so the web ledger records the same mode and the same groups the host clicked.
+			annotated := payload
+			annotated.Players = append([]cloud.MatchIngestPlayer(nil), payload.Players...)
+			annotateIngestWithRoundAndRoster(&annotated, rr, e.damage.Snapshot().Players)
+			payload = annotated
+			e.mu.Lock()
+			stored := annotated
+			e.lastIngest = &stored
+			e.mu.Unlock()
 		}
 	}
 	// Refresh HUD AFTER damage settlement so 2+2+1 winner & banned augment alerts appear immediately

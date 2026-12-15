@@ -542,6 +542,7 @@ export function matchRowsToRoomPlayers(
   // Phase 0: Persistent remembered summonerName -> playerId bindings
   if (savedBindings) {
     rows.forEach((row, rowIdx) => {
+      if (row.excluded) return; // host marked this player as 路人 in the desktop assistant
       const key = normalizeSummonerBindingKey(row.rawName);
       const targetId = key ? savedBindings[key] : undefined;
       if (targetId && validPoolIds.has(targetId) && !usedPlayerIds.has(targetId)) {
@@ -554,10 +555,14 @@ export function matchRowsToRoomPlayers(
   // Phase 1: Score all (row, player) pairs and greedily match high-confidence name matches first
   const candidates: Array<{ rowIdx: number; playerId: string; score: number }> = [];
   rows.forEach((row, rowIdx) => {
-    if (assignments.has(rowIdx)) return;
+    if (assignments.has(rowIdx) || row.excluded) return;
     for (const pl of fallbackPool) {
       if (usedPlayerIds.has(pl.id)) continue;
-      const score = computeNameSimilarity(row.rawName, pl.name);
+      // Match on the game name and on the nickname the host gave in the desktop assistant
+      const score = Math.max(
+        computeNameSimilarity(row.rawName, pl.name),
+        row.displayName ? computeNameSimilarity(row.displayName, pl.name) : 0
+      );
       if (score >= 0.45) {
         candidates.push({ rowIdx, playerId: pl.id, score });
       }
@@ -575,7 +580,7 @@ export function matchRowsToRoomPlayers(
 
   // Phase 2: Match remaining rows by captured ChampSelect floor (1F-5F -> matching seat)
   rows.forEach((row, rowIdx) => {
-    if (assignments.has(rowIdx) || !row.floor) return;
+    if (assignments.has(rowIdx) || !row.floor || row.excluded) return;
     const seatMatch = fallbackPool.find(
       (p) => p.seat === row.floor && !usedPlayerIds.has(p.id)
     );
@@ -588,8 +593,8 @@ export function matchRowsToRoomPlayers(
   // Phase 3: Assign remaining unmatched rows sequentially to remaining available seats
   const remainingPlayers = fallbackPool.filter((p) => !usedPlayerIds.has(p.id));
   let remIdx = 0;
-  rows.forEach((_, rowIdx) => {
-    if (!assignments.has(rowIdx) && remIdx < remainingPlayers.length) {
+  rows.forEach((row, rowIdx) => {
+    if (!assignments.has(rowIdx) && !row.excluded && remIdx < remainingPlayers.length) {
       assignments.set(rowIdx, {
         playerId: remainingPlayers[remIdx].id,
         score: 0,
@@ -617,6 +622,10 @@ export function matchRowsToRoomPlayers(
       pentakills: row.pentakills,
       team10p: row.team10p,
       augments: row.augments,
+      displayName: row.displayName,
+      assistantGroup: row.assistantGroup,
+      assistantFactorPct: row.assistantFactorPct,
+      excluded: row.excluded,
     };
   });
 }
@@ -648,6 +657,13 @@ export function ingestPayloadToParsedScoreboard(
     healing: p.healing,
     pentakills: p.pentakills,
     augments: p.augments,
+    displayName: p.displayName || undefined,
+    assistantGroup: p.group || undefined,
+    assistantFactorPct:
+      typeof p.factorPct === 'number' && Number.isFinite(p.factorPct) && p.factorPct > 0
+        ? p.factorPct
+        : undefined,
+    excluded: p.excluded === true ? true : undefined,
     confidence: 'high',
     rawLine: `${p.summonerName} ${p.kills}/${p.deaths}/${p.assists} DMG:${p.damage}`,
   }));
@@ -875,6 +891,12 @@ export function applyMappedRowsToRoundStats(
     defaultFineCents?: number;
     autoFlagBannedAugments?: boolean;
     applyFloorTo212?: boolean;
+    /**
+     * The rows come from the desktop assistant with its own groups (A/B/C/OUT or BLUE/RED) and
+     * personal factors: use them as-is so the web settles exactly what the host picked.
+     * Table seats that did not play this game are moved to 'OUT' (2+2+1 / 2+2 only).
+     */
+    useAssistantGroups?: boolean;
   }
 ): AutoEntryApplyResult {
   const playersById = new Map(roomPlayers.map((p) => [p.id, p]));
@@ -905,9 +927,30 @@ export function applyMappedRowsToRoundStats(
           : ('C' as const)
         : undefined;
     const prev = statsByPlayerId.get(row.targetPlayerId);
-    const resolvedTeam212 = hasOutsideBenchSetup
-      ? prev?.team212 ?? floorTeam212
-      : floorTeam212 ?? prev?.team212;
+    const assistantTeam212 =
+      options?.useAssistantGroups &&
+      (row.assistantGroup === 'A' ||
+        row.assistantGroup === 'B' ||
+        row.assistantGroup === 'C' ||
+        row.assistantGroup === 'OUT')
+        ? row.assistantGroup
+        : undefined;
+    const assistantTeam10p: Team10pSide | undefined = options?.useAssistantGroups
+      ? row.assistantGroup === 'BLUE'
+        ? 'blue'
+        : row.assistantGroup === 'RED'
+        ? 'red'
+        : undefined
+      : undefined;
+    const assistantMultiplier =
+      options?.useAssistantGroups && row.assistantFactorPct
+        ? Math.round(row.assistantFactorPct) / 100
+        : undefined;
+    const resolvedTeam212 =
+      assistantTeam212 ??
+      (hasOutsideBenchSetup
+        ? prev?.team212 ?? floorTeam212
+        : floorTeam212 ?? prev?.team212);
     const updated: RoundPlayerStats = {
       playerId: row.targetPlayerId,
       damage: Math.max(0, Math.round(row.damage)),
@@ -922,10 +965,12 @@ export function applyMappedRowsToRoundStats(
       pentakills: Math.max(0, Math.round(row.pentakills)),
       forcedBottom: prev?.forcedBottom ?? false,
       handicapMultiplier:
-        prev?.handicapMultiplier ?? roomPlayer.handicapMultiplier,
-      handicapBonus: prev?.handicapBonus ?? roomPlayer.handicapBonus,
+        assistantMultiplier ?? prev?.handicapMultiplier ?? roomPlayer.handicapMultiplier,
+      handicapBonus: assistantMultiplier !== undefined
+        ? 0
+        : prev?.handicapBonus ?? roomPlayer.handicapBonus,
       team212: resolvedTeam212,
-      team10p: row.team10p ?? prev?.team10p,
+      team10p: assistantTeam10p ?? row.team10p ?? prev?.team10p,
       isPrince: prev?.isPrince ?? false,
       votesReceived: prev?.votesReceived ?? 0,
       isUndercover: prev?.isUndercover ?? false,
@@ -951,6 +996,15 @@ export function applyMappedRowsToRoundStats(
 
     statsByPlayerId.set(row.targetPlayerId, updated);
     importedCount += 1;
+  }
+
+  // Seats on the table that did not play this game must not join a 2+2+1 / 2+2 main-pot group.
+  if (options?.useAssistantGroups && mappings.some((m) => m.targetPlayerId && m.assistantGroup && m.assistantGroup !== 'BLUE' && m.assistantGroup !== 'RED')) {
+    for (const [pid, item] of statsByPlayerId.entries()) {
+      if (!seenTargets.has(pid)) {
+        statsByPlayerId.set(pid, { ...item, team212: 'OUT' });
+      }
+    }
   }
 
   // Keep existing order, then append any newly brought-in players sorted by seat

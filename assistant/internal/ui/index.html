@@ -328,6 +328,106 @@
     }
     .uac-strip.show { display: flex; }
 
+    .demo-strip {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px 12px;
+      padding: 10px 16px;
+      border-radius: 12px;
+      background: var(--accent-soft);
+      border: 1px solid var(--accent);
+      color: var(--text);
+      font-size: 12.5px;
+    }
+    .demo-strip.show { display: flex; }
+
+    .quick-start {
+      display: none;
+      flex-direction: column;
+      gap: 10px;
+      padding: 14px 16px;
+      border-radius: 14px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-strong);
+    }
+    .quick-start.show { display: flex; }
+    .qs-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; font-size: 14px; }
+    .qs-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+    .qs-steps li { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 11px; background: var(--bg-recess); border: 1px solid var(--border); font-size: 12.5px; }
+    .qs-steps li.done { border-color: var(--ok-border); background: var(--ok-soft); }
+    .qs-steps li.current { border-color: var(--accent); }
+    .qs-num { flex-shrink: 0; width: 22px; height: 22px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 12px; background: var(--border-strong); color: var(--text); }
+    .qs-steps li.done .qs-num { background: var(--ok); color: #fff; }
+    .qs-steps li.current .qs-num { background: var(--accent); color: #fff; }
+    .qs-foot { font-size: 11.5px; color: var(--text-muted); }
+
+    .sync-tag { display: none; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 600; border: 1px solid var(--border); color: var(--text-sec); background: var(--bg-recess); white-space: nowrap; }
+    .sync-tag.show { display: inline-flex; }
+    .sync-tag.ok { color: var(--ok); border-color: var(--ok-border); background: var(--ok-soft); }
+    .sync-tag.warn { color: var(--warn); border-color: var(--warn-border); background: var(--warn-soft); }
+
+    .settle-mode-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 14px;
+      margin-bottom: 10px;
+      border-radius: 12px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      font-size: 12px;
+    }
+    .settle-mode-bar.mismatch {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+    .recent-match-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-height: 380px;
+      overflow-y: auto;
+      padding-right: 2px;
+    }
+    .recent-match-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 11px;
+      background: var(--bg-recess);
+      border: 1px solid var(--border);
+      font-size: 12.5px;
+    }
+    .recent-match-row:hover { border-color: var(--border-strong); }
+    .rm-left { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
+    .rm-meta { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+    .rm-top { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-weight: 700; }
+    .rm-sub { font-size: 11.5px; color: var(--text-sec); font-variant-numeric: tabular-nums; }
+    .win-tag { padding: 1px 6px; border-radius: 6px; font-size: 10.5px; font-weight: 700; background: var(--ok-soft); color: var(--ok); }
+    .loss-tag { padding: 1px 6px; border-radius: 6px; font-size: 10.5px; font-weight: 700; background: var(--danger-soft); color: var(--danger); }
+    .hook-kind-row { display: flex; gap: 6px; flex-wrap: wrap; }
+    .hook-kind-pill {
+      padding: 5px 11px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--bg-recess);
+      color: var(--text-sec);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .hook-kind-pill.active {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
     /* Stage Header */
     .stage-header {
       display: flex;
@@ -1668,6 +1768,23 @@
         <button type="button" class="btn btn-primary btn-sm" id="uacStripElevateBtn" onclick="relaunchElevated()">管理员重启</button>
       </div>
 
+      <!-- Demo data notice: demo rosters are never saved or mirrored to the web -->
+      <div class="demo-strip" id="demoStrip">
+        <div>
+          <strong>正在看示例数据</strong>
+          <span style="color:var(--text-sec);margin-left:6px;">只用于预览界面，不会保存，也不会同步到网页。</span>
+        </div>
+        <button type="button" class="btn btn-primary btn-sm" onclick="exitDemo()">退出示例，回到真实对局</button>
+      </div>
+
+      <!-- Other-mode notice: only 极地大乱斗 / 海克斯大乱斗 are counted -->
+      <div class="demo-strip" id="modeNoticeStrip" role="status">
+        <div>
+          <strong>不计入</strong>
+          <span id="modeNoticeText" style="color:var(--text-sec);margin-left:6px;"></span>
+        </div>
+      </div>
+
       <!-- TAB 0: 对局 -->
       <section class="tab-pane active" id="pane0">
         <div class="stage-header">
@@ -1679,10 +1796,15 @@
               <button type="button" class="mode-pill" data-mode="solo" onclick="changeMode('solo')">个人赛</button>
               <button type="button" class="mode-pill" data-mode="custom10" onclick="changeMode('custom10')">十人自定义</button>
             </div>
+            <span class="sync-tag" id="setupSyncTag" title="分组 / 模式是否已同步到云端房间（朋友手机上的网页）"></span>
           </div>
-          <div class="btn-row" id="groupActionBtns">
-            <button type="button" class="btn" id="unlockBtn" onclick="unlockGroups()">解除锁定</button>
-            <button type="button" class="btn btn-primary" id="shuffleBtn" onclick="shuffleGroups()">重新抽签</button>
+          <div class="btn-row" id="matchToolbarRight">
+            <button type="button" class="btn btn-sm" id="jumpHooksBtn" onclick="jumpToHookCreator()" title="新增持续把挂或单局挂包">⚔️ 把挂 / 挂包</button>
+            <button type="button" class="btn btn-sm" id="matchRecentBtn" onclick="openRecentMatchesModal()" style="display:none;" title="从当前登录账号的近期大乱斗战绩中选择导入">导入近期战绩</button>
+            <div class="btn-row" id="groupActionBtns">
+              <button type="button" class="btn" id="unlockBtn" onclick="unlockGroups()">解除锁定</button>
+              <button type="button" class="btn btn-primary" id="shuffleBtn" onclick="shuffleGroups()">重新抽签</button>
+            </div>
           </div>
         </div>
 
@@ -1702,6 +1824,19 @@
           分组已解锁：点击任意两位召唤师即可快速互换分组（含场外把挂位），或点击右上角「重新抽签」。
         </div>
 
+        <section class="quick-start" id="quickStart" aria-label="三步开始">
+          <div class="qs-head">
+            <strong>三步开始</strong>
+            <span class="sub-tag">进了游戏房间，名单会自动读取，不用手动填</span>
+          </div>
+          <ol class="qs-steps">
+            <li id="qsStep1"><span class="qs-num">1</span><div><strong>打开英雄联盟并登录</strong><div class="sub-tag" id="qsStep1Text">正在检测本机客户端…</div></div></li>
+            <li id="qsStep2"><span class="qs-num">2</span><div><strong>创建或加入大乱斗房间</strong><div class="sub-tag" id="qsStep2Text">房间里的人会自动出现在下方</div></div></li>
+            <li id="qsStep3"><span class="qs-num">3</span><div><strong>选模式 → 抽签 → 开打</strong><div class="sub-tag">打完自动读取伤害并结算</div></div></li>
+          </ol>
+          <div class="qs-foot">没开客户端也能用：点下面玩家旁的 ✏️ 改成朋友的名字，赛后到「结算 → 录入 / 重开」手动填伤害。朋友想用手机看：点右上「管理 → 云端多设备同步」填网页上的房号。</div>
+        </section>
+
         <section class="live-telemetry-panel" id="liveTelemetryPanel" aria-label="对局实时动态"></section>
 
         <div id="groupsContainer" class="groups-grid-3"></div>
@@ -1714,14 +1849,18 @@
           </div>
         </div>
 
-        <!-- Independent 1v1 Side Hooks ("把挂") Panel -->
-        <section class="hooks-panel" id="hooksPanel" aria-label="独立把挂">
+        <!-- Independent 1v1 Side Hooks ("把挂 / 挂包") Panel -->
+        <section class="hooks-panel" id="hooksPanel" aria-label="独立把挂与单局挂包">
           <div class="panel-head" style="margin-bottom:0;">
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-              <span class="panel-title">⚔️ 独立把挂（1v1 单挑 · 不限分组）</span>
-              <span class="sub-tag" id="hooksSubHint">可任意两人单挑（含场外位），自由设几比几伤害比</span>
+              <span class="panel-title">⚔️ 把挂 / 挂包（1v1 伤害单挑 · 不限分组）</span>
+              <span class="sub-tag" id="hooksSubHint">持续把挂每局自动累计比分；单局挂包只算下一局，均支持任意几比几</span>
             </div>
-            <button type="button" class="btn btn-primary btn-sm" id="toggleHookFormBtn" onclick="openHookForm()">+ 新增把挂</button>
+            <div class="btn-row">
+              <button type="button" class="btn btn-sm" id="reapplyHooksRoundBtn" onclick="reapplyHooksToActiveRound()" style="display:none;" title="将当前已启用的把挂/挂包立即套用到本局结算中重新验算">重算本局把挂</button>
+              <button type="button" class="btn btn-sm" onclick="openHookForm(null, true)">+ 单局挂包</button>
+              <button type="button" class="btn btn-primary btn-sm" id="toggleHookFormBtn" onclick="openHookForm(null, false)">+ 新增把挂</button>
+            </div>
           </div>
           <div id="hookFormWrap"></div>
           <div id="hooksListWrap" class="hooks-list"></div>
@@ -1736,6 +1875,7 @@
             <span class="sub-tag" id="settleSubtitle">赛后自动抓取对英雄伤害并按系数计分</span>
           </div>
           <div class="btn-row">
+            <button type="button" class="btn" id="settleRecentBtn" onclick="openRecentMatchesModal()" style="display:none;">选近期战绩</button>
             <button type="button" class="btn" onclick="openSettleModal()">录入 / 重开</button>
             <button type="button" class="btn btn-primary" id="copyReportBtn" onclick="copyReport()">复制战绩</button>
           </div>
@@ -1847,6 +1987,7 @@
           <button type="button" class="btn btn-sm" onclick="loadDemo('solo')">4人个人赛</button>
           <button type="button" class="btn btn-sm" onclick="loadDemo('10p')">10人自定义</button>
           <button type="button" class="btn btn-sm" onclick="loadDemo('remake')">重开示例</button>
+          <button type="button" class="btn btn-primary btn-sm" id="exitDemoBtn" onclick="exitDemo()" style="display:none;">退出示例</button>
         </div>
         <textarea id="manualRosterInput" rows="4" placeholder="手动输入召唤师名单（每行一位，第 1 行为房主）"></textarea>
         <div class="btn-row">
@@ -1895,14 +2036,17 @@
       <div class="side-sec">
         <div class="side-sec-title">
           <span>客户端连接诊断</span>
-          <span class="sub-tag" id="verTag">v2.0.0</span>
+          <span class="sub-tag" id="verTag">v2.1.0</span>
         </div>
         <div class="diag-row"><span>本机客户端 (LCU)</span><strong id="diagLcu">检测中</strong></div>
         <div class="diag-row"><span>WebSocket 实时流</span><strong id="diagWs">待机</strong></div>
         <div class="diag-row"><span>对局实时接口 (2999)</span><strong id="diagLive">待机</strong></div>
         <div class="diag-row"><span>运行权限 (WeGame 适配)</span><strong id="diagElev">标准权限</strong></div>
+        <div class="diag-row"><span>当前登录召唤师</span><strong id="diagSummoner">未读取</strong></div>
+        <div class="diag-row"><span>界面实时同步</span><strong id="diagSync">连接中</strong></div>
         <div class="btn-row" id="diagActions">
           <button type="button" class="btn btn-primary btn-sm" id="pullLatestBtn" onclick="pullLatestMatch()">拉取最近战绩</button>
+          <button type="button" class="btn btn-sm" onclick="openRecentMatchesModal()">选历史战绩</button>
           <button type="button" class="btn btn-sm" id="elevateBtn" onclick="relaunchElevated()">管理员身份重启</button>
           <button type="button" class="btn btn-danger btn-sm" onclick="quitApp()">退出助手</button>
         </div>
@@ -1922,13 +2066,40 @@
         <button type="button" class="btn btn-sm" onclick="closeSettleModal()">关闭</button>
       </div>
       <div style="font-size:12px;color:var(--text-sec);">
-        连接 LOL 客户端时赛后会自动结算；离线练习或手动补录可在此填写对英雄伤害，或标记本局为重开作废。
+        默认跟随你在「对局」页选择的模式结算；也可在此直接切换本局结算方式，或标记重开作废。
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+        <span class="sub-tag" style="font-weight:700;">本局结算模式：</span>
+        <div class="mode-switch" id="manualSettleModeSwitch" role="group" aria-label="手动结算模式">
+          <button type="button" class="mode-pill" data-mmode="2+2+1" onclick="setManualSettleMode('2+2+1')">2+2+1</button>
+          <button type="button" class="mode-pill" data-mmode="2+2" onclick="setManualSettleMode('2+2')">2+2</button>
+          <button type="button" class="mode-pill" data-mmode="solo" onclick="setManualSettleMode('solo')">个人赛</button>
+          <button type="button" class="mode-pill" data-mmode="custom10" onclick="setManualSettleMode('custom10')">十人自定义</button>
+        </div>
       </div>
       <div id="settleInputs" style="display:flex;flex-direction:column;gap:8px;max-height:280px;overflow-y:auto;"></div>
       <div class="btn-row" style="justify-content:space-between;margin-top:4px;">
         <button type="button" class="btn btn-sm" onclick="submitManualSettle(true)">标记本局重开作废</button>
-        <button type="button" class="btn btn-primary btn-sm" onclick="submitManualSettle(false)">按当前系数结算</button>
+        <button type="button" class="btn btn-primary btn-sm" id="manualSettleSubmitBtn" onclick="submitManualSettle(false)">按当前模式结算</button>
       </div>
+    </div>
+  </div>
+
+  <!-- Recent Client ARAM / Hextech ARAM Matches Picker Modal -->
+  <div class="modal-wrap" id="recentMatchesModal" onclick="if (event.target === this) closeRecentMatchesModal()">
+    <div class="modal-box" style="max-width:560px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+        <div>
+          <strong style="font-size:15px;">当前账号近期大乱斗战绩</strong>
+          <div class="sub-tag" id="recentMatchesMeta">正在读取本机英雄联盟客户端战绩…</div>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="btn btn-sm" onclick="loadRecentMatchesList()">刷新</button>
+          <button type="button" class="btn btn-sm" onclick="closeRecentMatchesModal()">关闭</button>
+        </div>
+      </div>
+      <div id="recentMatchesBody" class="recent-match-list"></div>
+      <div class="sub-tag" id="recentMatchesFoot" style="text-align:right;"></div>
     </div>
   </div>
 
@@ -1959,6 +2130,7 @@
       autoSwitchSettle: true,
       elevating: false,
       renamingPlayerId: null,
+      manualSettleMode: '2+2+1',
       hookFormOpen: false,
       editingHookId: null,
       hookDraft: {
@@ -1967,9 +2139,95 @@
         ratioA: 100,
         ratioB: 150,
         usePersonalFactor: false,
+        singleRound: false,
         note: ''
       }
     };
+
+    // --- Sync core -------------------------------------------------------------------------
+    // Every damage snapshot carries {instance, rev}. An older snapshot (e.g. a slow background
+    // refresh that started before a click) must never overwrite a newer one, otherwise a click
+    // on "2+2" would flash back to "2+2+1".
+    let currentDamage = null;
+    function damageKey(d) {
+      return d ? `${d.instance || ''}:${d.rev || 0}` : '';
+    }
+    function isSameOrNewerDamage(next, cur) {
+      if (!next || typeof next !== 'object' || !Array.isArray(next.players)) return false;
+      if (!cur) return true;
+      if (!next.instance || !cur.instance || next.instance !== cur.instance) return true;
+      return Number(next.rev || 0) >= Number(cur.rev || 0);
+    }
+    Object.defineProperty(state, 'damage', {
+      get() { return currentDamage; },
+      set(next) {
+        if (next === null) { currentDamage = null; return; }
+        if (isSameOrNewerDamage(next, currentDamage)) currentDamage = next;
+      },
+      enumerable: true,
+      configurable: true
+    });
+
+    // Only touch the DOM when the markup really changed: unchanged refreshes keep hover state,
+    // typed text and half-finished clicks intact.
+    function setHTML(el, html) {
+      if (!el) return false;
+      const next = String(html == null ? '' : html);
+      if (el.__hexHtml === next) return false;
+      el.__hexHtml = next;
+      el.innerHTML = next;
+      return true;
+    }
+
+    const live = {
+      es: null,
+      connected: false,
+      timer: null,
+      wantDamage: false,
+      reqSeq: 0,
+      appliedSysSeq: 0,
+      lastSysKey: '',
+      lastOkAt: 0
+    };
+
+    function scheduleRefresh(delay = 0, wantDamage = true) {
+      if (wantDamage) live.wantDamage = true;
+      if (live.timer) return;
+      live.timer = setTimeout(() => {
+        live.timer = null;
+        const withDamage = live.wantDamage;
+        live.wantDamage = false;
+        refreshData({ damage: withDamage });
+      }, delay);
+    }
+
+    function connectLiveEvents() {
+      if (typeof EventSource === 'undefined') return;
+      try {
+        const es = new EventSource('/api/events');
+        live.es = es;
+        es.addEventListener('change', (ev) => {
+          live.connected = true;
+          let info = null;
+          try { info = JSON.parse(ev.data); } catch {}
+          const cur = state.damage;
+          const needDamage = !info || !cur || info.instance !== cur.instance || Number(info.rev) !== Number(cur.rev);
+          scheduleRefresh(10, needDamage);
+        });
+        es.onopen = () => { live.connected = true; renderSyncDiag(); };
+        es.onerror = () => { live.connected = false; renderSyncDiag(); };
+      } catch {}
+    }
+
+    function renderSyncDiag() {
+      const el = document.getElementById('diagSync');
+      if (el) el.textContent = live.connected ? '实时推送（点击立即生效）' : '轮询中（每 2 秒）';
+    }
+
+    const MODE_DISPLAY_LABELS = { '2+2+1': '2+2+1', '2+2': '2+2', solo: '个人赛', custom10: '十人自定义' };
+    function modeDisplayLabel(m) {
+      return MODE_DISPLAY_LABELS[m] || m || '2+2+1';
+    }
 
     function fmtRatioNum(hundredths) {
       const r = Math.max(10, Math.min(1000, Math.round(Number(hundredths) || 100)));
@@ -2126,6 +2384,7 @@
 
     function renderAll(isPoll = false) {
       renderTopStatus();
+      renderStartHelpers();
       renderTabMatch(isPoll);
       renderFactorDrawer();
       renderTabSettlement();
@@ -2137,8 +2396,9 @@
       const phase = sys?.phase || 'None';
       const live = sys?.liveTelemetry;
       const isPostGame = phase === 'WaitingForStats' || phase === 'PreEndOfGame' || phase === 'EndOfGame';
+      const countSuffix = count > 0 ? ` · ${count} 人` : '';
       if (!isPostGame && live?.active && live.phase !== 'ChampSelect' && typeof live.gameTimeSec === 'number') {
-        return `对局中 ${fmtDur(live.gameTimeSec)} · ${count} 人`;
+        return `对局中 ${fmtDur(live.gameTimeSec)}${countSuffix}`;
       }
       const phaseMap = {
         Lobby: '大厅中',
@@ -2152,8 +2412,98 @@
         PreEndOfGame: '结算中',
         EndOfGame: '已结算'
       };
-      const label = phaseMap[phase] || '已连客户端';
-      return `${label} · ${count} 人`;
+      const label = phaseMap[phase] || '未进房间';
+      return `${label}${countSuffix}`;
+    }
+
+    // Real roster = read from the client / typed by the host; demo data and the untouched
+    // "1号玩家..5号玩家" waiting slots are never presented as client data.
+    // One line telling the host where the player list comes from (and what will change it).
+    function rosterSourceHint(dmg) {
+      if (!dmg || dmg.isDemo || dmg.placeholder) return '';
+      const connected = state.sys?.lcuStatus === 'connected';
+      if (dmg.rosterSource === 'lcu' && connected) {
+        return `<span class="sub-tag" style="margin-left:8px;">· 名单跟随客户端大厅（好友进大厅会自动加入）</span>`;
+      }
+      if (dmg.rosterSource === 'manual' && connected) {
+        return `<span class="sub-tag" style="margin-left:8px;">· 手动名单：你加的人会保留，大厅有人进出时重新跟随大厅</span>`;
+      }
+      return '';
+    }
+
+    function realRosterCount(dmg) {
+      if (!dmg || dmg.isDemo || dmg.placeholder) return 0;
+      return (dmg.players || []).filter(p => !p.excluded).length;
+    }
+
+    function renderStartHelpers() {
+      const sys = state.sys;
+      const dmg = state.damage;
+      const demoStrip = document.getElementById('demoStrip');
+      if (demoStrip) demoStrip.classList.toggle('show', Boolean(dmg?.isDemo));
+      const modeStrip = document.getElementById('modeNoticeStrip');
+      if (modeStrip) {
+        const notice = sys?.modeNotice || '';
+        modeStrip.classList.toggle('show', Boolean(notice));
+        const noticeText = document.getElementById('modeNoticeText');
+        if (noticeText && noticeText.textContent !== notice) noticeText.textContent = notice;
+      }
+      const exitBtn = document.getElementById('exitDemoBtn');
+      if (exitBtn) exitBtn.style.display = dmg?.isDemo ? 'inline-flex' : 'none';
+
+      const qs = document.getElementById('quickStart');
+      if (qs) {
+        const showQs = Boolean(dmg) && !dmg.isDemo && (dmg.placeholder || (dmg.players || []).length === 0);
+        qs.classList.toggle('show', showQs);
+        if (showQs) {
+          const s1 = document.getElementById('qsStep1');
+          const s2 = document.getElementById('qsStep2');
+          const s3 = document.getElementById('qsStep3');
+          const t1 = document.getElementById('qsStep1Text');
+          const t2 = document.getElementById('qsStep2Text');
+          const connected = sys?.lcuStatus === 'connected';
+          const me = sys?.summoner;
+          s1.classList.toggle('done', connected);
+          s1.classList.toggle('current', !connected);
+          s2.classList.toggle('current', connected);
+          s2.classList.remove('done');
+          s3.classList.remove('done', 'current');
+          if (connected) {
+            t1.textContent = me?.name
+              ? `已读取：${me.name}${me.tagLine ? '#' + me.tagLine : ''}${me.level ? ' · Lv.' + me.level : ''}`
+              : '已连接客户端';
+          } else if (sys?.lcuStatus === 'elevation_required') {
+            t1.textContent = '客户端以管理员运行（WeGame 常见），点上方「管理员重启」';
+          } else {
+            t1.textContent = '还没检测到客户端，登录游戏后这里会自动变绿';
+          }
+          t2.textContent = connected
+            ? '在客户端建好房间后，房间里的人会自动出现在下方'
+            : '房间里的人会自动出现在下方';
+        }
+      }
+
+      const tag = document.getElementById('setupSyncTag');
+      if (tag) {
+        tag.classList.remove('show', 'ok', 'warn');
+        const room = sys?.roomCode;
+        const bound = sys?.cloudStatus === 'connected' && room;
+        if (bound && !dmg?.isDemo) {
+          if (sys.setupSync === 'synced') {
+            tag.textContent = `已同步到网页房间 ${room}`;
+            tag.classList.add('show', 'ok');
+          } else if (sys.setupSync === 'unsupported') {
+            tag.textContent = `房间 ${room} · 网页版较旧，仅同步赛后战绩`;
+            tag.classList.add('show', 'warn');
+          } else if (sys.setupSync === 'error') {
+            tag.textContent = `房间 ${room} · 同步失败，自动重试中`;
+            tag.classList.add('show', 'warn');
+          } else if (!dmg?.placeholder) {
+            tag.textContent = `正在同步到房间 ${room}…`;
+            tag.classList.add('show');
+          }
+        }
+      }
     }
 
     function renderTopStatus() {
@@ -2163,7 +2513,7 @@
       const txt = document.getElementById('lcuPillText');
       const uac = document.getElementById('uacStrip');
       const dot = document.getElementById('manageDot');
-      const count = (dmg?.players || []).filter(p => !p.excluded).length;
+      const count = realRosterCount(dmg);
 
       pill.classList.remove('ok', 'warn');
       uac.classList.remove('show');
@@ -2171,7 +2521,8 @@
 
       if (sys?.lcuStatus === 'connected') {
         pill.classList.add('ok');
-        txt.textContent = formatPhasePillLabel(sys, count);
+        const me = sys.summoner?.name ? `${sys.summoner.name} · ` : '';
+        txt.textContent = me + formatPhasePillLabel(sys, count);
         if (!state.lcuBackdropLoaded && Date.now() >= state.lcuBackdropNextTry) {
           probeLcuBackdrop();
         }
@@ -2197,10 +2548,10 @@
           pill.classList.add('ok');
           txt.textContent = `对局中 ${fmtDur(sys.liveTelemetry.gameTimeSec)} · ${count} 人`;
         } else if (dmg?.isDemo) {
-          pill.classList.add('ok');
-          txt.textContent = `海克斯大乱斗 · ${count} 人`;
+          pill.classList.add('warn');
+          txt.textContent = '示例数据（未连客户端）';
         } else {
-          txt.textContent = count > 0 ? `离线就绪 · ${count} 人` : '等待客户端连接';
+          txt.textContent = count > 0 ? `未连客户端 · 手动名单 ${count} 人` : '未检测到客户端';
         }
       }
 
@@ -2243,7 +2594,7 @@
       const isPostGame = ['WaitingForStats', 'PreEndOfGame', 'EndOfGame'].includes(sys?.phase || '');
       if (!t || !t.active || !t.players || t.players.length === 0 || isPostGame) {
         panel.classList.remove('show');
-        panel.innerHTML = '';
+        setHTML(panel, '');
         return;
       }
 
@@ -2297,7 +2648,7 @@
         `;
       }).join('');
 
-      panel.innerHTML = `
+      setHTML(panel, `
         <div class="live-tel-head">
           <div class="live-tel-left">
             <span class="live-badge"><span class="dot"></span>${esc(badgeLabel)}</span>
@@ -2307,7 +2658,7 @@
           <span class="sub-tag">${esc(rightNote)}</span>
         </div>
         <div class="live-players-grid">${cards}</div>
-      `;
+      `);
       panel.classList.add('show');
     }
 
@@ -2348,6 +2699,18 @@
 
       const groupActionBtns = document.getElementById('groupActionBtns');
       if (groupActionBtns) groupActionBtns.style.display = isSoloMode ? 'none' : 'flex';
+
+      const lcuConnected = state.sys?.lcuStatus === 'connected';
+      const matchRecentBtn = document.getElementById('matchRecentBtn');
+      if (matchRecentBtn) matchRecentBtn.style.display = lcuConnected ? 'inline-flex' : 'none';
+      const settleRecentBtn = document.getElementById('settleRecentBtn');
+      if (settleRecentBtn) settleRecentBtn.style.display = lcuConnected ? 'inline-flex' : 'none';
+
+      const activeHooksCount = (dmg.hooks || []).filter(h => h.active).length;
+      const jumpHooksBtn = document.getElementById('jumpHooksBtn');
+      if (jumpHooksBtn) {
+        jumpHooksBtn.textContent = activeHooksCount > 0 ? `⚔️ 把挂 / 挂包 (${activeHooksCount})` : '⚔️ 把挂 / 挂包';
+      }
 
       const unlockBtn = document.getElementById('unlockBtn');
       unlockBtn.textContent = dmg.groupsLocked ? '解除锁定' : '已解锁分组';
@@ -2416,6 +2779,7 @@
               <div class="row-actions">
                 <button type="button" class="mini-icon-btn" data-action="rename-start" data-pid="${esc(p.id)}" title="自定义主播/好友昵称">✏️</button>
                 <button type="button" class="mini-icon-btn" data-action="open-factor" data-pid="${esc(p.id)}" title="调整个人系数">调系数</button>
+                ${activePlayers.length >= 2 ? `<button type="button" class="mini-icon-btn" data-action="quick-hook" data-pid="${esc(p.id)}" title="为 ${esc(p.name)} 新增把挂或单局挂包">挂</button>` : ''}
                 ${canExclude ? `<button type="button" class="mini-icon-btn danger-soft" data-action="exclude-player" data-pid="${esc(p.id)}" title="标记为路人不算（不计入分组与结算）">路人</button>` : ''}
               </div>
             </div>
@@ -2426,7 +2790,7 @@
         if (isSoloMode) {
           container.className = '';
           const soloRows = activePlayers.map(p => renderPlayerRowHtml(p, false, false)).join('');
-          container.innerHTML = `
+          setHTML(container, `
             <div class="solo-roster-card">
               <div class="group-head" style="padding-bottom:8px;">
                 <div class="group-name">
@@ -2437,7 +2801,7 @@
               </div>
               <div class="solo-roster-grid">${soloRows || '<div class="sub-tag">等待加入参战玩家...</div>'}</div>
             </div>
-          `;
+          `);
         } else {
           const groups = dmg.groups || [];
           container.className = dmg.mode === 'custom10'
@@ -2446,7 +2810,7 @@
             ? 'groups-grid-2'
             : 'groups-grid-3';
 
-          container.innerHTML = groups.map(g => {
+          setHTML(container, groups.map(g => {
             const isSoloDouble = g.multiplier > 1;
             const isOutside = Boolean(g.outsideMain);
             const players = (g.playerIds || []).map(id => pMap[id]).filter(Boolean);
@@ -2478,7 +2842,7 @@
                 ${perkBox}
               </div>
             `;
-          }).join('');
+          }).join(''));
         }
       }
 
@@ -2486,12 +2850,12 @@
       const exWrap = document.getElementById('excludedPillsWrap');
       if (exWrap) {
         if (excludedPlayers.length > 0) {
-          exWrap.innerHTML = `<span style="font-weight:600;">已排除路人（不计分组与结算）：</span>` +
+          setHTML(exWrap, `<span style="font-weight:600;">已排除路人（不计分组与结算）：</span>` +
             excludedPlayers.map(p =>
               `<button type="button" class="excluded-chip" data-action="restore-player" data-pid="${esc(p.id)}" title="点击恢复参与本局">${esc(p.name)} <strong style="color:var(--accent);">↺ 恢复</strong></button>`
-            ).join('');
+            ).join(''));
         } else {
-          exWrap.innerHTML = `<span class="sub-tag">当前共 ${activePlayers.length} 位参战玩家 · 如 4 人排到路人，点行末「路人」即可排除</span>`;
+          setHTML(exWrap, `<span class="sub-tag">当前共 ${activePlayers.length} 位参战玩家 · 如 4 人排到路人，点行末「路人」即可排除</span>` + rosterSourceHint(dmg));
         }
       }
       const addWrap = document.getElementById('addPlayerWrap');
@@ -2505,6 +2869,14 @@
       const listWrap = document.getElementById('hooksListWrap');
       if (!listWrap) return;
       const hooks = dmg.hooks || [];
+      const reapplyBtn = document.getElementById('reapplyHooksRoundBtn');
+      if (reapplyBtn) {
+        const canReapply = Boolean(dmg.activeRound && !dmg.activeRound.isRemake && hooks.some(h => h.active));
+        reapplyBtn.style.display = canReapply ? 'inline-flex' : 'none';
+        if (canReapply) {
+          reapplyBtn.textContent = `套用到第 ${dmg.activeRound.roundNumber} 局重算`;
+        }
+      }
       const h2hByPair = {};
       ((dmg.leaderboard && dmg.leaderboard.hookEntries) || []).forEach(he => {
         if (he.playerAId && he.playerBId) {
@@ -2521,9 +2893,9 @@
       });
 
       if (hooks.length === 0) {
-        listWrap.innerHTML = '<div class="sub-tag" style="padding:2px 2px 4px;">暂未设置独立把挂。点击右上角「+ 新增把挂」即可为任意两位玩家（含 2+2 场外位）绑定 1v1 伤害比（如 1 : 1、1 : 1.5、1 : 2）。</div>';
+        setHTML(listWrap, '<div class="sub-tag" style="padding:2px 2px 4px;">暂未设置把挂 / 挂包。点右上角「+ 新增把挂」（跨局累计比分）或「+ 单局挂包」（只算下一局），也可点任意玩家行末的「挂」快速绑定任意几比几伤害比（如 1 : 1、1 : 1.5、1 : 2）。</div>');
       } else {
-        listWrap.innerHTML = hooks.map(h => {
+        setHTML(listWrap, hooks.map(h => {
           const pA = pMap[h.playerAId];
           const pB = pMap[h.playerBId];
           if (!pA || !pB) return '';
@@ -2540,31 +2912,38 @@
           }
           const grpA = dmg.mode !== 'solo' && groupLabelByPid[pA.id] ? `<span class="sub-tag" style="font-size:11px;">(${esc(groupLabelByPid[pA.id])})</span>` : '';
           const grpB = dmg.mode !== 'solo' && groupLabelByPid[pB.id] ? `<span class="sub-tag" style="font-size:11px;">(${esc(groupLabelByPid[pB.id])})</span>` : '';
+          const kindBadge = h.singleRound
+            ? '<span class="factor-chip boosted" title="单局挂包：下一局结算完成后自动停用">单局挂包</span>'
+            : '<span class="factor-chip" title="持续把挂：每局自动结算并累计今晚比分">持续把挂</span>';
+          const pauseTag = !h.active
+            ? `<span class="sub-tag">${h.singleRound ? '本局已结' : '已暂停'}</span>`
+            : '';
           return `
             <div class="hook-card ${(!h.active || invalidEx) ? 'paused' : ''}">
               <div class="hook-top">
                 <div class="hook-matchup">
+                  ${kindBadge}
                   <span>${esc(pA.name)} ${grpA}</span>
                   <span class="sub-tag">vs</span>
                   <span>${esc(pB.name)} ${grpB}</span>
                   <span class="ratio-badge">${esc(ratioLbl)}</span>
                   ${h.usePersonalFactor ? '<span class="factor-chip">叠加个人系数</span>' : ''}
                   ${h2hScore ? `<span class="h2h-badge">今晚 ${esc(h2hScore)}</span>` : ''}
-                  ${!h.active ? '<span class="sub-tag">已暂停</span>' : ''}
+                  ${pauseTag}
                   ${invalidEx ? '<span class="ban-tag">含已排除路人</span>' : ''}
                   ${h.note ? `<span class="sub-tag">· ${esc(h.note)}</span>` : ''}
                 </div>
                 <div class="row-actions">
                   <button type="button" class="mini-icon-btn" data-action="hook-swap" data-hid="${esc(h.id)}" title="对调双方">⇄ 对调</button>
                   <button type="button" class="mini-icon-btn" data-action="hook-edit" data-hid="${esc(h.id)}">改比例</button>
-                  <button type="button" class="mini-icon-btn" data-action="hook-toggle" data-hid="${esc(h.id)}">${h.active ? '暂停' : '启用'}</button>
+                  <button type="button" class="mini-icon-btn" data-action="hook-toggle" data-hid="${esc(h.id)}">${h.active ? '暂停' : (h.singleRound ? '再挂一局' : '启用')}</button>
                   <button type="button" class="mini-icon-btn danger-soft" data-action="hook-delete" data-hid="${esc(h.id)}">删除</button>
                 </div>
               </div>
               <div class="hook-formula">计算公式：${esc(ruleText)}</div>
             </div>
           `;
-        }).join('');
+        }).join(''));
       }
     }
 
@@ -2608,9 +2987,13 @@
 
       wrap.innerHTML = `
         <div class="hook-form">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-            <strong style="font-size:13px;">${state.editingHookId ? '修改把挂（对象 / 几比几比例）' : '新建独立把挂（不限分组，自由指定对手）'}</strong>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <strong style="font-size:13px;">${state.editingHookId ? '修改把挂 / 挂包（类型 · 对象 · 几比几）' : (d.singleRound ? '新建单局挂包（只算下一局，打完自动停）' : '新建持续把挂（每局自动结算，累计今晚比分）')}</strong>
             <button type="button" class="btn btn-sm" onclick="closeHookForm()">取消</button>
+          </div>
+          <div class="hook-kind-row" role="group" aria-label="把挂类型">
+            <button type="button" class="hook-kind-pill ${!d.singleRound ? 'active' : ''}" onclick="setHookDraftKind(false)">⚔️ 持续把挂（每局自动算 · 累计比分）</button>
+            <button type="button" class="hook-kind-pill ${d.singleRound ? 'active' : ''}" onclick="setHookDraftKind(true)">🎁 单局挂包 / 临挂（只算这一局）</button>
           </div>
           <div class="hook-form-grid">
             <div>
@@ -2641,14 +3024,14 @@
               <input type="checkbox" id="hookUsePersonalChk" ${d.usePersonalFactor ? 'checked' : ''} onchange="onHookFormChange()" style="width:auto;accent-color:var(--accent);" />
               <span>叠加个人系数（默认关闭，仅按原始伤害 × 几比几）</span>
             </label>
-            <input type="text" id="hookNoteInp" maxlength="24" value="${esc(d.note || '')}" placeholder="备注（可选，如 场外把挂）" oninput="onHookFormChange()" style="width:200px;height:30px;padding:4px 9px;font-size:12px;" />
+            <input type="text" id="hookNoteInp" maxlength="24" value="${esc(d.note || '')}" placeholder="备注（如 场外把挂 / 这把挂1包）" oninput="onHookFormChange()" style="width:210px;height:30px;padding:4px 9px;font-size:12px;" />
           </div>
 
           <div class="hook-preview-box" id="hookPreviewText">📐 ${esc(preview)}</div>
 
           <div class="btn-row" style="justify-content:flex-end;">
             <button type="button" class="btn btn-sm" onclick="closeHookForm()">取消</button>
-            <button type="button" class="btn btn-primary btn-sm" onclick="saveHookForm()">${state.editingHookId ? '保存修改' : '确认添加把挂'}</button>
+            <button type="button" class="btn btn-primary btn-sm" onclick="saveHookForm()">${state.editingHookId ? '保存修改' : (d.singleRound ? '确认添加单局挂包' : '确认添加持续把挂')}</button>
           </div>
         </div>
       `;
@@ -2870,22 +3253,23 @@
         title.textContent = '本局伤害结算';
         sub.textContent = '赛后自动同步对英雄伤害并展示双层对比';
         copyBtn.disabled = true;
-        body.innerHTML = `<div class="empty-state">
-          <div>尚未产生结算记录。打完一局海克斯大乱斗后将自动结算，或点击右上角「录入 / 重开」手动录入。</div>
-          <div style="margin-top:12px;">
-            <button type="button" class="btn btn-primary btn-sm" onclick="pullLatestMatch()">从客户端拉取最近一局战绩</button>
+        setHTML(body, `<div class="empty-state">
+          <div>尚未产生结算记录。打完一局极地 / 海克斯大乱斗后将自动按你在「对局」页选择的「<strong>${esc(modeDisplayLabel(dmg?.mode))}</strong>」模式结算，或点下方直接导入近期战绩 / 手动录入。</div>
+          <div class="btn-row" style="margin-top:12px;justify-content:center;">
+            <button type="button" class="btn btn-primary btn-sm" onclick="pullLatestMatch()">拉取最近一局战绩</button>
+            <button type="button" class="btn btn-sm" onclick="openRecentMatchesModal()">从账号近期战绩选择导入</button>
           </div>
-        </div>`;
+        </div>`);
         return;
       }
 
       copyBtn.disabled = false;
-      const modeName = r.mode === 'solo' ? '个人赛排行' : r.mode === '2+2' ? '2+2 伤害结算' : r.mode === 'custom10' ? '十人自定义结算' : '伤害结算';
+      const modeName = r.mode === 'solo' ? '个人赛排行' : r.mode === '2+2' ? '2+2 伤害结算' : r.mode === 'custom10' ? '十人自定义结算' : '2+2+1 伤害结算';
       title.textContent = `第 ${r.roundNumber} 局 · ${modeName}`;
       sub.textContent = `${r.queueName || '海克斯大乱斗'} · 时长 ${fmtDur(r.durationSec)} · ${r.createdAt || ''}`;
 
       if (r.isRemake) {
-        body.innerHTML = `
+        setHTML(body, `
           <div class="remake-card">
             <span class="remake-badge">重开作废 · 不计胜场</span>
             <h2 style="margin:4px 0 0;font-size:18px;">第 ${r.roundNumber} 局已判定提前重开</h2>
@@ -2894,23 +3278,45 @@
               <button type="button" class="btn btn-primary btn-sm" onclick="switchTab(0)">返回对局继续下一局</button>
             </div>
           </div>
-        `;
+        `);
         return;
       }
 
-      const infoMetaHtml = (r.formulaSummary || (r.excludedNames && r.excludedNames.length)) ? `
+      const roundMode = r.mode || '2+2+1';
+      const liveMode = dmg.mode || '2+2+1';
+      const modeMismatch = roundMode !== liveMode;
+      const settleModeBarHtml = `
+        <div class="settle-mode-bar ${modeMismatch ? 'mismatch' : ''}">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <strong>本局结算方式：</strong>
+            <div class="mode-switch" role="group" aria-label="切换本局结算方式">
+              ${['2+2+1', '2+2', 'solo', 'custom10'].map(m =>
+                `<button type="button" class="mode-pill ${roundMode === m ? 'active' : ''}" data-action="recompute-mode" data-rid="${esc(r.id)}" data-mode="${m}">${esc(modeDisplayLabel(m))}</button>`
+              ).join('')}
+            </div>
+          </div>
+          ${modeMismatch
+            ? `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                 <span style="color:var(--text);">「对局」页当前是 <strong>${esc(modeDisplayLabel(liveMode))}</strong></span>
+                 <button type="button" class="btn btn-primary btn-sm" data-action="recompute-mode" data-rid="${esc(r.id)}" data-mode="${esc(liveMode)}">按「${esc(modeDisplayLabel(liveMode))}」重算本局</button>
+               </div>`
+            : `<span class="sub-tag">已与「对局」页模式同步 · 点左侧可随时切换本局结算方式</span>`}
+        </div>
+      `;
+
+      const infoMetaHtml = settleModeBarHtml + ((r.formulaSummary || (r.excludedNames && r.excludedNames.length)) ? `
         <div class="formula-bar" style="margin-bottom:10px;">
           ${r.formulaSummary ? `<span><strong>计分口径：</strong>${esc(r.formulaSummary)}</span>` : '<span></span>'}
           ${(r.excludedNames && r.excludedNames.length)
             ? `<span class="factor-chip" style="background:var(--warn-soft);color:var(--warn);border:1px dashed var(--warn-border);">已排除路人：${esc(r.excludedNames.join('、'))}</span>`
             : ''}
         </div>
-      ` : '';
+      ` : '');
 
       const hooksHtml = (r.hookResults && r.hookResults.length) ? `
         <div class="hooks-panel" style="margin-top:12px;">
           <div class="panel-head" style="margin-bottom:0;">
-            <span class="panel-title">⚔️ 本局独立把挂结算（几比几透明计算）</span>
+            <span class="panel-title">⚔️ 本局独立把挂 / 挂包结算（几比几透明计算）</span>
             <span class="sub-tag">独立于主盘胜负，按约定比例逐条验算</span>
           </div>
           <div class="hooks-list">
@@ -2919,10 +3325,14 @@
               const winBadge = isDraw
                 ? '<span class="factor-chip">平局</span>'
                 : `<span class="factor-chip boosted">🏆 ${esc(hk.winnerName)} 胜</span>`;
+              const kindBadge = hk.singleRound
+                ? '<span class="factor-chip boosted">单局挂包</span>'
+                : '<span class="factor-chip">持续把挂</span>';
               return `
                 <div class="hook-card settled-card">
                   <div class="hook-top">
                     <div class="hook-matchup">
+                      ${kindBadge}
                       <span>${esc(hk.playerAName)} vs ${esc(hk.playerBName)}</span>
                       <span class="ratio-badge">${esc(hk.ratioLabel)}</span>
                       ${hk.usePersonalFactor ? '<span class="factor-chip">含个人系数</span>' : ''}
@@ -3027,7 +3437,7 @@
           `;
         }).join('');
 
-        body.innerHTML = infoMetaHtml + heroHtml + legendHtml + `<div class="settle-stack">${soloCardsHtml}</div>` + hooksHtml;
+        setHTML(body, infoMetaHtml + heroHtml + legendHtml + `<div class="settle-stack">${soloCardsHtml}</div>` + hooksHtml);
         return;
       }
 
@@ -3134,7 +3544,7 @@
         </div>
       ` : '';
 
-      body.innerHTML = infoMetaHtml + heroHtml + legendHtml + `<div class="settle-stack">${cardsHtml}</div>` + outsideHtml + hooksHtml;
+      setHTML(body, infoMetaHtml + heroHtml + legendHtml + `<div class="settle-stack">${cardsHtml}</div>` + outsideHtml + hooksHtml);
     }
 
     function renderTabLeaderboard() {
@@ -3151,7 +3561,7 @@
         ? `${lb.highestSingle.playerName}${lb.highestSingle.championName ? ' · ' + lb.highestSingle.championName : ''}（第 ${lb.highestSingle.roundNumber} 局）`
         : '等待首局结算';
 
-      document.getElementById('kpiGrid').innerHTML = `
+      setHTML(document.getElementById('kpiGrid'), `
         <div class="kpi-card">
           <div class="kpi-label">今晚有效局数</div>
           <div class="kpi-value">${lb.validRounds} <span style="font-size:14px;font-weight:600;color:var(--text-muted);">局</span></div>
@@ -3167,13 +3577,13 @@
           <div class="kpi-value">${highVal}</div>
           <div class="kpi-sub">${esc(highSub)}</div>
         </div>
-      `;
+      `);
 
       const tableWrap = document.getElementById('lbTableWrap');
       if (!lb.entries || lb.entries.length === 0) {
-        tableWrap.innerHTML = '<div class="sub-tag" style="padding:18px 4px;">今晚还没有有效对局数据，完成一局后将自动生成总榜。</div>';
+        setHTML(tableWrap, '<div class="sub-tag" style="padding:18px 4px;">今晚还没有有效对局数据，完成一局后将自动生成总榜。</div>');
       } else {
-        tableWrap.innerHTML = `
+        setHTML(tableWrap, `
           <table>
             <thead>
               <tr>
@@ -3203,7 +3613,7 @@
               `).join('')}
             </tbody>
           </table>
-        `;
+        `);
       }
 
       const lbHooksPanel = document.getElementById('lbHooksPanel');
@@ -3212,10 +3622,10 @@
         const heList = lb.hookEntries || [];
         if (heList.length === 0) {
           lbHooksPanel.style.display = 'none';
-          lbHooksWrap.innerHTML = '';
+          setHTML(lbHooksWrap, '');
         } else {
           lbHooksPanel.style.display = 'block';
-          lbHooksWrap.innerHTML = heList.map(he => `
+          setHTML(lbHooksWrap, heList.map(he => `
             <div class="hook-card">
               <div class="hook-top">
                 <div class="hook-matchup">
@@ -3229,16 +3639,16 @@
                 </div>
               </div>
             </div>
-          `).join('');
+          `).join(''));
         }
       }
 
       const histList = document.getElementById('historyList');
       const hist = [...(dmg.history || [])].reverse();
       if (hist.length === 0) {
-        histList.innerHTML = '<div class="sub-tag">暂无今晚对局记录</div>';
+        setHTML(histList, '<div class="sub-tag">暂无今晚对局记录</div>');
       } else {
-        histList.innerHTML = hist.map(r => {
+        setHTML(histList, hist.map(r => {
           if (r.isRemake) {
             return `
               <div class="history-item" data-action="inspect-round" data-rid="${esc(r.id)}">
@@ -3265,14 +3675,20 @@
               <div style="font-variant-numeric:tabular-nums;font-weight:700;">${fmtNum(topScore)} <span class="sub-tag">→</span></div>
             </div>
           `;
-        }).join('');
+        }).join(''));
       }
     }
 
     function renderSideDiagnostics() {
       const sys = state.sys;
       if (!sys) return;
-      document.getElementById('verTag').textContent = 'v' + (sys.version || '2.0.0');
+      document.getElementById('verTag').textContent = 'v' + (sys.version || '2.1.0');
+      const meEl = document.getElementById('diagSummoner');
+      if (meEl) {
+        meEl.textContent = sys.summoner?.name
+          ? `${sys.summoner.name}${sys.summoner.tagLine ? '#' + sys.summoner.tagLine : ''}${sys.summoner.level ? ' · Lv.' + sys.summoner.level : ''}`
+          : (sys.lcuStatus === 'connected' ? '读取中' : '未读取（客户端未登录）');
+      }
       document.getElementById('hudStateTag').textContent = sys.hudVisible ? '已开启置顶' : '未开启';
       document.getElementById('hudToggleBtn').textContent = sys.hudVisible ? '隐藏置顶 HUD' : '开启置顶 HUD';
 
@@ -3332,18 +3748,24 @@
         }
       }
 
-      document.getElementById('logsBox').innerHTML = (sys.logs || []).slice().reverse().slice(0, 18).map(l =>
+      setHTML(document.getElementById('logsBox'), (sys.logs || []).slice().reverse().slice(0, 18).map(l =>
         `<div style="padding:2px 0;border-bottom:1px dashed var(--border);">[${esc(l.time)}] ${esc(l.message)}</div>`
-      ).join('');
+      ).join(''));
     }
 
     // --- Interactive Actions ---
     async function changeMode(mode) {
+      document.querySelectorAll('.mode-pill').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.mode === mode);
+      });
       try {
         state.swapSourceId = null;
         state.damage = await postJSON('/api/damage/mode', { mode });
         renderAll();
-      } catch (e) { showToast(e.message); }
+      } catch (e) {
+        renderAll();
+        showToast(e.message);
+      }
     }
 
     async function shuffleGroups() {
@@ -3417,6 +3839,15 @@
       } catch (e) { if (!silent) showToast(e.message); }
     }
 
+    function setManualSettleMode(mode) {
+      state.manualSettleMode = mode || '2+2+1';
+      document.querySelectorAll('#manualSettleModeSwitch .mode-pill').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.mmode === state.manualSettleMode);
+      });
+      const subBtn = document.getElementById('manualSettleSubmitBtn');
+      if (subBtn) subBtn.textContent = `按「${modeDisplayLabel(state.manualSettleMode)}」结算`;
+    }
+
     function openSettleModal() {
       const allPlayers = state.damage?.players || [];
       const activePlayers = allPlayers.filter(p => !p.excluded);
@@ -3425,6 +3856,7 @@
       (state.damage?.groups || []).forEach(g => {
         if (g.outsideMain) (g.playerIds || []).forEach(id => outsideIds.add(id));
       });
+      setManualSettleMode(state.damage?.mode || '2+2+1');
       let html = activePlayers.map(p => `
         <div class="settle-input-row">
           <div style="display:flex;align-items:center;gap:8px;font-weight:600;min-width:0;">
@@ -3515,14 +3947,14 @@
       } catch (e) { showToast(e.message); }
     }
 
-    function openHookForm(editHookId = null) {
-      if (!editHookId && state.hookFormOpen && !state.editingHookId) {
+    function openHookForm(editHookId = null, singleRound = false) {
+      if (!editHookId && state.hookFormOpen && !state.editingHookId && Boolean(state.hookDraft.singleRound) === Boolean(singleRound)) {
         closeHookForm();
         return;
       }
       const activePlayers = (state.damage?.players || []).filter(p => !p.excluded);
       if (activePlayers.length < 2) {
-        showToast('至少需要 2 位有效参战玩家');
+        showToast('至少需要 2 位有效参战玩家（可先点「导入近期战绩」或手动添加玩家）');
         return;
       }
       if (editHookId) {
@@ -3535,6 +3967,7 @@
           ratioA: hk.ratioA || 100,
           ratioB: hk.ratioB || 100,
           usePersonalFactor: Boolean(hk.usePersonalFactor),
+          singleRound: Boolean(hk.singleRound),
           note: hk.note || ''
         };
       } else {
@@ -3549,22 +3982,58 @@
           ratioA: 100,
           ratioB: 100,
           usePersonalFactor: false,
-          note: outsideGroup ? '场外独立单挑' : ''
+          singleRound: Boolean(singleRound),
+          note: singleRound ? '本局挂包' : (outsideGroup ? '场外独立单挑' : '')
         };
       }
       state.hookFormOpen = true;
       renderHookForm();
     }
 
-    function openHookFormForPlayer(playerId) {
-      openHookForm(null);
-      if (playerId) {
-        const activePlayers = (state.damage?.players || []).filter(p => !p.excluded);
-        state.hookDraft.playerAId = playerId;
-        const other = activePlayers.find(p => p.id !== playerId);
-        if (other) state.hookDraft.playerBId = other.id;
-        renderHookForm();
+    function setHookDraftKind(singleRound) {
+      state.hookDraft.singleRound = Boolean(singleRound);
+      if (!state.editingHookId) {
+        if (singleRound && (state.hookDraft.note === '' || state.hookDraft.note === '场外独立单挑')) {
+          state.hookDraft.note = '本局挂包';
+        } else if (!singleRound && state.hookDraft.note === '本局挂包') {
+          state.hookDraft.note = '';
+        }
       }
+      renderHookForm();
+    }
+
+    function jumpToHookCreator() {
+      const panel = document.getElementById('hooksPanel');
+      if (!state.hookFormOpen) {
+        const activePlayers = (state.damage?.players || []).filter(p => !p.excluded);
+        if (activePlayers.length >= 2) {
+          openHookForm(null, false);
+        } else {
+          showToast('当前名单不足 2 人，先邀好友进房、点「导入近期战绩」或下方加人即可挂把挂 / 挂包');
+        }
+      }
+      if (panel) panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+
+    function openHookFormForPlayer(playerId) {
+      const activePlayers = (state.damage?.players || []).filter(p => !p.excluded);
+      if (activePlayers.length < 2) {
+        showToast('至少需要 2 位有效参战玩家');
+        return;
+      }
+      state.editingHookId = null;
+      const other = activePlayers.find(p => p.id !== playerId) || activePlayers[0];
+      state.hookDraft = {
+        playerAId: playerId || activePlayers[0].id,
+        playerBId: other.id,
+        ratioA: 100,
+        ratioB: 100,
+        usePersonalFactor: false,
+        singleRound: false,
+        note: ''
+      };
+      state.hookFormOpen = true;
+      renderHookForm();
       const panel = document.getElementById('hooksPanel');
       if (panel) panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
@@ -3636,9 +4105,10 @@
             ratioA: d.ratioA,
             ratioB: d.ratioB,
             usePersonalFactor: d.usePersonalFactor,
+            singleRound: d.singleRound,
             note: d.note
           });
-          showToast('已更新把挂设置');
+          showToast('已更新把挂 / 挂包设置');
         } else {
           state.damage = await postJSON('/api/damage/hook/add', {
             playerAId: d.playerAId,
@@ -3646,9 +4116,10 @@
             ratioA: d.ratioA,
             ratioB: d.ratioB,
             usePersonalFactor: d.usePersonalFactor,
+            singleRound: d.singleRound,
             note: d.note
           });
-          showToast('已添加独立把挂，赛后自动按比例结算');
+          showToast(d.singleRound ? '已添加单局挂包，下一局结算后自动停用' : '已添加持续把挂，每局赛后自动按比例结算');
         }
         closeHookForm();
         renderAll(false);
@@ -3706,12 +4177,131 @@
             rawDamage: Math.max(0, Math.round(Number(inp.value) || 0))
           });
         });
-        state.damage = await postJSON('/api/damage/settle', { isRemake, players });
+        state.damage = await postJSON('/api/damage/settle', {
+          isRemake,
+          mode: state.manualSettleMode || state.damage?.mode || '2+2+1',
+          players
+        });
         syncKnownRoundFromDamage(state.damage);
         closeSettleModal();
         renderAll();
-        showToast(isRemake ? '已标记为重开作废（个人系数保留）' : '本局伤害结算已完成');
+        showToast(isRemake ? '已标记为重开作废（个人系数保留）' : `已按「${modeDisplayLabel(state.damage?.activeRound?.mode)}」完成本局结算`);
       } catch (e) { showToast(e.message); }
+    }
+
+    async function recomputeActiveRound(roundId, mode, syncCurrentHooks = false) {
+      try {
+        state.damage = await postJSON('/api/damage/round/recompute', {
+          roundId: roundId || state.damage?.activeRound?.id || '',
+          mode: mode || state.damage?.mode || '2+2+1',
+          syncLiveMode: true,
+          syncCurrentHooks: Boolean(syncCurrentHooks)
+        });
+        syncKnownRoundFromDamage(state.damage);
+        renderAll();
+        showToast(syncCurrentHooks
+          ? `已按当前把挂与「${modeDisplayLabel(state.damage?.activeRound?.mode)}」重新结算本局`
+          : `已切换为「${modeDisplayLabel(state.damage?.activeRound?.mode)}」并重新结算本局`);
+      } catch (e) { showToast(e.message); }
+    }
+
+    async function reapplyHooksToActiveRound() {
+      const r = state.damage?.activeRound;
+      if (!r || r.isRemake) return;
+      await recomputeActiveRound(r.id, state.damage?.mode || r.mode, true);
+      switchTab(1);
+    }
+
+    function openRecentMatchesModal() {
+      document.getElementById('recentMatchesModal').classList.add('open');
+      loadRecentMatchesList();
+    }
+
+    function closeRecentMatchesModal() {
+      document.getElementById('recentMatchesModal').classList.remove('open');
+    }
+
+    async function loadRecentMatchesList() {
+      const metaEl = document.getElementById('recentMatchesMeta');
+      const bodyEl = document.getElementById('recentMatchesBody');
+      const footEl = document.getElementById('recentMatchesFoot');
+      if (metaEl) metaEl.textContent = '正在读取当前登录账号的近期大乱斗战绩…';
+      if (bodyEl) bodyEl.innerHTML = '<div class="sub-tag" style="padding:18px;text-align:center;">读取中…</div>';
+      if (footEl) footEl.textContent = '';
+      try {
+        const res = await fetch('/api/recent-matches', { cache: 'no-store' });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || '读取近期战绩失败');
+        const me = data.summoner;
+        const curModeLbl = modeDisplayLabel(state.damage?.mode || '2+2+1');
+        if (metaEl) {
+          metaEl.textContent = (me?.name
+            ? `${me.name}${me.tagLine ? '#' + me.tagLine : ''}${me.level ? ' · Lv.' + me.level : ''} · `
+            : '') + `导入后将按当前「${curModeLbl}」模式结算（可在结算页随时切换）`;
+        }
+        const matches = data.matches || [];
+        if (matches.length === 0) {
+          bodyEl.innerHTML = '<div class="sub-tag" style="padding:18px;text-align:center;">最近 20 局里没有极地大乱斗 / 海克斯大乱斗战绩（峡谷、竞技场、人机等模式不计入）。</div>';
+        } else {
+          bodyEl.innerHTML = matches.map(m => {
+            const champIcon = m.championId
+              ? `<img src="/api/lcu-asset/champion-icon/${m.championId}" alt="" style="width:36px;height:36px;border-radius:10px;object-fit:cover;background:var(--bg-elevated);flex-shrink:0;" onerror="this.style.display='none'" />`
+              : '';
+            return `
+              <div class="recent-match-row">
+                <div class="rm-left">
+                  ${champIcon}
+                  <div class="rm-meta">
+                    <div class="rm-top">
+                      <span>${esc(m.championName || ('英雄 #' + m.championId))}</span>
+                      <span class="${m.win ? 'win-tag' : 'loss-tag'}">${m.win ? '胜' : '负'}</span>
+                      <span class="factor-chip">${esc(m.queueName)}</span>
+                      ${m.alreadyImported ? '<span class="factor-chip boosted">已导入</span>' : ''}
+                    </div>
+                    <div class="rm-sub">
+                      ${m.kills}/${m.deaths}/${m.assists} · 对英雄伤害 <strong>${fmtNum(m.damage)}</strong> · 时长 ${fmtDur(m.durationSec)}${m.createdAt ? ' · ' + esc(m.createdAt) : ''}
+                    </div>
+                  </div>
+                </div>
+                <button type="button" class="btn ${m.alreadyImported ? '' : 'btn-primary'} btn-sm" data-action="import-recent-match" data-gid="${esc(m.gameId)}">${m.alreadyImported ? '查看本局' : '导入结算'}</button>
+              </div>
+            `;
+          }).join('');
+        }
+        if (footEl) {
+          footEl.textContent = data.skippedOtherCount > 0
+            ? `共找到 ${matches.length} 局大乱斗（已自动过滤 ${data.skippedOtherCount} 局峡谷/竞技场/人机等其他模式）`
+            : `共找到 ${matches.length} 局极地 / 海克斯大乱斗战绩`;
+        }
+      } catch (e) {
+        if (metaEl) metaEl.textContent = '读取失败';
+        if (bodyEl) bodyEl.innerHTML = `<div class="sub-tag" style="padding:18px;text-align:center;color:var(--danger);">${esc(e.message)}</div>`;
+      }
+    }
+
+    async function importRecentMatch(gameId, btnEl) {
+      if (!gameId) return;
+      const prevTxt = btnEl ? btnEl.textContent : '';
+      if (btnEl) { btnEl.disabled = true; btnEl.textContent = '导入中…'; }
+      try {
+        const res = await postJSON('/api/pull-latest', { gameId });
+        if (res.damage) {
+          state.damage = res.damage;
+          syncKnownRoundFromDamage(res.damage);
+        }
+        closeRecentMatchesModal();
+        await refreshData();
+        if (state.damage?.activeRound) {
+          switchTab(1);
+        }
+        showToast(res.matchOutcome === 'remake'
+          ? '已导入该局（提前重开作废局）'
+          : `已导入「${res.queueName || '海克斯大乱斗'}」（${res.playerCount || 0}人），按「${modeDisplayLabel(state.damage?.activeRound?.mode)}」结算`);
+      } catch (e) {
+        showToast(e.message);
+      } finally {
+        if (btnEl) { btnEl.disabled = false; btnEl.textContent = prevTxt || '导入结算'; }
+      }
     }
 
     async function inspectRound(roundId) {
@@ -3759,7 +4349,16 @@
         state.damage = await postJSON('/api/damage/demo', { preset });
         syncKnownRoundFromDamage(state.damage);
         renderAll();
-        showToast('已载入示例对局数据');
+        showToast('已载入示例数据（不会保存，也不会同步到网页）');
+      } catch (e) { showToast(e.message); }
+    }
+
+    async function exitDemo() {
+      try {
+        state.damage = await postJSON('/api/damage/demo', { preset: 'exit' });
+        syncKnownRoundFromDamage(state.damage);
+        renderAll();
+        showToast('已退出示例，回到真实对局');
       } catch (e) { showToast(e.message); }
     }
 
@@ -3882,7 +4481,7 @@
         }
         showToast(res.matchOutcome === 'remake'
           ? '已拉取最近一局（提前重开作废局）'
-          : `已拉取「${res.queueName || '海克斯大乱斗'}」（${res.playerCount || 0}人）并自动结算`);
+          : `已拉取「${res.queueName || '海克斯大乱斗'}」（${res.playerCount || 0}人），按「${modeDisplayLabel(state.damage?.activeRound?.mode)}」结算`);
       } catch (e) {
         showToast(e.message);
       } finally {
@@ -3921,19 +4520,31 @@
       } catch {}
     }
 
-    async function refreshData() {
+    async function refreshData(opts = {}) {
+      const wantDamage = opts.damage !== false || !state.damage;
+      const mySeq = ++live.reqSeq;
       try {
-        const [dRes, sRes] = await Promise.all([
-          fetch('/api/damage/state', { cache: 'no-store' }),
-          fetch('/api/status', { cache: 'no-store' })
+        const getJSON = (url) => fetch(url, { cache: 'no-store' })
+          .then(r => (r.ok ? r.json() : null))
+          .catch(() => null);
+        const [nextSys, nextDamage] = await Promise.all([
+          getJSON('/api/status'),
+          wantDamage ? getJSON('/api/damage/state') : Promise.resolve(null)
         ]);
-        let nextDamage = null;
-        let nextSys = null;
-        if (dRes.ok) nextDamage = await dRes.json();
-        if (sRes.ok) nextSys = await sRes.json();
+        let changed = Boolean(opts.force);
 
-        if (nextSys) state.sys = nextSys;
-        if (nextDamage) {
+        if (nextSys && mySeq > live.appliedSysSeq) {
+          live.appliedSysSeq = mySeq;
+          live.lastOkAt = Date.now();
+          const sysKey = JSON.stringify(nextSys);
+          if (sysKey !== live.lastSysKey) {
+            live.lastSysKey = sysKey;
+            state.sys = nextSys;
+            changed = true;
+          }
+        }
+
+        if (nextDamage && isSameOrNewerDamage(nextDamage, state.damage)) {
           const hist = nextDamage.history || [];
           const latest = hist.length > 0 ? hist[hist.length - 1] : null;
           if (!state.initialLoaded) {
@@ -3958,9 +4569,11 @@
             // Keep exact real round set so exiting Demo mode back to an old real round NEVER triggers a false toast/switch
             state.knownRealRoundIds = new Set(hist.map(r => r.id));
           }
+          if (damageKey(nextDamage) !== damageKey(state.damage)) changed = true;
           state.damage = nextDamage;
         }
-        renderAll(true);
+
+        if (changed) renderAll(true);
       } catch {}
     }
 
@@ -3972,6 +4585,15 @@
       if (act === 'open-factor') {
         ev.stopPropagation();
         openFactorDrawer(el.dataset.pid);
+      } else if (act === 'quick-hook') {
+        ev.stopPropagation();
+        openHookFormForPlayer(el.dataset.pid);
+      } else if (act === 'recompute-mode') {
+        ev.stopPropagation();
+        recomputeActiveRound(el.dataset.rid, el.dataset.mode, false);
+      } else if (act === 'import-recent-match') {
+        ev.stopPropagation();
+        importRecentMatch(el.dataset.gid, el);
       } else if (act === 'rename-start') {
         ev.stopPropagation();
         startRenamePlayer(el.dataset.pid);
@@ -4018,6 +4640,8 @@
       if (ev.key !== 'Escape') return;
       if (state.renamingPlayerId) {
         cancelRenamePlayer();
+      } else if (document.getElementById('recentMatchesModal').classList.contains('open')) {
+        closeRecentMatchesModal();
       } else if (document.getElementById('settleModal').classList.contains('open')) {
         closeSettleModal();
       } else if (state.sideDrawerOpen) {
@@ -4055,8 +4679,18 @@
         toggleSideDrawer(true);
       }
 
-      refreshData();
-      setInterval(refreshData, 2000);
+      refreshData({ force: true });
+      connectLiveEvents();
+      renderSyncDiag();
+      // Safety net: changes are pushed instantly over /api/events; this slow poll only covers a
+      // dropped stream (EventSource reconnects by itself) and anything missed while hidden.
+      setInterval(() => {
+        const idle = Date.now() - live.lastOkAt;
+        if (idle >= (live.connected ? 6000 : 1800)) refreshData();
+      }, 1000);
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) refreshData();
+      });
     })();
   </script>
 </body>

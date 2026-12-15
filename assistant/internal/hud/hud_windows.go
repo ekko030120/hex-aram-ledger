@@ -41,6 +41,8 @@ type HUDState struct {
 	LastIngest    *cloud.MatchIngestPayload   `json:"lastIngest,omitempty"`
 	SoloRows      []HUDSoloRow                `json:"soloRows,omitempty"`
 	StatusDetail  string                      `json:"statusDetail"`
+	SetupTitle    string                      `json:"setupTitle,omitempty"`  // e.g. "当前模式 2+2 · 已抽签锁定"
+	SetupGroups   string                      `json:"setupGroups,omitempty"` // e.g. "A 张三/李四 | B 王五/赵六 | 场外 小七"
 }
 
 var (
@@ -867,8 +869,14 @@ func paintHUD(hwnd, hdc uintptr, st HUDState, dpi int32) {
 		}
 		drawTextLine(memDC, msg1, s(14), s(72), w-s(14), s(102), ivory, dtLeft)
 		_, _, _ = procSelectObject.Call(memDC, fontSmall)
-		drawTextLine(memDC, "局中实时同步官方 KDA / 装备经济 / 复活 / 五杀", s(14), s(110), w-s(14), s(134), muted, dtLeft)
-		drawTextLine(memDC, "局末零延迟精准拉取全员英雄伤害与三禁海克斯", s(14), s(136), w-s(14), s(160), gold, dtLeft)
+		if strings.TrimSpace(st.SetupTitle) != "" {
+			// Mirror exactly what the host picked in the main window (mode + groups).
+			drawTextLine(memDC, st.SetupTitle, s(14), s(110), w-s(14), s(134), gold, dtLeft)
+			drawTextLine(memDC, st.SetupGroups, s(14), s(136), w-s(14), s(160), ivory, dtLeft)
+		} else {
+			drawTextLine(memDC, "局中实时同步官方 KDA / 装备经济 / 复活 / 五杀", s(14), s(110), w-s(14), s(134), muted, dtLeft)
+			drawTextLine(memDC, "局末零延迟精准拉取全员英雄伤害与三禁海克斯", s(14), s(136), w-s(14), s(160), gold, dtLeft)
+		}
 		drawTextLine(memDC, "提示：请将游戏画面设为「无边框窗口」以便置顶显示", s(14), s(168), w-s(14), s(192), emerald, dtLeft)
 	}
 

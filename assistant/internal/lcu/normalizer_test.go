@@ -192,8 +192,12 @@ func TestTencentHN10Queue2400And2450ExcludeArena1700AndGameClientEogAnd64BitIDs(
 	if !IsAramOrHextechGame(map[string]any{"queueType": "ARAM_UNRANKED_5x5"}) {
 		t.Fatal("EOG queueType ARAM_UNRANKED_5x5 must be included")
 	}
-	if !IsAramOrHextechGame(map[string]any{"gameType": "CUSTOM_GAME", "gameMode": "CLASSIC"}) {
-		t.Fatal("10p custom EOG without mapId must be included")
+	// Custom rooms count only on Howling Abyss: a custom 5v5 on Summoner's Rift is another mode
+	if IsAramOrHextechGame(map[string]any{"gameType": "CUSTOM_GAME", "gameMode": "CLASSIC"}) {
+		t.Fatal("custom Summoner's Rift (CLASSIC) must NOT be counted")
+	}
+	if !IsAramOrHextechGame(map[string]any{"gameType": "CUSTOM_GAME", "gameMode": "ARAM"}) {
+		t.Fatal("custom Howling Abyss EOG without mapId must be counted")
 	}
 
 	// 2. Tencent HN10 q_2400 snapshot structure:

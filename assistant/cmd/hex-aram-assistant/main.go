@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"hex-aram-assistant/internal/cloud"
 	"hex-aram-assistant/internal/damage"
 	"hex-aram-assistant/internal/engine"
 	"hex-aram-assistant/internal/hud"
@@ -270,6 +271,67 @@ func buildHandler(ctx context.Context, eng *engine.Engine, actualPort int, cance
 	mux.HandleFunc("/api/status", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, eng.Snapshot())
 	})
+	// Server-sent change notifications: every click, lobby update or client status change wakes all
+	// open windows at once, so they never show a stale mode / grouping.
+	mux.HandleFunc("/api/events", func(w http.ResponseWriter, r *http.Request) {
+		flusher, ok := w.(http.Flusher)
+		if !ok {
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "streaming unsupported"})
+			return
+		}
+		ch, unsubscribe := eng.SubscribeUI()
+		defer unsubscribe()
+		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Accel-Buffering", "no")
+		w.WriteHeader(http.StatusOK)
+		send := func() bool {
+			_, err := fmt.Fprintf(w, "event: change\ndata: {\"rev\":%d,\"instance\":%q,\"statusSeq\":%d}\n\n",
+				eng.Damage().Rev(), eng.Damage().Instance(), eng.StatusSeq())
+			if err != nil {
+				return false
+			}
+			flusher.Flush()
+			return true
+		}
+		if _, err := fmt.Fprint(w, "retry: 1500\n\n"); err != nil {
+			return
+		}
+		if !send() {
+			return
+		}
+		keepAlive := time.NewTicker(20 * time.Second)
+		defer keepAlive.Stop()
+		for {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-ctx.Done():
+				return
+			case <-ch:
+				// Coalesce a burst (click → HUD → log) into one notification.
+				timer := time.NewTimer(30 * time.Millisecond)
+				select {
+				case <-timer.C:
+				case <-r.Context().Done():
+					timer.Stop()
+					return
+				}
+				select {
+				case <-ch:
+				default:
+				}
+				if !send() {
+					return
+				}
+			case <-keepAlive.C:
+				if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
+					return
+				}
+				flusher.Flush()
+			}
+		}
+	})
 
 	// --- Authoritative Damage-Match Rules Engine APIs ---
 	mux.HandleFunc("/api/damage/state", func(w http.ResponseWriter, r *http.Request) {
@@ -448,13 +510,14 @@ func buildHandler(ctx context.Context, eng *engine.Engine, actualPort int, cance
 			RatioA            int    `json:"ratioA"`
 			RatioB            int    `json:"ratioB"`
 			UsePersonalFactor bool   `json:"usePersonalFactor"`
+			SingleRound       bool   `json:"singleRound"`
 			Note              string `json:"note"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无效的请求体"})
 			return
 		}
-		if _, err := eng.Damage().AddHook(body.PlayerAID, body.PlayerBID, body.RatioA, body.RatioB, body.UsePersonalFactor, body.Note); err != nil {
+		if _, err := eng.Damage().AddHookWithOptions(body.PlayerAID, body.PlayerBID, body.RatioA, body.RatioB, body.UsePersonalFactor, body.SingleRound, body.Note); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 			return
 		}
@@ -472,6 +535,7 @@ func buildHandler(ctx context.Context, eng *engine.Engine, actualPort int, cance
 			RatioA            int     `json:"ratioA"`
 			RatioB            int     `json:"ratioB"`
 			UsePersonalFactor *bool   `json:"usePersonalFactor"`
+			SingleRound       *bool   `json:"singleRound"`
 			Active            *bool   `json:"active"`
 			Note              *string `json:"note"`
 		}
@@ -479,7 +543,7 @@ func buildHandler(ctx context.Context, eng *engine.Engine, actualPort int, cance
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无效的请求体"})
 			return
 		}
-		if _, err := eng.Damage().UpdateHook(body.HookID, body.PlayerAID, body.PlayerBID, body.RatioA, body.RatioB, body.UsePersonalFactor, body.Active, body.Note); err != nil {
+		if _, err := eng.Damage().UpdateHookWithOptions(body.HookID, body.PlayerAID, body.PlayerBID, body.RatioA, body.RatioB, body.UsePersonalFactor, body.SingleRound, body.Active, body.Note); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 			return
 		}
@@ -554,15 +618,55 @@ func buildHandler(ctx context.Context, eng *engine.Engine, actualPort int, cance
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
 			return
 		}
-		var body damage.ManualSettleInput
+		var body struct {
+			damage.ManualSettleInput
+			Mode damage.Mode `json:"mode,omitempty"`
+		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&body); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无效的请求体"})
 			return
 		}
-		if _, err := eng.Damage().SettleManual(body); err != nil {
+		if body.Mode != "" && body.Mode != eng.Damage().Mode() {
+			if err := eng.Damage().SetMode(body.Mode); err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+				return
+			}
+		}
+		if _, err := eng.Damage().SettleManual(body.ManualSettleInput); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 			return
 		}
+		eng.RefreshHUD()
+		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
+	})
+	mux.HandleFunc("/api/damage/round/recompute", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		var body struct {
+			RoundID          string      `json:"roundId"`
+			Mode             damage.Mode `json:"mode"`
+			SyncLiveMode     *bool       `json:"syncLiveMode"`
+			SyncCurrentHooks bool        `json:"syncCurrentHooks"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无效的请求体"})
+			return
+		}
+		targetMode := body.Mode
+		if targetMode == "" {
+			targetMode = eng.Damage().Mode()
+		}
+		syncLive := true
+		if body.SyncLiveMode != nil {
+			syncLive = *body.SyncLiveMode
+		}
+		if _, err := eng.Damage().RecomputeRound(body.RoundID, targetMode, syncLive, body.SyncCurrentHooks); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		eng.RefreshHUD()
 		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
 	})
 	mux.HandleFunc("/api/damage/select-round", func(w http.ResponseWriter, r *http.Request) {
@@ -775,14 +879,42 @@ func buildHandler(ctx context.Context, eng *engine.Engine, actualPort int, cance
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 	})
+	mux.HandleFunc("/api/recent-matches", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		rCtx, rCancel := context.WithTimeout(ctx, 10*time.Second)
+		defer rCancel()
+		res, err := eng.ListRecentMatches(rCtx)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, res)
+	})
 	mux.HandleFunc("/api/pull-latest", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
 			return
 		}
+		var body struct {
+			GameID string `json:"gameId"`
+		}
+		if r.Body != nil {
+			_ = json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body)
+		}
 		rCtx, rCancel := context.WithTimeout(ctx, 12*time.Second)
 		defer rCancel()
-		ing, err := eng.PullLatestMatch(rCtx)
+		var (
+			ing *cloud.MatchIngestPayload
+			err error
+		)
+		if strings.TrimSpace(body.GameID) != "" {
+			ing, err = eng.PullMatchByID(rCtx, body.GameID)
+		} else {
+			ing, err = eng.PullLatestMatch(rCtx)
+		}
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 			return
@@ -857,6 +989,7 @@ func main() {
 		flagRelaunch     = flag.Bool("relaunch", false, "Internal flag: skip single-instance handoff when relaunching elevated")
 		flagRegProto     = flag.Bool("register-protocol", false, "Register hexaram:// protocol in HKCU and exit")
 		flagPort         = flag.Int("port", 24680, "Preferred local control panel loopback port")
+		flagDataDir      = flag.String("data-dir", "", "Advanced: keep settings and tonight's session in this folder instead of %LOCALAPPDATA%\\HexAramAssistant")
 		flagVersion      = flag.Bool("version", false, "Print version and exit")
 	)
 	flag.Parse()
@@ -941,9 +1074,12 @@ func main() {
 	}
 
 	// Silently register hexaram:// URI protocol under HKCU on Windows startup
+	// (not for --headless runs, which must leave no trace on the system).
 	protoOK := false
-	if err := registry.RegisterHexAramProtocol(""); err == nil {
-		protoOK = true
+	if !*flagHeadless {
+		if err := registry.RegisterHexAramProtocol(""); err == nil {
+			protoOK = true
+		}
 	}
 
 	hudCtrl := hud.NewController()
@@ -954,6 +1090,7 @@ func main() {
 
 	eng := engine.New(engine.Options{
 		HUDController: hudCtrl,
+		ConfigDir:     strings.TrimSpace(*flagDataDir),
 		InitialServer: initServer,
 		InitialRoom:   initRoom,
 		InitialPin:    initPin,
@@ -1036,6 +1173,7 @@ func main() {
 	case <-ctx.Done():
 	}
 
+	cancel() // ends open /api/events streams so Shutdown does not wait on them
 	shutCtx, shutCancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer shutCancel()
 	_ = srv.Shutdown(shutCtx)

@@ -37,6 +37,8 @@ type LobbySnapshot struct {
 	Members  []LobbyMember `json:"members"`
 	IsCustom bool          `json:"isCustom"`
 	QueueID  int           `json:"queueId"`
+	GameMode string        `json:"gameMode,omitempty"` // ARAM / KIWI / CLASSIC / TFT ... (gameConfig.gameMode)
+	MapID    int           `json:"mapId,omitempty"`
 }
 
 func extractMemberMap(m map[string]any, teamID int) LobbyMember {
@@ -90,6 +92,8 @@ func ExtractLobbySnapshot(lobby map[string]any) *LobbySnapshot {
 	gc := asMap(lobby["gameConfig"])
 	queueID := safeInt(gc["queueId"])
 	isCustom := asBool(gc["isCustom"])
+	gameMode := strings.TrimSpace(asString(gc["gameMode"]))
+	mapID := safeInt(gc["mapId"])
 
 	// Index lobby.members by PUUID / SummonerID so customTeam entries inherit leader & icons
 	memberByPUUID := make(map[string]LobbyMember)
@@ -176,6 +180,8 @@ func ExtractLobbySnapshot(lobby map[string]any) *LobbySnapshot {
 				Members:  combined,
 				IsCustom: true,
 				QueueID:  queueID,
+				GameMode: gameMode,
+				MapID:    mapID,
 			}
 		}
 	}
@@ -187,6 +193,8 @@ func ExtractLobbySnapshot(lobby map[string]any) *LobbySnapshot {
 		Members:  standardMembers,
 		IsCustom: isCustom,
 		QueueID:  queueID,
+		GameMode: gameMode,
+		MapID:    mapID,
 	}
 }
 

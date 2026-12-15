@@ -20,6 +20,7 @@ import {
 import {
   DownloadArtifactInfo,
   LiveTelemetryPayload,
+  AssistantSetupPayload,
   LobbyStats,
   LobbyTableSummary,
   MatchIngestPayload,
@@ -221,6 +222,8 @@ export function useLiveRoomSync({
   const [participants, setParticipants] = useState<SyncParticipant[]>([]);
   const [pendingIngests, setPendingIngests] = useState<MatchIngestPayload[]>([]);
   const [liveTelemetry, setLiveTelemetry] = useState<LiveTelemetryPayload | null>(null);
+  // Mode / groups the host currently picked in the desktop assistant (EXE), mirrored live.
+  const [assistantSetup, setAssistantSetup] = useState<AssistantSetupPayload | null>(null);
   const [downloadArtifacts, setDownloadArtifacts] = useState<DownloadArtifactInfo[]>([]);
   const [conflict, setConflict] = useState<SyncConflictInfo | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
@@ -376,6 +379,7 @@ export function useLiveRoomSync({
     setParticipants([]);
     setPendingIngests([]);
     setLiveTelemetry(null);
+    setAssistantSetup(null);
     setConflict(null);
     setErrorMessage(null);
     syncBrowserUrlWithSession(null);
@@ -431,6 +435,7 @@ export function useLiveRoomSync({
           setParticipants(snap.participants || []);
           setPendingIngests(snap.pendingIngests || []);
           setLiveTelemetry(snap.liveTelemetry ?? null);
+          setAssistantSetup(snap.assistantSetup?.active ? snap.assistantSetup : null);
           setLastSyncedAt(snap.updatedAt);
 
           const isInitialSnapshot = !hasReceivedInitialSnapshotRef.current;
@@ -601,6 +606,17 @@ export function useLiveRoomSync({
         }
       });
 
+      es.addEventListener('assistant_setup', (ev) => {
+        try {
+          const data = JSON.parse((ev as MessageEvent).data) as {
+            setup: AssistantSetupPayload | null;
+          };
+          setAssistantSetup(data.setup && data.setup.active ? data.setup : null);
+        } catch {
+          // ignore
+        }
+      });
+
       es.addEventListener('match_ingested', (ev) => {
         try {
           const data = JSON.parse((ev as MessageEvent).data) as {
@@ -728,6 +744,7 @@ export function useLiveRoomSync({
       setParticipants(res.snapshot.participants);
       setPendingIngests(res.snapshot.pendingIngests);
       setLiveTelemetry(res.snapshot.liveTelemetry ?? null);
+      setAssistantSetup(res.snapshot.assistantSetup?.active ? res.snapshot.assistantSetup : null);
       setLastSyncedAt(res.snapshot.updatedAt);
       setConflict(null);
       setErrorMessage(null);
@@ -837,6 +854,7 @@ export function useLiveRoomSync({
       setParticipants(res.snapshot.participants);
       setPendingIngests(res.snapshot.pendingIngests);
       setLiveTelemetry(res.snapshot.liveTelemetry ?? null);
+      setAssistantSetup(res.snapshot.assistantSetup?.active ? res.snapshot.assistantSetup : null);
       setLastSyncedAt(res.snapshot.updatedAt);
       setConflict(null);
       setErrorMessage(null);
@@ -1319,6 +1337,7 @@ export function useLiveRoomSync({
         setParticipants(res.snapshot.participants);
         setPendingIngests(res.snapshot.pendingIngests);
         setLiveTelemetry(res.snapshot.liveTelemetry ?? null);
+        setAssistantSetup(res.snapshot.assistantSetup?.active ? res.snapshot.assistantSetup : null);
         setLastSyncedAt(res.snapshot.updatedAt);
 
         const incomingJson = JSON.stringify(res.snapshot.room);
@@ -1400,6 +1419,21 @@ export function useLiveRoomSync({
     return () => clearTimeout(timer);
   }, [liveTelemetry]);
 
+  // Hide the assistant's setup if it stops re-sending it (assistant closed); it re-sends every 45s.
+  useEffect(() => {
+    if (!assistantSetup) return;
+    const parsedTs = Date.parse(assistantSetup.updatedAt || '');
+    const remainingMs = Number.isFinite(parsedTs)
+      ? Math.max(10_000, 5 * 60_000 - (Date.now() - parsedTs))
+      : 5 * 60_000;
+    const timer = setTimeout(() => {
+      setAssistantSetup((cur) =>
+        cur && cur.updatedAt === assistantSetup.updatedAt ? null : cur
+      );
+    }, remainingMs);
+    return () => clearTimeout(timer);
+  }, [assistantSetup]);
+
   // Cleanup SSE on unmount
   useEffect(() => {
     return () => {
@@ -1441,6 +1475,7 @@ export function useLiveRoomSync({
     participants,
     pendingIngests,
     liveTelemetry,
+    assistantSetup,
     downloadArtifacts,
     conflict,
     lastSyncedAt,

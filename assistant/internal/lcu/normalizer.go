@@ -22,11 +22,14 @@ var BannedHextechAugments = map[int]struct {
 	2032: {APIName: "FishBait", CNName: "鲨鱼诱饵", Tier: "金色"},
 }
 
-// ARAMQueueIDs matches Howling Abyss / ARAM / Hextech ARAM (Mayhem/KIWI) queues.
-// Explicitly excludes Arena (queueId 1700 / CHERRY).
+// ARAMQueueIDs lists the counted ARAM / Hextech ARAM queues (checked against the client's queue table);
+// it is only consulted when a payload carries no gameMode. Bots / 1v1 are in notCountedAramQueues.
 var ARAMQueueIDs = map[int]bool{
-	450:  true,
-	930:  true,
+	450:  true, // 极地大乱斗
+	720:  true, // 极地大乱斗 冠军杯赛
+	721:  true, // 极地大乱斗 冠军杯赛
+	4450: true, // 极地大乱斗 (新地图版)
+	4451: true, // 极地大乱斗 (新地图版)
 	2400: true, // 海克斯大乱斗 (KIWI)
 	2401: true,
 	2410: true, // 海克斯大乱斗 巅峰赛
@@ -356,69 +359,128 @@ func countPayloadPlayers(game map[string]any) int {
 	return total
 }
 
-// IsHextechQueueOrMode reports whether an LCU game/EOG payload belongs to Hextech ARAM (KIWI / 2400 / 2450).
-func IsHextechQueueOrMode(game map[string]any) bool {
-	game = UnwrapEogPayload(game)
-	if game == nil {
-		return false
-	}
-	queueID := safeInt(game["queueId"])
-	if queueID == 2400 || queueID == 2401 || queueID == 2410 || queueID == 2450 || queueID == 3240 || queueID == 3270 || queueID == 3280 {
-		return true
-	}
-	mode := strings.ToUpper(asString(game["gameMode"]))
-	if mode == "KIWI" || strings.Contains(mode, "KIWI") {
-		return true
-	}
-	qt := strings.ToUpper(asString(game["queueType"]))
-	if strings.Contains(qt, "KIWI") || strings.Contains(qt, "MAYHEM") {
-		return true
-	}
-	return false
+// GameVerdict says whether a game counts for the damage ledger, and what to call it.
+type GameVerdict struct {
+	Counted bool   // 极地大乱斗 / 海克斯大乱斗 PvP (incl. Howling Abyss custom rooms)
+	Hextech bool   // 海克斯大乱斗 (gameMode KIWI / KIWI_*)
+	Known   bool   // the payload says which mode it is (false = cannot tell yet)
+	Label   string // 极地大乱斗 / 海克斯大乱斗 / 召唤师峡谷 / 斗魂竞技场 / 极地大乱斗人机 ...
 }
 
-// IsAramOrHextechGame checks whether an LCU game summary/EOG payload belongs to ARAM,
-// Hextech ARAM (Mayhem 2400/2450/KIWI), or a 10-player custom match.
-// Explicitly excludes Arena (1700 / CHERRY).
-func IsAramOrHextechGame(game map[string]any) bool {
+// notCountedAramQueues are Howling Abyss queues that are not a real 5v5 PvP ARAM
+// (taken from the client's own queue table).
+var notCountedAramQueues = map[int]string{
+	452:  "极地大乱斗 1v1",
+	860:  "极地大乱斗人机",
+	861:  "极地大乱斗人机",
+	4452: "极地大乱斗人机",
+}
+
+var otherModeLabels = map[string]string{
+	"CLASSIC":      "召唤师峡谷",
+	"SWIFTPLAY":    "召唤师峡谷",
+	"CHERRY":       "斗魂竞技场",
+	"URF":          "无限火力",
+	"ONEFORALL":    "克隆大作战",
+	"NEXUSBLITZ":   "极限闪击",
+	"ULTBOOK":      "终极魔典",
+	"STRAWBERRY":   "无尽狂潮",
+	"PRACTICETOOL": "训练模式",
+	"TFT":          "云顶之弈",
+	"KINGPORO":     "魄罗王",
+}
+
+// IsAramFamilyMode reports whether a client gameMode is normal ARAM or Hextech ARAM.
+func IsAramFamilyMode(mode string) bool {
+	m := strings.ToUpper(strings.TrimSpace(mode))
+	return m == "ARAM" || m == "KIWI" || strings.HasPrefix(m, "KIWI_")
+}
+
+func isHextechModeName(m string) bool {
+	return m == "KIWI" || strings.HasPrefix(m, "KIWI_")
+}
+
+func otherModeLabel(m string) string {
+	if label, ok := otherModeLabels[m]; ok {
+		return label
+	}
+	if strings.HasPrefix(m, "TUTORIAL") {
+		return "新手教程"
+	}
+	if strings.Contains(m, "URF") {
+		return "无限火力"
+	}
+	return "其他模式（" + m + "）"
+}
+
+// ClassifyGameMode judges a game from its gameMode (and map when the mode is missing),
+// e.g. for the in-game live data or a lobby.
+func ClassifyGameMode(mode string, mapID int) GameVerdict {
+	m := strings.ToUpper(strings.TrimSpace(mode))
+	switch {
+	case isHextechModeName(m):
+		return GameVerdict{Counted: true, Hextech: true, Known: true, Label: "海克斯大乱斗"}
+	case m == "ARAM":
+		return GameVerdict{Counted: true, Known: true, Label: "极地大乱斗"}
+	case m != "":
+		return GameVerdict{Known: true, Label: otherModeLabel(m)}
+	case mapID == 12:
+		return GameVerdict{Counted: true, Known: true, Label: "极地大乱斗"}
+	case mapID > 0:
+		return GameVerdict{Known: true, Label: "其他模式"}
+	}
+	return GameVerdict{}
+}
+
+// ClassifyGame judges an LCU match-history game, match summary or end-of-game payload.
+// Only 极地大乱斗 and 海克斯大乱斗 (matchmade, ranked or Howling Abyss custom) count;
+// Summoner's Rift (incl. custom 5v5), Arena, URF, bots, ARAM 1v1 and every other mode do not.
+func ClassifyGame(game map[string]any) GameVerdict {
 	game = UnwrapEogPayload(game)
 	if game == nil {
-		return false
+		return GameVerdict{}
 	}
-	mode := strings.ToUpper(asString(game["gameMode"]))
-	if strings.Contains(mode, "CHERRY") || strings.Contains(mode, "PRACTICETOOL") || strings.Contains(mode, "TUTORIAL") {
-		return false
-	}
+	mode := strings.ToUpper(strings.TrimSpace(asString(game["gameMode"])))
 	queueID := safeInt(game["queueId"])
-	if queueID == 1700 {
-		return false
-	}
 	mapID := safeInt(game["mapId"])
-	if mapID == 12 {
-		return true
+	queueType := strings.ToUpper(strings.TrimSpace(asString(game["queueType"])))
+
+	if label, ok := notCountedAramQueues[queueID]; ok {
+		return GameVerdict{Known: true, Label: label}
 	}
-	if ARAMQueueIDs[queueID] {
-		return true
+	if strings.Contains(queueType, "BOT") {
+		return GameVerdict{Known: true, Label: "极地大乱斗人机"}
 	}
-	for _, tok := range []string{"ARAM", "KIWI", "HOWLING"} {
-		if strings.Contains(mode, tok) {
-			return true
-		}
+	if strings.Contains(queueType, "1X1") {
+		return GameVerdict{Known: true, Label: "极地大乱斗 1v1"}
 	}
-	queueType := strings.ToUpper(asString(game["queueType"]))
-	for _, tok := range []string{"ARAM", "KIWI", "HOWLING", "MAYHEM"} {
-		if strings.Contains(queueType, tok) {
-			return true
-		}
+	if mode != "" {
+		return ClassifyGameMode(mode, mapID)
 	}
-	gameType := strings.ToUpper(asString(game["gameType"]))
-	if gameType == "CUSTOM_GAME" || queueType == "CUSTOM_GAME" {
-		// Allow 10p custom games (and Howling Abyss / mapless EOG custom games)
-		if mapID == 0 || mapID == 12 || countPayloadPlayers(game) >= 6 {
-			return true
-		}
+	// No gameMode in the payload: trust only unambiguous queue information.
+	switch {
+	case queueID == 2400 || queueID == 2401 || queueID == 2410 || queueID == 2450 ||
+		queueID == 3240 || queueID == 3270 || queueID == 3280 ||
+		strings.HasPrefix(queueType, "KIWI") || strings.Contains(queueType, "MAYHEM"):
+		return GameVerdict{Counted: true, Hextech: true, Known: true, Label: "海克斯大乱斗"}
+	case ARAMQueueIDs[queueID] || strings.HasPrefix(queueType, "ARAM"):
+		return GameVerdict{Counted: true, Known: true, Label: "极地大乱斗"}
+	case queueID > 0:
+		return GameVerdict{Known: true, Label: "其他模式"}
 	}
-	return false
+	return ClassifyGameMode("", mapID)
+}
+
+// IsHextechQueueOrMode reports whether an LCU game/EOG payload is a counted Hextech ARAM game.
+func IsHextechQueueOrMode(game map[string]any) bool {
+	v := ClassifyGame(game)
+	return v.Counted && v.Hextech
+}
+
+// IsAramOrHextechGame reports whether an LCU game/EOG payload counts for the damage ledger
+// (see ClassifyGame for exactly which modes).
+func IsAramOrHextechGame(game map[string]any) bool {
+	return ClassifyGame(game).Counted
 }
 
 func detectBannedAugments(summonerName, puuid string, augmentIDs []int) []cloud.BannedAugmentHit {

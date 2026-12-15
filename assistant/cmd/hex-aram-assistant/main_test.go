@@ -1,13 +1,16 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"hex-aram-assistant/internal/damage"
 	"hex-aram-assistant/internal/engine"
@@ -235,5 +238,118 @@ func TestDamagePlayerAndSideHookHTTPAPIs(t *testing.T) {
 	rec, snap = post("/api/damage/player/remove", fmt.Sprintf(`{"playerId":%q}`, addedID))
 	if rec.Code != http.StatusOK || len(snap.Players) != 5 {
 		t.Fatalf("remove player failed: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+// A click in one window must reach every other open window (and the standalone HUD) at once.
+func TestEventsStreamPushesEveryClickToAllWindows(t *testing.T) {
+	eng := engine.New(engine.Options{ConfigDir: t.TempDir()})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	srv := httptest.NewUnstartedServer(nil)
+	port := srv.Listener.Addr().(*net.TCPAddr).Port
+	srv.Config.Handler = buildHandler(ctx, eng, port, cancel)
+	srv.Start()
+	defer srv.Close()
+
+	resp, err := http.Get(srv.URL + "/api/events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/event-stream") {
+		t.Fatalf("unexpected content type %q", ct)
+	}
+	reader := bufio.NewReader(resp.Body)
+	type change struct {
+		Rev      uint64 `json:"rev"`
+		Instance string `json:"instance"`
+	}
+	nextChange := func() change {
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			line, err := reader.ReadString('\n')
+			if err != nil {
+				t.Fatalf("stream ended: %v", err)
+			}
+			if strings.HasPrefix(line, "data: ") {
+				var c change
+				if err := json.Unmarshal([]byte(strings.TrimSpace(strings.TrimPrefix(line, "data: "))), &c); err != nil {
+					t.Fatalf("bad event %q: %v", line, err)
+				}
+				return c
+			}
+		}
+		t.Fatal("no change event received")
+		return change{}
+	}
+
+	first := nextChange()
+	if first.Instance == "" {
+		t.Fatal("first event must carry the engine instance")
+	}
+
+	post, err := http.Post(srv.URL+"/api/damage/mode", "application/json", strings.NewReader(`{"mode":"2+2"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snap damage.StateSnapshot
+	_ = json.NewDecoder(post.Body).Decode(&snap)
+	post.Body.Close()
+	if snap.Mode != damage.Mode22 || snap.Rev <= first.Rev {
+		t.Fatalf("mode click response mode=%s rev=%d (before %d)", snap.Mode, snap.Rev, first.Rev)
+	}
+
+	for {
+		c := nextChange()
+		if c.Rev >= snap.Rev {
+			if c.Instance != first.Instance {
+				t.Fatalf("instance changed mid-run: %q vs %q", c.Instance, first.Instance)
+			}
+			break
+		}
+	}
+}
+
+func TestRoundRecomputeAndSingleRoundPackageHookHTTPAPI(t *testing.T) {
+	eng := engine.New(engine.Options{ConfigDir: t.TempDir()})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	handler := buildHandler(ctx, eng, 24680, cancel)
+
+	post := func(path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+		req.Host = "127.0.0.1:24680"
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 1. Add a single-round package hook ("单局挂包") via HTTP API
+	rec := post("/api/damage/hook/add", `{"playerAId":"slot_1","playerBId":"slot_2","ratioA":100,"ratioB":150,"singleRound":true,"note":"本局挂包"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("hook/add singleRound failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var snap damage.StateSnapshot
+	_ = json.Unmarshal(rec.Body.Bytes(), &snap)
+	if len(snap.Hooks) != 1 || !snap.Hooks[0].SingleRound {
+		t.Fatalf("expected SingleRound=true hook, got %+v", snap.Hooks)
+	}
+
+	// 2. Manual settle under mode=2+2+1 -> recompute into mode=solo via HTTP API
+	rec = post("/api/damage/settle", `{"mode":"2+2+1","players":[{"playerId":"slot_1","rawDamage":50000},{"playerId":"slot_2","rawDamage":30000},{"playerId":"slot_3","rawDamage":20000},{"playerId":"slot_4","rawDamage":15000},{"playerId":"slot_5","rawDamage":35000}]}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("settle failed: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = post("/api/damage/round/recompute", `{"mode":"solo","syncLiveMode":true}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("round/recompute failed: %d %s", rec.Code, rec.Body.String())
+	}
+	snap = damage.StateSnapshot{}
+	_ = json.Unmarshal(rec.Body.Bytes(), &snap)
+	if snap.Mode != damage.ModeSolo || snap.ActiveRound == nil || snap.ActiveRound.Mode != damage.ModeSolo || snap.ActiveRound.SoloRanking[0].Player.PlayerID != "slot_1" {
+		t.Fatalf("recompute into solo failed: mode=%s round=%+v", snap.Mode, snap.ActiveRound)
 	}
 }

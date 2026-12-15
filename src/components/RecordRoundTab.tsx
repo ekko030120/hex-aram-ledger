@@ -62,15 +62,28 @@ import {
   VARIANT_TAG_PRESETS,
   VoidScope,
 } from '../engine/types';
-import { applyMappedRowsToRoundStats } from '../ocr/scoreboardParser';
+import {
+  applyMappedRowsToRoundStats,
+  loadSavedSummonerBindings,
+} from '../ocr/scoreboardParser';
 import { hasActiveHookForPair } from '../store/ledgerHelpers';
 import { MappedPlayerImportRow } from '../ocr/types';
 import {
+  AssistantSetupPayload,
   DownloadArtifactInfo,
   LiveTelemetryPayload,
   MatchIngestPayload,
 } from '../sync/types';
+import {
+  ASSISTANT_MODE_LABELS,
+  alignStatsWithAssistantSetup,
+  assistantMetric,
+  assistantModeToMainMode,
+  assistantSetupSignature,
+  isPristineDraftStats,
+} from '../sync/assistantSetup';
 import { AmountBadge } from './AmountBadge';
+import { AssistantSetupStrip } from './AssistantSetupStrip';
 import { AutoEntryModal, AutoEntryTab } from './AutoEntryModal';
 
 interface RecordRoundTabProps {
@@ -98,6 +111,8 @@ interface RecordRoundTabProps {
   onDeleteHook?: (hookId: string) => void;
   pendingIngests?: MatchIngestPayload[];
   liveTelemetry?: LiveTelemetryPayload | null;
+  /** Mode / groups the host currently picked in the desktop assistant (EXE). */
+  assistantSetup?: AssistantSetupPayload | null;
   downloadArtifacts?: DownloadArtifactInfo[];
   onDismissIngest?: (ingestId: string) => void;
   onSaveRulesAsRoomDefault?: (
@@ -186,6 +201,37 @@ function normalizeEscortPrinces(stats: RoundPlayerStats[]): RoundPlayerStats[] {
   }));
 }
 
+/**
+ * Re-arranges a draft to the desktop assistant's current setup: same main mode, damage × personal
+ * factor scoring, and the same groups for every table player that can be matched by name.
+ */
+function applyAssistantSetupToRoundInput(
+  prev: RoundInput,
+  setup: AssistantSetupPayload,
+  roomPlayers: Room['players'],
+  bindings: Record<string, string>
+): { draft: RoundInput; matchedCount: number; unmatchedNames: string[] } {
+  const nextMode = assistantModeToMainMode(setup.mode, prev.ruleSnapshot.main.mode);
+  const hasFactors = setup.players.some(
+    (p) => !p.excluded && p.factorPct > 0 && p.factorPct !== 100
+  );
+  const aligned = alignStatsWithAssistantSetup(prev.playerStats, setup, roomPlayers, bindings);
+  const nextRules: RuleSnapshot = {
+    ...prev.ruleSnapshot,
+    main: { ...prev.ruleSnapshot.main, mode: nextMode },
+    metric: assistantMetric(prev.ruleSnapshot.metric, hasFactors),
+  };
+  let nextStats = aligned.playerStats;
+  if (nextMode === 'custom_10p' && nextRules.main.custom10pVariant === 'escort_prince') {
+    nextStats = normalizeEscortPrinces(nextStats);
+  }
+  return {
+    draft: { ...prev, ruleSnapshot: nextRules, playerStats: nextStats },
+    matchedCount: aligned.matchedCount,
+    unmatchedNames: aligned.unmatchedNames,
+  };
+}
+
 function generateDraftId(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
 }
@@ -260,6 +306,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
   onDeleteHook,
   pendingIngests = [],
   liveTelemetry = null,
+  assistantSetup = null,
   downloadArtifacts = [],
   onDismissIngest,
   onSaveRulesAsRoomDefault,
@@ -371,6 +418,51 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
     new Set(pendingIngests.map((i) => i.id))
   );
   const [importFeedback, setImportFeedback] = useState<string | null>(null);
+  const [assistantAlignNote, setAssistantAlignNote] = useState<string | null>(null);
+  const [zeroSaveArmed, setZeroSaveArmed] = useState(false);
+
+  // Follow the desktop assistant: when the host switches 2+2+1 / 2+2 / 个人赛 / 十人 or redraws
+  // groups, re-arrange a still-empty draft the same way (never touches typed numbers).
+  const lastAutoAlignSigRef = useRef<string>('');
+  useEffect(() => {
+    if (!assistantSetup || isReadOnlyView || editingRound) return;
+    const sig = assistantSetupSignature(assistantSetup);
+    if (!sig || sig === lastAutoAlignSigRef.current) return;
+    const pristine = isPristineDraftStats(draft.playerStats);
+    const timer = setTimeout(() => {
+      lastAutoAlignSigRef.current = sig;
+      const label = ASSISTANT_MODE_LABELS[assistantSetup.mode];
+      if (!pristine) {
+        setAssistantAlignNote(
+          `电脑助手已改为「${label}」；本局已经填了数据，没有自动调整，需要时点右侧按钮`
+        );
+        return;
+      }
+      const bindings = loadSavedSummonerBindings();
+      setDraft((prev) =>
+        applyAssistantSetupToRoundInput(prev, assistantSetup, room.players, bindings).draft
+      );
+      setAssistantAlignNote(`已自动跟随电脑助手的「${label}」模式和分组`);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [assistantSetup, draft.playerStats, editingRound, isReadOnlyView, room.players]);
+
+  const handleAlignWithAssistant = () => {
+    if (!assistantSetup || isReadOnlyView) return;
+    const res = applyAssistantSetupToRoundInput(
+      draft,
+      assistantSetup,
+      room.players,
+      loadSavedSummonerBindings()
+    );
+    setDraft(res.draft);
+    const label = ASSISTANT_MODE_LABELS[assistantSetup.mode];
+    setAssistantAlignNote(
+      res.unmatchedNames.length > 0
+        ? `已切到「${label}」并排好 ${res.matchedCount} 人；${res.unmatchedNames.join('、')} 在网页桌上没找到同名座位，赛后导入时会再按助手分组确认`
+        : `已按电脑助手的「${label}」模式和分组排好本局`
+    );
+  };
 
   const handleToggleAutoOpenOnIngest = (next: boolean) => {
     setAutoOpenOnIngest(next);
@@ -959,6 +1051,19 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
     consumedIngestId?: string;
   }) => {
     if (isReadOnlyView) return;
+    // A game pushed by the desktop assistant carries the mode and groups the host settled it with:
+    // record it on the web the same way (2+2+1 / 2+2 → 212, 十人 → 10人内战, damage × 个人系数).
+    const sourceIngest = payload.consumedIngestId
+      ? pendingIngests.find((i) => i.id === payload.consumedIngestId) ??
+        (autoEntryIngest?.id === payload.consumedIngestId ? autoEntryIngest : null)
+      : null;
+    const assistantMode = sourceIngest?.assistantMode;
+    const targetMode = assistantMode
+      ? assistantModeToMainMode(assistantMode, rules.main.mode)
+      : rules.main.mode;
+    const hasAssistantFactors = payload.mappings.some(
+      (m) => m.targetPlayerId && m.assistantFactorPct && m.assistantFactorPct !== 100
+    );
     const applied = applyMappedRowsToRoundStats(
       draft.playerStats,
       payload.mappings,
@@ -967,35 +1072,60 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
         matchOutcome: payload.matchOutcome,
         defaultFineCents: rules.main.baseStakeCents,
         autoFlagBannedAugments: payload.autoFlagBannedAugments,
-        applyFloorTo212: rules.main.mode === 'mode_212',
+        applyFloorTo212: targetMode === 'mode_212',
+        useAssistantGroups: Boolean(assistantMode),
       }
     );
-    setDraft((prev) => ({
-      ...prev,
-      matchOutcome: applied.matchOutcome ?? prev.matchOutcome,
-      playerStats: applied.playerStats,
-      bonusFines:
-        applied.suggestedFines.length > 0
-          ? [...prev.bonusFines, ...applied.suggestedFines]
-          : prev.bonusFines,
-      variantTags:
-        applied.suggestedFines.length > 0 && !prev.variantTags.includes('禁炸局')
-          ? [...prev.variantTags, '禁炸局']
-          : prev.variantTags,
-    }));
+    setDraft((prev) => {
+      let nextRules = prev.ruleSnapshot;
+      let nextStats = applied.playerStats;
+      if (assistantMode) {
+        nextRules = {
+          ...prev.ruleSnapshot,
+          main: { ...prev.ruleSnapshot.main, mode: targetMode },
+          metric: assistantMetric(prev.ruleSnapshot.metric, hasAssistantFactors),
+        };
+        if (targetMode === 'custom_10p' && nextRules.main.custom10pVariant === 'escort_prince') {
+          nextStats = normalizeEscortPrinces(nextStats);
+        }
+      }
+      return {
+        ...prev,
+        ruleSnapshot: nextRules,
+        matchOutcome: applied.matchOutcome ?? prev.matchOutcome,
+        playerStats: nextStats,
+        bonusFines:
+          applied.suggestedFines.length > 0
+            ? [...prev.bonusFines, ...applied.suggestedFines]
+            : prev.bonusFines,
+        variantTags:
+          applied.suggestedFines.length > 0 && !prev.variantTags.includes('禁炸局')
+            ? [...prev.variantTags, '禁炸局']
+            : prev.variantTags,
+      };
+    });
     if (applied.suggestedFines.length > 0) {
       setOpenSidePanel('fines');
     }
     if (payload.consumedIngestId && onDismissIngest) {
       onDismissIngest(payload.consumedIngestId);
     }
+    const winnerNote =
+      assistantMode && sourceIngest?.winnerLabels && sourceIngest.winnerLabels.length > 0
+        ? `（助手判定胜出：${sourceIngest.winnerLabels.join(' / ')}）`
+        : '';
     setImportFeedback(
-      `已填入 ${applied.importedCount} 名队友战绩${
+      `${
+        assistantMode
+          ? `已按电脑助手的「${ASSISTANT_MODE_LABELS[assistantMode]}」模式和分组填入`
+          : '已填入'
+      } ${applied.importedCount} 名队友战绩${winnerNote}${
         applied.suggestedFines.length > 0
           ? `，检出 ${applied.suggestedFines.length} 条禁炸罚款`
           : ''
-      }，核对后点保存即可。`
+      } — 请核对下方数据后点底部「确认保存第 ${effectiveDraft.roundNumber} 局」正式记入总账。`
     );
+    setZeroSaveArmed(false);
   };
 
   const addAdHocHook = (is1v4: boolean) => {
@@ -1036,9 +1166,22 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
     }));
   };
 
+  const isLikelyEmptyRound =
+    !editingRound &&
+    rules.main.mode !== 'vote_culprit' &&
+    draft.voidScope === 'none' &&
+    !hasAnyTypedStats &&
+    draft.bonusFines.length === 0 &&
+    draft.sideBets.length === 0;
+
   const handleSave = () => {
     if (isReadOnlyView) return;
     if (!editingRound && effectiveDraft.playerStats.length < 2) return;
+    if (isLikelyEmptyRound && !zeroSaveArmed) {
+      setZeroSaveArmed(true);
+      return;
+    }
+    setZeroSaveArmed(false);
     const roundToSave: RoundInput = {
       ...effectiveDraft,
       ruleSnapshot: {
@@ -1054,6 +1197,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
     if (editingRound) {
       onCancelEdit();
     } else {
+      lastAutoAlignSigRef.current = '';
       const nextDraft = createFreshDraft({
         ...room,
         rounds: [...room.rounds, { ...roundToSave, result: preview }],
@@ -1225,6 +1369,17 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
             </form>
           )}
         </section>
+      )}
+
+      {/* Desktop assistant's current mode & groups (mirrored live from the EXE) */}
+      {assistantSetup && assistantSetup.active && !editingRound && (
+        <AssistantSetupStrip
+          setup={assistantSetup}
+          webMode={rules.main.mode}
+          canAlign={!isReadOnlyView}
+          alignNote={assistantAlignNote}
+          onAlign={handleAlignWithAssistant}
+        />
       )}
 
       {/* Live In-Game Telemetry Strip (shown only when desktop assistant streams active match data) */}
@@ -3193,15 +3348,17 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
               key: SidePanelKey;
               label: string;
               activeFlag: boolean;
+              alwaysVisible?: boolean;
             }> = [
               {
                 key: 'hooks',
-                label: `把挂/临挂${
+                label: `⚔️ 把挂 / 挂包${
                   activeHookList.length + draft.adhocHooks.length > 0
                     ? ` (${activeHookList.length + draft.adhocHooks.length})`
                     : ''
                 }`,
                 activeFlag: activeHookList.length > 0 || draft.adhocHooks.length > 0,
+                alwaysVisible: true,
               },
               {
                 key: 'niuniu',
@@ -3235,17 +3392,9 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
             ];
             const visibleSidePots = showAllSidePots
               ? sidePotDefs
-              : sidePotDefs.filter((sp) => sp.activeFlag || openSidePanel === sp.key);
+              : sidePotDefs.filter((sp) => sp.alwaysVisible || sp.activeFlag || openSidePanel === sp.key);
             return (
               <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                <button
-                  type="button"
-                  onClick={() => setShowAllSidePots((v) => !v)}
-                  className="px-2.5 py-1 rounded-lg btn-ghost text-zinc-300 hover:text-[#f2dfb0] inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <Plus className="w-3 h-3" aria-hidden="true" />
-                  {showAllSidePots ? '收起附加玩法' : '附加玩法'}
-                </button>
                 {visibleSidePots.map((sp) => (
                   <button
                     key={sp.key}
@@ -3255,15 +3404,25 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                     }
                     className={`px-2.5 py-1 rounded-lg border transition-colors cursor-pointer ${
                       openSidePanel === sp.key
-                        ? 'bg-[#d8b56c]/18 border-[#d8b56c]/45 text-[#f5e3b3]'
+                        ? 'bg-[#d8b56c]/18 border-[#d8b56c]/45 text-[#f5e3b3] font-semibold'
                         : sp.activeFlag
-                        ? 'bg-emerald-500/12 border-emerald-400/35 text-emerald-200'
+                        ? 'bg-emerald-500/12 border-emerald-400/35 text-emerald-200 font-medium'
+                        : sp.alwaysVisible
+                        ? 'bg-[#d8b56c]/10 border-[#d8b56c]/30 text-[#f2dfb0] hover:bg-[#d8b56c]/18 font-medium'
                         : 'surface-recessed text-zinc-400 hover:text-zinc-200'
                     }`}
                   >
                     {sp.label}
                   </button>
                 ))}
+                <button
+                  type="button"
+                  onClick={() => setShowAllSidePots((v) => !v)}
+                  className="px-2.5 py-1 rounded-lg btn-ghost text-zinc-300 hover:text-[#f2dfb0] inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" aria-hidden="true" />
+                  {showAllSidePots ? '收起附加玩法' : '附加玩法（牛牛/金花/罚款/外围）'}
+                </button>
               </div>
             );
           })()}
@@ -3276,7 +3435,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
             >
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="font-medium text-[#e8cb8a]">本局生效把挂（不限分组 · 支持几比几）</div>
+                  <div className="font-medium text-[#e8cb8a]">① 持续把挂（跨局每局自动结算 · 累计大比分 · 支持几比几）</div>
                   {!isReadOnlyView && onAddHook && draft.playerStats.length >= 2 && (
                     <button
                       type="button"
@@ -3588,7 +3747,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
 
               <div className="pt-2 border-t border-white/[0.08] space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-medium text-[#e8cb8a]">临时单局挂 / 1v4</span>
+                  <span className="font-medium text-[#e8cb8a]">② 单局挂包 / 临挂（只算本局 · 1v1 挂包或 1v4 围剿包）</span>
                   <div className="flex gap-1.5">
                     <button
                       type="button"
@@ -3597,7 +3756,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                       onClick={() => addAdHocHook(false)}
                       className="px-2.5 py-1 rounded-lg btn-ghost text-zinc-200 disabled:opacity-40 inline-flex items-center gap-1 cursor-pointer"
                     >
-                      <Plus className="w-3 h-3" aria-hidden="true" /> 临挂 1v1
+                      <Plus className="w-3 h-3" aria-hidden="true" /> 单局挂包 1v1
                     </button>
                     <button
                       type="button"
@@ -3606,7 +3765,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                       onClick={() => addAdHocHook(true)}
                       className="px-2.5 py-1 rounded-lg bg-[#d8b56c]/16 border border-[#d8b56c]/35 text-[#f2dfb0] disabled:opacity-40 inline-flex items-center gap-1 cursor-pointer"
                     >
-                      <Plus className="w-3 h-3" aria-hidden="true" /> 1v4 围剿
+                      <Plus className="w-3 h-3" aria-hidden="true" /> 1v4 围剿包
                     </button>
                   </div>
                 </div>
@@ -4527,6 +4686,24 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
             )}
           </div>
 
+          {zeroSaveArmed && isLikelyEmptyRound && (
+            <div
+              role="alert"
+              className="w-full px-3 py-2 rounded-xl bg-amber-500/12 border border-amber-400/40 text-amber-200 text-xs flex flex-wrap items-center justify-between gap-2"
+            >
+              <span>
+                当前全员伤害/数据均为 0：请先在上方填写伤害，或点顶部「桌面助手 / 截图导入」填入战绩；若确实要记录 0 分空局，请再点一次右侧确认。
+              </span>
+              <button
+                type="button"
+                onClick={() => setZeroSaveArmed(false)}
+                className="px-2 py-0.5 rounded btn-ghost text-zinc-200 text-[11px] cursor-pointer"
+              >
+                取消
+              </button>
+            </div>
+          )}
+
           <button
             type="button"
             disabled={isReadOnlyView || (!editingRound && !hasEnoughPlayers)}
@@ -4551,6 +4728,8 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
               ? '等待至少 2 人入座后保存'
               : editingRound
               ? '保存修改并重算总账'
+              : zeroSaveArmed && isLikelyEmptyRound
+              ? `仍要保存 0 分第 ${effectiveDraft.roundNumber} 局`
               : `确认保存第 ${effectiveDraft.roundNumber} 局`}
           </button>
         </div>

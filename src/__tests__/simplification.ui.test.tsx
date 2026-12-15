@@ -90,6 +90,8 @@ describe('Simplified UI & button-reliability regression suite', () => {
     );
     expect(htmlBlank).not.toContain('全员同分主盘作废');
     expect(htmlBlank).toContain('确认保存第 1 局');
+    // 把挂 / 挂包 entry must ALWAYS be visible on blank rounds without clicking 附加玩法 first
+    expect(htmlBlank).toContain('把挂 / 挂包');
 
     const htmlReadOnly = renderToStaticMarkup(
       <RecordRoundTab

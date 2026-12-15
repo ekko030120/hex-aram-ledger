@@ -45,7 +45,7 @@ BANNED_HEXTECH_AUGMENTS: Dict[int, Dict[str, str]] = {
     2032: {"apiName": "FishBait", "cnName": "鲨鱼诱饵", "tier": "金色"},
 }
 
-ARAM_QUEUE_IDS = {450, 930, 2400, 2401, 2410, 2450, 3200, 3210, 3220, 3230, 3240, 3270, 3280}
+ARAM_QUEUE_IDS = {450, 720, 721, 4450, 4451, 2400, 2401, 2410, 2450, 3200, 3210, 3220, 3230, 3240, 3270, 3280}
 HEXTECH_QUEUE_IDS = {2400, 2401, 2410, 2450, 3240, 3270, 3280}
 EMPTY_PUUID = "00000000-0000-0000-0000-000000000000"
 UX_LOG_HEAD_MAX_BYTES = 64 * 1024
@@ -868,36 +868,44 @@ def is_remake(payload: Dict[str, Any]) -> bool:
     return False
 
 
-def is_aram_or_hextech_game(game: Dict[str, Any]) -> bool:
+# Howling Abyss queues that are not a real 5v5 PvP ARAM (from the client's queue table).
+NOT_COUNTED_ARAM_QUEUES = {452: "极地大乱斗 1v1", 860: "极地大乱斗人机", 861: "极地大乱斗人机", 4452: "极地大乱斗人机"}
+
+
+def classify_game(game: Dict[str, Any]) -> Dict[str, Any]:
+    """Same rules as the desktop assistant: only 极地大乱斗 / 海克斯大乱斗 (matchmade, ranked or
+    Howling Abyss custom) count; Summoner's Rift (incl. custom 5v5), Arena, URF, bots, ARAM 1v1
+    and every other mode never do. Returns {"counted", "hextech", "known"}."""
     game = unwrap_eog_payload(game)
     if not game:
-        return False
-    game_mode = str(game.get("gameMode", "")).upper()
-    if any(tok in game_mode for tok in ("CHERRY", "PRACTICETOOL", "TUTORIAL")):
-        return False
+        return {"counted": False, "hextech": False, "known": False}
+    mode = str(game.get("gameMode", "") or "").strip().upper()
     queue_id = _safe_int(game.get("queueId", 0))
-    if queue_id == 1700:
-        return False
     map_id = _safe_int(game.get("mapId", 0))
+    queue_type = str(game.get("queueType", "") or "").strip().upper()
+
+    def verdict(counted: bool, hextech: bool = False, known: bool = True) -> Dict[str, Any]:
+        return {"counted": counted, "hextech": hextech, "known": known}
+
+    if queue_id in NOT_COUNTED_ARAM_QUEUES or "BOT" in queue_type or "1X1" in queue_type:
+        return verdict(False)
+    if mode:
+        if mode == "KIWI" or mode.startswith("KIWI_"):
+            return verdict(True, True)
+        return verdict(mode == "ARAM")
+    if queue_id in HEXTECH_QUEUE_IDS or queue_type.startswith("KIWI") or "MAYHEM" in queue_type:
+        return verdict(True, True)
+    if queue_id in ARAM_QUEUE_IDS or queue_type.startswith("ARAM"):
+        return verdict(True)
+    if queue_id > 0:
+        return verdict(False)
     if map_id == 12:
-        return True
-    if queue_id in ARAM_QUEUE_IDS:
-        return True
-    if any(token in game_mode for token in ("ARAM", "KIWI", "HOWLING")):
-        return True
-    queue_type = str(game.get("queueType", "")).upper()
-    if any(token in queue_type for token in ("ARAM", "KIWI", "HOWLING", "MAYHEM")):
-        return True
-    game_type = str(game.get("gameType", "")).upper()
-    if game_type == "CUSTOM_GAME" or queue_type == "CUSTOM_GAME":
-        total_players = sum(
-            len(t.get("players") or [])
-            for t in (game.get("teams") or [])
-            if isinstance(t, dict)
-        ) or len(game.get("participants") or [])
-        if map_id in (0, 12) or total_players >= 6:
-            return True
-    return False
+        return verdict(True)
+    return verdict(False, known=map_id > 0)
+
+
+def is_aram_or_hextech_game(game: Dict[str, Any]) -> bool:
+    return bool(classify_game(game)["counted"])
 
 
 def normalize_match_detail(
@@ -1410,7 +1418,7 @@ def seed_seen_game_ids(client: Any) -> set[str]:
     seen: set[str] = set()
     try:
         history = client.get_json(
-            "/lol-match-history/v1/products/lol/current-summoner/matches?begIndex=0&endIndex=5"
+            "/lol-match-history/v1/products/lol/current-summoner/matches?begIndex=0&endIndex=19"
         )
         games_container = (history or {}).get("games") or {}
         games_list = (
@@ -1481,7 +1489,7 @@ def fetch_latest_lcu_match(
 
     # 3) Fallback to recent match history
     history = client.get_json(
-        "/lol-match-history/v1/products/lol/current-summoner/matches?begIndex=0&endIndex=5"
+        "/lol-match-history/v1/products/lol/current-summoner/matches?begIndex=0&endIndex=19"
     )
     games_container = (history or {}).get("games") or {}
     games_list = (

@@ -424,6 +424,32 @@ class TestHttpPushIntegration(unittest.TestCase):
             server.server_close()
 
 
+class TestOnlyAramModesCount(unittest.TestCase):
+    """Same queue-table rows as the desktop assistant's Go tests."""
+
+    def test_queue_table_rows(self) -> None:
+        cases = [
+            ({"queueId": 450, "mapId": 12, "gameMode": "ARAM"}, True, False),
+            ({"queueId": 2400, "mapId": 12, "gameMode": "KIWI"}, True, True),
+            ({"queueId": 2410, "mapId": 12, "gameMode": "KIWI"}, True, True),
+            ({"queueId": 2450, "mapId": 12, "gameMode": "KIWI_JADE"}, True, True),
+            ({"queueId": 3200, "mapId": 12, "gameMode": "ARAM", "gameType": "CUSTOM_GAME"}, True, False),
+            ({"queueId": 452, "mapId": 12, "gameMode": "ARAM"}, False, False),
+            ({"queueId": 860, "mapId": 12, "gameMode": "ARAM"}, False, False),
+            ({"gameMode": "ARAM", "queueType": "ARAM_BOT"}, False, False),
+            ({"queueId": 920, "mapId": 12, "gameMode": "KINGPORO"}, False, False),
+            ({"queueId": 420, "mapId": 11, "gameMode": "CLASSIC"}, False, False),
+            ({"queueId": 0, "mapId": 11, "gameMode": "CLASSIC", "gameType": "CUSTOM_GAME"}, False, False),
+            ({"queueId": 1700, "mapId": 30, "gameMode": "CHERRY"}, False, False),
+            ({"queueId": 900, "mapId": 11, "gameMode": "URF"}, False, False),
+        ]
+        for game, counted, hextech in cases:
+            verdict = lcu_bridge.classify_game(game)
+            self.assertEqual(verdict["counted"], counted, game)
+            self.assertEqual(verdict["hextech"], hextech, game)
+            self.assertEqual(lcu_bridge.is_aram_or_hextech_game(game), counted, game)
+
+
 class TestLcuCompanionHardening(unittest.TestCase):
     def test_queue_1700_cherry_excluded_and_2450_included_and_remake(self):
         self.assertFalse(

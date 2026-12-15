@@ -27,6 +27,8 @@ type HUDState struct {
 	LastIngest    *cloud.MatchIngestPayload   `json:"lastIngest,omitempty"`
 	SoloRows      []HUDSoloRow                `json:"soloRows,omitempty"`
 	StatusDetail  string                      `json:"statusDetail"`
+	SetupTitle    string                      `json:"setupTitle,omitempty"`  // e.g. "当前模式 2+2 · 已抽签锁定"
+	SetupGroups   string                      `json:"setupGroups,omitempty"` // e.g. "A 张三/李四 | B 王五/赵六 | 场外 小七"
 }
 
 type Controller struct {

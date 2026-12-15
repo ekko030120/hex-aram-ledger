@@ -89,7 +89,12 @@ def create_release_tarball(tar_path: Path) -> list[str]:
         downloads_dir = PROJECT_ROOT / "downloads"
         if downloads_dir.is_dir():
             for item in sorted(downloads_dir.iterdir()):
-                if item.is_file() and not item.name.startswith(".") and not item.name.endswith(".tmp"):
+                # Skip hidden / temp / backup leftovers (e.g. Go renames a running exe to "name.exe~")
+                if (
+                    item.is_file()
+                    and not item.name.startswith(".")
+                    and not item.name.endswith((".tmp", "~", ".bak", ".old"))
+                ):
                     rel_arc = item.relative_to(PROJECT_ROOT).as_posix()
                     tf.add(item, arcname=rel_arc)
                     included.append(rel_arc)

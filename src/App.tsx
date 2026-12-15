@@ -970,6 +970,7 @@ export function App() {
             onDeleteHook={store.deletePersistentHook}
             pendingIngests={liveSync.pendingIngests}
             liveTelemetry={liveSync.isActiveRoomSynced ? liveSync.liveTelemetry : null}
+            assistantSetup={liveSync.isActiveRoomSynced ? liveSync.assistantSetup : null}
             downloadArtifacts={liveSync.downloadArtifacts}
             onDismissIngest={(id) => void liveSync.dismissPendingIngest(id)}
             onSaveRulesAsRoomDefault={handleSaveRulesAsRoomDefault}

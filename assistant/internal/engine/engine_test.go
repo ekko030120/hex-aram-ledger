@@ -808,7 +808,9 @@ func TestPullLatestMatchImportsPreSeededHistoryAndClearsLiveTelemetryOn2999Exit(
 }
 
 func TestSyncHUDFiltersUnmatchedFifthStrangerAndPopulatesSoloRows(t *testing.T) {
-	eng := New(Options{})
+	// Always use a temp dir: New(Options{}) would read and overwrite the real user's
+	// %LOCALAPPDATA%\HexAramAssistant session (roster, history, bound room).
+	eng := New(Options{ConfigDir: t.TempDir()})
 	eng.Damage().SyncLobbyMembers(&lcu.LobbySnapshot{
 		QueueID: 2400,
 		Members: []lcu.LobbyMember{

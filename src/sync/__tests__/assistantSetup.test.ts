@@ -1,0 +1,168 @@
+import { describe, expect, it } from 'vitest';
+import { createDemoRoom } from '../../engine/demoData';
+import { RoundPlayerStats } from '../../engine/types';
+import {
+  applyMappedRowsToRoundStats,
+  ingestPayloadToParsedScoreboard,
+  matchRowsToRoomPlayers,
+} from '../../ocr/scoreboardParser';
+import {
+  alignStatsWithAssistantSetup,
+  assistantMetric,
+  assistantModeToMainMode,
+  assistantSetupSignature,
+  groupAssistantSetup,
+  isPristineDraftStats,
+} from '../assistantSetup';
+import { AssistantSetupPayload, MatchIngestPayload } from '../types';
+
+function blankStats(ids: string[]): RoundPlayerStats[] {
+  return ids.map((playerId, idx) => ({
+    playerId,
+    damage: 0,
+    damageTaken: 0,
+    gold: 0,
+    kills: 0,
+    deaths: 0,
+    assists: 0,
+    healing: 0,
+    heartsteelStacks: 0,
+    customScore: 0,
+    pentakills: 0,
+    forcedBottom: false,
+    handicapMultiplier: 1,
+    handicapBonus: 0,
+    team212: idx < 2 ? 'A' : idx === 2 ? 'B' : 'C',
+    team10p: idx < 3 ? 'blue' : 'red',
+    isPrince: false,
+    votesReceived: 0,
+    isUndercover: false,
+  }));
+}
+
+// Demo table: 炫神 / 龙神 / 阿伟 / 老陈 / 小胖 (seats 1-5)
+const setup22: AssistantSetupPayload = {
+  active: true,
+  mode: '2+2',
+  modeLabel: '2+2',
+  formula: '',
+  groupsLocked: true,
+  rosterSource: 'lcu',
+  rev: 3,
+  senderName: '炫神',
+  updatedAt: new Date().toISOString(),
+  players: [
+    { name: '小胖', group: 'A', multiplier: 1, factorPct: 100, isHost: false, excluded: false },
+    { name: '炫神', group: 'A', multiplier: 1, factorPct: 120, isHost: true, excluded: false },
+    { name: '龙神', group: 'B', multiplier: 1, factorPct: 100, isHost: false, excluded: false },
+    { name: '老陈', group: 'B', multiplier: 1, factorPct: 100, isHost: false, excluded: false },
+    { name: '阿伟', group: 'OUT', multiplier: 1, factorPct: 100, isHost: false, excluded: false },
+    { name: '路人甲', multiplier: 1, factorPct: 100, isHost: false, excluded: true },
+  ],
+  hooks: [],
+};
+
+describe('desktop assistant ↔ web mode / group correspondence', () => {
+  it('maps every assistant mode onto the matching web mode', () => {
+    expect(assistantModeToMainMode('2+2', 'grab_1')).toBe('mode_212');
+    expect(assistantModeToMainMode('2+2+1', 'grab_2')).toBe('mode_212');
+    expect(assistantModeToMainMode('custom10', 'grab_1')).toBe('custom_10p');
+    // 个人赛 keeps an individual web mode, but never stays on a team mode
+    expect(assistantModeToMainMode('solo', 'grab_2')).toBe('grab_2');
+    expect(assistantModeToMainMode('solo', 'mode_212')).toBe('grab_1');
+    expect(assistantModeToMainMode(undefined, 'grab_2')).toBe('grab_2');
+
+    const metric = assistantMetric(
+      { metricType: 'classic_composite', rankDirection: 'lower_wins', applyHandicap: false, killPenaltyPerKill: 0 },
+      true
+    );
+    expect(metric).toMatchObject({ metricType: 'damage', rankDirection: 'higher_wins', applyHandicap: true });
+  });
+
+  it('groups the mirrored players in A / B / 场外 / 路人 order for display', () => {
+    const sections = groupAssistantSetup(setup22);
+    expect(sections.map((s) => s.key)).toEqual(['A', 'B', 'OUT', 'EXCLUDED']);
+    expect(sections[0].players.map((p) => p.name)).toEqual(['小胖', '炫神']);
+    expect(sections[3].label).toBe('路人（不计）');
+  });
+
+  it('re-arranges an empty web draft exactly like the assistant (2+2 with 场外 OUT and personal factor)', () => {
+    const room = createDemoRoom();
+    const stats = blankStats(['demo_p1', 'demo_p2', 'demo_p3', 'demo_p4', 'demo_p5']);
+    expect(isPristineDraftStats(stats)).toBe(true);
+
+    const res = alignStatsWithAssistantSetup(stats, setup22, room.players, {});
+    expect(res.matchedCount).toBe(5);
+    expect(res.unmatchedNames).toEqual([]);
+    const byId = new Map(res.playerStats.map((s) => [s.playerId, s]));
+    expect(byId.get('demo_p5')?.team212).toBe('A'); // 小胖
+    expect(byId.get('demo_p1')?.team212).toBe('A'); // 炫神
+    expect(byId.get('demo_p1')?.handicapMultiplier).toBe(1.2);
+    expect(byId.get('demo_p2')?.team212).toBe('B'); // 龙神
+    expect(byId.get('demo_p4')?.team212).toBe('B'); // 老陈
+    expect(byId.get('demo_p3')?.team212).toBe('OUT'); // 阿伟 场外把挂
+
+    // Signature ignores rev / time so heartbeats do not re-trigger alignment
+    expect(assistantSetupSignature({ ...setup22, rev: 99, updatedAt: 'x' })).toBe(
+      assistantSetupSignature(setup22)
+    );
+  });
+
+  it('imports an assistant-pushed game with its groups, factors and 路人 left out', () => {
+    const room = createDemoRoom();
+    const ingest: Pick<MatchIngestPayload, 'matchOutcome' | 'players' | 'bannedAugmentsDetected'> = {
+      matchOutcome: 'win',
+      bannedAugmentsDetected: [],
+      players: [
+        // Game name differs from the table name: matched through the assistant nickname
+        { summonerName: 'XS_Official#888', displayName: '炫神', group: 'C', groupMultiplier: 2, factorPct: 120, championName: '杰斯', damage: 40000, damageTaken: 0, gold: 0, kills: 0, deaths: 0, assists: 0, healing: 0, pentakills: 0 },
+        { summonerName: '龙神', group: 'A', championName: '拉克丝', damage: 30000, damageTaken: 0, gold: 0, kills: 0, deaths: 0, assists: 0, healing: 0, pentakills: 0 },
+        { summonerName: '阿伟', group: 'A', championName: '吉格斯', damage: 31000, damageTaken: 0, gold: 0, kills: 0, deaths: 0, assists: 0, healing: 0, pentakills: 0 },
+        { summonerName: '老陈', group: 'B', championName: '卡莎', damage: 28000, damageTaken: 0, gold: 0, kills: 0, deaths: 0, assists: 0, healing: 0, pentakills: 0 },
+        { summonerName: '小胖', group: 'B', championName: '泽丽', damage: 27000, damageTaken: 0, gold: 0, kills: 0, deaths: 0, assists: 0, healing: 0, pentakills: 0 },
+        { summonerName: '陌生路人', excluded: true, championName: '提莫', damage: 99999, damageTaken: 0, gold: 0, kills: 0, deaths: 0, assists: 0, healing: 0, pentakills: 0 },
+      ],
+    };
+    const parsed = ingestPayloadToParsedScoreboard(ingest);
+    const mappings = matchRowsToRoomPlayers(parsed.rows, room.players, {});
+    const stranger = mappings.find((m) => m.sourceName === '陌生路人');
+    expect(stranger?.targetPlayerId).toBe(''); // never pushed onto a free seat
+    expect(mappings.find((m) => m.sourceName.startsWith('XS_Official'))?.targetPlayerId).toBe('demo_p1');
+
+    const applied = applyMappedRowsToRoundStats(
+      blankStats(['demo_p1', 'demo_p2', 'demo_p3', 'demo_p4', 'demo_p5']),
+      mappings,
+      room.players,
+      { applyFloorTo212: true, useAssistantGroups: true }
+    );
+    const byId = new Map(applied.playerStats.map((s) => [s.playerId, s]));
+    expect(byId.get('demo_p1')).toMatchObject({ team212: 'C', handicapMultiplier: 1.2, damage: 40000 });
+    expect(byId.get('demo_p2')?.team212).toBe('A');
+    expect(byId.get('demo_p3')?.team212).toBe('A');
+    expect(byId.get('demo_p4')?.team212).toBe('B');
+    expect(byId.get('demo_p5')?.team212).toBe('B');
+    expect(applied.importedCount).toBe(5);
+  });
+
+  it('moves table seats that did not play this game to 场外 so they cannot change the 2+2 result', () => {
+    const room = createDemoRoom();
+    const parsed = ingestPayloadToParsedScoreboard({
+      matchOutcome: 'win',
+      bannedAugmentsDetected: [],
+      players: [
+        { summonerName: '炫神', group: 'A', damage: 1, damageTaken: 0, gold: 0, kills: 0, deaths: 0, assists: 0, healing: 0, pentakills: 0 },
+        { summonerName: '龙神', group: 'A', damage: 1, damageTaken: 0, gold: 0, kills: 0, deaths: 0, assists: 0, healing: 0, pentakills: 0 },
+        { summonerName: '阿伟', group: 'B', damage: 1, damageTaken: 0, gold: 0, kills: 0, deaths: 0, assists: 0, healing: 0, pentakills: 0 },
+        { summonerName: '老陈', group: 'B', damage: 1, damageTaken: 0, gold: 0, kills: 0, deaths: 0, assists: 0, healing: 0, pentakills: 0 },
+      ],
+    });
+    const mappings = matchRowsToRoomPlayers(parsed.rows, room.players, {});
+    const applied = applyMappedRowsToRoundStats(
+      blankStats(['demo_p1', 'demo_p2', 'demo_p3', 'demo_p4', 'demo_p5']),
+      mappings,
+      room.players,
+      { applyFloorTo212: true, useAssistantGroups: true }
+    );
+    expect(applied.playerStats.find((s) => s.playerId === 'demo_p5')?.team212).toBe('OUT');
+  });
+});

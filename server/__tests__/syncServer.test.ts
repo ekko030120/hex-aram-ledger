@@ -1236,6 +1236,125 @@ describe('Multi-device real-time sync server (HTTP + SSE + persistence + PIN + i
     }
   });
 
+  it('mirrors the desktop assistant mode / groups live (assistant-setup) and passes assistant groups through post-game ingest', async () => {
+    const tmpData = fs.mkdtempSync(path.join(os.tmpdir(), 'hex-aram-setup-'));
+    tempDirs.push(tmpData);
+
+    const { instance, baseUrl } = await startTestServer({ dataDir: tmpData });
+    activeServers.push(instance);
+
+    const created = await createRemoteRoom(baseUrl, {
+      room: createDemoRoom(),
+      roomCode: 'SETUP1',
+      pin: '2468',
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+
+    const sse = connectSseClient(
+      `${baseUrl}/api/rooms/SETUP1/events?clientId=phone_1&nickname=队友&role=viewer`
+    );
+    const postSetup = (body: unknown, pin = '2468') =>
+      fetch(`${baseUrl}/api/rooms/SETUP1/assistant-setup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Room-Pin': pin },
+        body: JSON.stringify(body),
+      });
+    const setup22 = {
+      active: true,
+      mode: '2+2',
+      modeLabel: '2+2',
+      formula: 'A/B 两人组对拼伤害，场外位只打把挂',
+      groupsLocked: true,
+      rosterSource: 'lcu',
+      rev: 7,
+      senderName: '房主',
+      players: [
+        { name: '主播一', gameName: '讨厌红楼梦', tagLine: '33507', puuid: 'secret-puuid', group: 'A', multiplier: 1, factorPct: 115, isHost: true },
+        { name: '好友二', group: 'A', multiplier: 1, factorPct: 100 },
+        { name: '好友三', group: 'B', multiplier: 1, factorPct: 100 },
+        { name: '好友四', group: 'B', multiplier: 1, factorPct: 100 },
+        { name: '好友五', group: 'OUT', multiplier: 1, factorPct: 100 },
+        { name: '路人甲', factorPct: 100, excluded: true },
+      ],
+      hooks: [{ playerA: '好友五', playerB: '主播一', ratioA: 100, ratioB: 150, ratioLabel: '1 : 1.5', singleRound: true, active: true }],
+    };
+
+    try {
+      await sse.waitForEvent('snapshot');
+
+      // Wrong PIN is rejected; bad mode is rejected
+      expect((await postSetup(setup22, '0000')).status).toBe(403);
+      expect((await postSetup({ ...setup22, mode: '3+3' })).status).toBe(400);
+
+      // Host clicks 2+2 in the EXE -> every viewer receives the same mode and groups
+      const ok = await postSetup(setup22);
+      expect(ok.status).toBe(200);
+      const ev = await sse.waitForEvent('assistant_setup');
+      const mirrored = (ev.data as { setup: { mode: string; players: Array<Record<string, unknown>>; hooks: unknown[] } }).setup;
+      expect(mirrored.mode).toBe('2+2');
+      expect(mirrored.players.map((p) => p.group ?? null)).toEqual(['A', 'A', 'B', 'B', 'OUT', null]);
+      expect(mirrored.players[0].factorPct).toBe(115);
+      expect(mirrored.players[0]).not.toHaveProperty('puuid');
+      expect(mirrored.players[5].excluded).toBe(true);
+      expect(mirrored.hooks).toHaveLength(1);
+      expect((mirrored.hooks[0] as Record<string, unknown>).singleRound).toBe(true);
+
+      // Same setup again (heartbeat) -> no duplicate broadcast
+      const again = await postSetup(setup22);
+      expect(((await again.json()) as { changed: boolean }).changed).toBe(false);
+
+      // Snapshot for late joiners includes it, and it is never written to disk
+      const snap = await fetchRemoteRoom(baseUrl, 'SETUP1');
+      expect(snap.ok).toBe(true);
+      if (snap.ok) {
+        expect(snap.snapshot.assistantSetup?.mode).toBe('2+2');
+        expect(snap.snapshot.version).toBe(1);
+      }
+      expect(fs.readFileSync(path.join(tmpData, 'SETUP1.json'), 'utf8')).not.toContain('assistantSetup');
+
+      // Switching to demo data on the PC clears it for everyone
+      expect((await postSetup({ active: false, mode: '2+2+1', players: [] })).status).toBe(200);
+      const cleared = await sse.waitForEvent('assistant_setup', 2);
+      expect((cleared.data as { setup: unknown }).setup).toBeNull();
+
+      // Post-game ingest keeps the assistant's groups, nicknames, factors and verdict
+      const ing = await ingestMatchToRemoteRoom(
+        baseUrl,
+        'SETUP1',
+        {
+          source: 'lcu',
+          gameId: 'g_setup_1',
+          queueName: '海克斯大乱斗',
+          gameDurationSec: 1100,
+          matchOutcome: 'win',
+          assistantMode: '2+2',
+          assistantModeLabel: '2+2',
+          winnerLabels: ['A 组'],
+          players: [
+            { summonerName: '讨厌红楼梦#33507', displayName: '主播一', group: 'A', factorPct: 115, championName: '杰斯', damage: 50000, damageTaken: 1, gold: 1, kills: 1, deaths: 1, assists: 1, healing: 0, pentakills: 0 },
+            { summonerName: '好友五', group: 'OUT', championName: '拉克丝', damage: 30000, damageTaken: 1, gold: 1, kills: 1, deaths: 1, assists: 1, healing: 0, pentakills: 0 },
+            { summonerName: '路人甲', excluded: true, championName: '提莫', damage: 10000, damageTaken: 1, gold: 1, kills: 1, deaths: 1, assists: 1, healing: 0, pentakills: 0 },
+          ],
+          bannedAugmentsDetected: [],
+        },
+        '2468'
+      );
+      expect(ing.ok).toBe(true);
+      if (ing.ok) {
+        expect(ing.ingest.assistantMode).toBe('2+2');
+        expect(ing.ingest.winnerLabels).toEqual(['A 组']);
+        expect(ing.ingest.players[0].displayName).toBe('主播一');
+        expect(ing.ingest.players[0].group).toBe('A');
+        expect(ing.ingest.players[0].factorPct).toBe(115);
+        expect(ing.ingest.players[1].group).toBe('OUT');
+        expect(ing.ingest.players[2].excluded).toBe(true);
+      }
+    } finally {
+      sse.close();
+    }
+  });
+
   it('serves .mp4 downloads with video/mp4 MIME, HTTP Range streaming, and optional ?inline=1 disposition', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'hex-aram-mp4-'));
     tempDirs.push(tmpRoot);

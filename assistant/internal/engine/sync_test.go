@@ -1,0 +1,407 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"hex-aram-assistant/internal/cloud"
+	"hex-aram-assistant/internal/damage"
+	"hex-aram-assistant/internal/lcu"
+)
+
+func fiveFriendLobby() *lcu.LobbySnapshot {
+	return &lcu.LobbySnapshot{
+		QueueID: 2400,
+		Members: []lcu.LobbyMember{
+			{PUUID: "p1", GameName: "主播一", TagLine: "1111", DisplayName: "主播一", IsLeader: true},
+			{PUUID: "p2", GameName: "好友二", DisplayName: "好友二"},
+			{PUUID: "p3", GameName: "好友三", DisplayName: "好友三"},
+			{PUUID: "p4", GameName: "好友四", DisplayName: "好友四"},
+			{PUUID: "p5", GameName: "好友五", DisplayName: "好友五"},
+		},
+	}
+}
+
+func countGroups(players []cloud.AssistantSetupPlayer) map[string]int {
+	out := map[string]int{}
+	for _, p := range players {
+		out[p.Group]++
+	}
+	return out
+}
+
+func TestDamageRevisionAndChangeSignalOnEveryClick(t *testing.T) {
+	d := damage.NewEngine("")
+	d.SyncLobbyMembers(fiveFriendLobby())
+	// drain the lobby-sync signal
+	select {
+	case <-d.Changes():
+	default:
+	}
+	before := d.Rev()
+	if err := d.SetMode(damage.Mode22); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-d.Changes():
+	case <-time.After(time.Second):
+		t.Fatal("expected a change signal after switching mode")
+	}
+	afterMode := d.Rev()
+	if afterMode <= before {
+		t.Fatalf("rev must grow on mode click: %d -> %d", before, afterMode)
+	}
+	if err := d.ShuffleGroups(); err != nil {
+		t.Fatal(err)
+	}
+	snap := d.Snapshot()
+	if snap.Rev <= afterMode || snap.Instance == "" || snap.Mode != damage.Mode22 {
+		t.Fatalf("unexpected snapshot rev=%d instance=%q mode=%s", snap.Rev, snap.Instance, snap.Mode)
+	}
+}
+
+func TestAssistantSetupMirrorsRealGroupsButNeverDemoOrPlaceholder(t *testing.T) {
+	eng := New(Options{ConfigDir: t.TempDir()})
+
+	// Untouched "1号玩家..5号玩家" waiting slots are not real players
+	if eng.Damage().Snapshot().Placeholder != true {
+		t.Fatal("fresh engine should report the placeholder waiting roster")
+	}
+	if eng.BuildAssistantSetup().Active {
+		t.Fatal("placeholder slots must not be mirrored to the web")
+	}
+
+	eng.Damage().SyncLobbyMembers(fiveFriendLobby())
+	if err := eng.Damage().SetMode(damage.Mode22); err != nil {
+		t.Fatal(err)
+	}
+	setup := eng.BuildAssistantSetup()
+	if !setup.Active || setup.Mode != "2+2" || setup.ModeLabel != "2+2" {
+		t.Fatalf("unexpected setup: %+v", setup)
+	}
+	groups := countGroups(setup.Players)
+	if groups["A"] != 2 || groups["B"] != 2 || groups["OUT"] != 1 {
+		t.Fatalf("2+2 must mirror A2 / B2 / OUT1, got %v", groups)
+	}
+	raw, _ := json.Marshal(setup)
+	if strings.Contains(string(raw), "puuid") {
+		t.Fatalf("setup mirror must not carry player ids: %s", raw)
+	}
+
+	// HUD shows the same thing the host clicked
+	title, line := hudSetupLines(eng.Damage().Snapshot())
+	if !strings.Contains(title, "2+2") || !strings.Contains(line, "场外") {
+		t.Fatalf("HUD setup lines missing mode/groups: %q / %q", title, line)
+	}
+
+	// Demo data is never mirrored; leaving demo restores the real 2+2 setup
+	if err := eng.Damage().LoadDemoPreset("5p"); err != nil {
+		t.Fatal(err)
+	}
+	if eng.BuildAssistantSetup().Active {
+		t.Fatal("demo data must not be mirrored")
+	}
+	if err := eng.Damage().LoadDemoPreset("exit"); err != nil {
+		t.Fatal(err)
+	}
+	back := eng.BuildAssistantSetup()
+	if !back.Active || back.Mode != "2+2" || len(back.Players) != 5 {
+		t.Fatalf("exit demo should restore the real setup, got %+v", back)
+	}
+}
+
+func TestPushAssistantSetupToBoundRoomAndDetectOldServer(t *testing.T) {
+	var mu sync.Mutex
+	var got []cloud.AssistantSetupPayload
+	oldServer := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/rooms/ABC123/assistant-setup" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if oldServer {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"未知的房间接口路径。"}`))
+			return
+		}
+		if r.Header.Get("X-Room-Pin") != "2468" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		var p cloud.AssistantSetupPayload
+		_ = json.NewDecoder(r.Body).Decode(&p)
+		got = append(got, p)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+
+	eng := New(Options{ConfigDir: t.TempDir()})
+	eng.Damage().SyncLobbyMembers(fiveFriendLobby())
+	if err := eng.Damage().SetMode(damage.Mode221); err != nil {
+		t.Fatal(err)
+	}
+	eng.mu.Lock()
+	eng.cfg.ServerURL = srv.URL
+	eng.cfg.RoomCode = "ABC123"
+	eng.cfg.Pin = "2468"
+	eng.cloudStatus = "connected"
+	eng.mu.Unlock()
+
+	ctx := context.Background()
+	eng.pushAssistantSetup(ctx, true)
+	mu.Lock()
+	if len(got) != 1 || got[0].Mode != "2+2+1" {
+		mu.Unlock()
+		t.Fatalf("expected one 2+2+1 push, got %+v", got)
+	}
+	groups := countGroups(got[0].Players)
+	mu.Unlock()
+	if groups["A"] != 2 || groups["B"] != 2 || groups["C"] != 1 {
+		t.Fatalf("2+2+1 must mirror A2 / B2 / C1, got %v", groups)
+	}
+	if label := eng.Snapshot().SetupSync; label != "synced" {
+		t.Fatalf("expected setupSync=synced, got %q", label)
+	}
+
+	// Unchanged setup within the heartbeat window is not re-sent
+	eng.pushAssistantSetup(ctx, false)
+	mu.Lock()
+	if len(got) != 1 {
+		mu.Unlock()
+		t.Fatalf("duplicate setup push: %d", len(got))
+	}
+	oldServer = true
+	mu.Unlock()
+
+	// An older cloud deployment answers 404 "未知的房间接口": report it once, keep working
+	eng.pushAssistantSetup(ctx, true)
+	if label := eng.Snapshot().SetupSync; label != "unsupported" {
+		t.Fatalf("expected setupSync=unsupported, got %q", label)
+	}
+	warns := 0
+	for _, l := range eng.Snapshot().Logs {
+		if strings.Contains(l.Message, "暂不支持实时同步分组") {
+			warns++
+		}
+	}
+	eng.pushAssistantSetup(ctx, true)
+	warns = 0
+	for _, l := range eng.Snapshot().Logs {
+		if strings.Contains(l.Message, "暂不支持实时同步分组") {
+			warns++
+		}
+	}
+	if warns != 1 {
+		t.Fatalf("expected exactly one old-server warning, got %d", warns)
+	}
+}
+
+func TestIngestIsStampedWithTheSettledGroupsAndStrangers(t *testing.T) {
+	d := damage.NewEngine("")
+	d.SyncLobbyMembers(fiveFriendLobby())
+	if err := d.SetMode(damage.Mode22); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.RenamePlayer("p1", "大主播"); err != nil {
+		t.Fatal(err)
+	}
+	payload := cloud.MatchIngestPayload{
+		Source:       "lcu",
+		GameID:       "G_STAMP_1",
+		QueueName:    "海克斯大乱斗",
+		MatchOutcome: "win",
+		Players: []cloud.MatchIngestPlayer{
+			{PUUID: "p1", SummonerName: "主播一#1111", ChampionName: "杰斯", Damage: 50000},
+			{PUUID: "p2", SummonerName: "好友二", ChampionName: "拉克丝", Damage: 30000},
+			{PUUID: "p3", SummonerName: "好友三", ChampionName: "吉格斯", Damage: 32000},
+			{PUUID: "p4", SummonerName: "好友四", ChampionName: "卡莎", Damage: 28000},
+			{PUUID: "p5", SummonerName: "好友五", ChampionName: "泽丽", Damage: 26000},
+		},
+	}
+	rr, err := d.ApplyMatchIngest(payload)
+	if err != nil || rr == nil {
+		t.Fatalf("settle failed: %v", err)
+	}
+	stamped := payload
+	stamped.Players = append([]cloud.MatchIngestPlayer(nil), payload.Players...)
+	annotateIngestWithRound(&stamped, rr)
+
+	if stamped.AssistantMode != "2+2" || len(stamped.WinnerLabels) == 0 {
+		t.Fatalf("missing mode/verdict: %+v", stamped)
+	}
+	snap := d.Snapshot()
+	groupOf := map[string]string{}
+	for _, g := range snap.Groups {
+		for _, pid := range g.PlayerIDs {
+			groupOf[pid] = g.ID
+		}
+	}
+	for _, p := range stamped.Players {
+		want := groupOf[p.PUUID]
+		if want == "" {
+			t.Fatalf("player %s missing from groups", p.PUUID)
+		}
+		if p.Group != want {
+			t.Fatalf("player %s stamped %q, assistant had %q", p.PUUID, p.Group, want)
+		}
+		if p.FactorPct != 100 {
+			t.Fatalf("player %s factor %d", p.PUUID, p.FactorPct)
+		}
+	}
+	if stamped.Players[0].DisplayName != "大主播" {
+		t.Fatalf("nickname not stamped: %+v", stamped.Players[0])
+	}
+}
+
+// The client lobby is re-read every few seconds. Re-reading the same lobby must not undo
+// what the host clicked (hand-added players, demo view) nor rewrite the session file.
+func TestLobbyReReadKeepsWhatTheHostClicked(t *testing.T) {
+	dir := t.TempDir()
+	d := damage.NewEngine(filepath.Join(dir, "s.json"))
+	solo := &lcu.LobbySnapshot{QueueID: 2400, Members: []lcu.LobbyMember{
+		{PUUID: "p1", GameName: "主播一", DisplayName: "主播一", IsLeader: true},
+	}}
+	d.SyncLobbyMembers(solo)
+
+	// 1. idle re-read: no new revision, no disk write
+	rev := d.Rev()
+	for i := 0; i < 3; i++ {
+		if d.SyncLobbyMembers(solo) {
+			t.Fatal("unchanged lobby reported as changed")
+		}
+	}
+	if d.Rev() != rev {
+		t.Fatalf("idle lobby re-read bumped rev %d -> %d", rev, d.Rev())
+	}
+
+	// 2. hand-added friends survive re-reads of the same (solo) lobby
+	for _, n := range []string{"小虎", "阿水", "左手", "小天"} {
+		if _, err := d.AddPlayer(n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d.SyncLobbyMembers(solo)
+	if got := len(d.Snapshot().Players); got != 5 {
+		t.Fatalf("hand-added players lost on lobby re-read: %d players", got)
+	}
+
+	// 3. demo view survives re-reads of the same lobby, and exiting restores the 5 hand-added
+	if err := d.LoadDemoPreset("5p"); err != nil {
+		t.Fatal(err)
+	}
+	d.SyncLobbyMembers(solo)
+	if !d.Snapshot().IsDemo {
+		t.Fatal("lobby re-read kicked the host out of demo data")
+	}
+	if err := d.LoadDemoPreset("exit"); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(d.Snapshot().Players); got != 5 {
+		t.Fatalf("exit demo should restore the hand-made roster, got %d", got)
+	}
+
+	// 4. a real lobby change (a friend joins) takes over again
+	duo := &lcu.LobbySnapshot{QueueID: 2400, Members: []lcu.LobbyMember{
+		{PUUID: "p1", GameName: "主播一", DisplayName: "主播一", IsLeader: true},
+		{PUUID: "p2", GameName: "好友二", DisplayName: "好友二"},
+	}}
+	if !d.SyncLobbyMembers(duo) {
+		t.Fatal("a friend joining must update the roster")
+	}
+	snap := d.Snapshot()
+	if len(snap.Players) != 2 || snap.RosterSource != "lcu" {
+		t.Fatalf("roster should follow the lobby again, got %d players (%s)", len(snap.Players), snap.RosterSource)
+	}
+}
+
+func TestListRecentMatchesPullMatchByIDAndAccountSwitchReset(t *testing.T) {
+	lcuSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/lol-summoner/v1/current-summoner":
+			_, _ = w.Write([]byte(`{"puuid":"acc-b-puuid","summonerId":17555783049,"gameName":"鹿渊迢迢","tagLine":"46381","profileIconId":5,"summonerLevel":25}`))
+		case r.URL.Path == "/lol-game-data/assets/v1/champion-summary.json":
+			_, _ = w.Write([]byte(`[{"id":876,"name":"含羞蓓蕾"},{"id":114,"name":"无双剑姬"},{"id":24,"name":"武器大师"}]`))
+		case strings.HasPrefix(r.URL.Path, "/lol-match-history/v1/products/lol/current-summoner/matches"):
+			_, _ = w.Write([]byte(`{"games":{"games":[
+				{"gameId":301097254101,"queueId":2400,"gameMode":"KIWI","mapId":12,"gameDuration":987,"gameCreationDate":"2026-12-07T16:01:08.369Z","participants":[{"championId":876,"stats":{"win":true,"kills":13,"deaths":9,"assists":25,"totalDamageDealtToChampions":67989}}]},
+				{"gameId":301097200000,"queueId":420,"gameMode":"CLASSIC","mapId":11,"gameDuration":1800,"participants":[{"championId":24,"stats":{"win":false,"kills":1,"deaths":5,"assists":2,"totalDamageDealtToChampions":10000}}]},
+				{"gameId":301097193660,"queueId":2400,"gameMode":"KIWI","mapId":12,"gameDuration":1209,"gameCreationDate":"2026-12-07T15:39:35.130Z","participants":[{"championId":114,"stats":{"win":true,"kills":10,"deaths":13,"assists":31,"totalDamageDealtToChampions":49113}}]},
+				{"gameId":301097100000,"queueId":860,"gameMode":"ARAM","mapId":12,"gameDuration":600,"participants":[{"championId":24,"stats":{"win":true,"kills":10,"deaths":0,"assists":10,"totalDamageDealtToChampions":20000}}]}
+			]}}`))
+		case r.URL.Path == "/lol-match-history/v1/games/301097193660":
+			_, _ = w.Write([]byte(`{"gameId":301097193660,"queueId":2400,"gameMode":"KIWI","mapId":12,"gameDuration":1209,
+				"participantIdentities":[
+					{"participantId":1,"player":{"puuid":"acc-b-puuid","summonerId":17555783049,"gameName":"鹿渊迢迢","tagLine":"46381"}},
+					{"participantId":2,"player":{"puuid":"friend-2","summonerId":2002,"gameName":"愿梦中唯有暮光i","tagLine":"45329"}}
+				],
+				"participants":[
+					{"participantId":1,"teamId":200,"championId":114,"stats":{"win":true,"kills":10,"deaths":13,"assists":31,"totalDamageDealtToChampions":49113,"playerAugment1":1071}},
+					{"participantId":2,"teamId":200,"championId":24,"stats":{"win":true,"kills":12,"deaths":8,"assists":20,"totalDamageDealtToChampions":38000,"playerAugment1":1310}}
+				]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer lcuSrv.Close()
+
+	client := lcu.NewClientWithBaseURL(lcuSrv.URL, lcu.Credentials{Port: 1, Password: "p", Protocol: "http"}, 2*time.Second)
+	eng := New(Options{ConfigDir: t.TempDir()})
+	eng.mu.Lock()
+	eng.lcuClient = client
+	eng.lcuStatus = lcu.StatusConnected
+	eng.mu.Unlock()
+
+	ctx := context.Background()
+	res, err := eng.ListRecentMatches(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Matches) != 2 || res.SkippedOtherCount != 2 {
+		t.Fatalf("expected 2 counted matches and 2 skipped, got matches=%d skipped=%d", len(res.Matches), res.SkippedOtherCount)
+	}
+	if res.Matches[0].ChampionName != "含羞蓓蕾" || res.Matches[1].AlreadyImported {
+		t.Fatalf("unexpected match summary: %+v", res.Matches)
+	}
+
+	// Select Solo mode before pulling the 2nd match -> settled round MUST respect Solo mode!
+	if err := eng.Damage().SetMode(damage.ModeSolo); err != nil {
+		t.Fatal(err)
+	}
+	ing, err := eng.PullMatchByID(ctx, "301097193660")
+	if err != nil || ing == nil {
+		t.Fatalf("PullMatchByID failed: %v", err)
+	}
+	ds := eng.Damage().Snapshot()
+	if ds.ActiveRound == nil || ds.ActiveRound.Mode != damage.ModeSolo || ds.ActiveRound.GameID != "301097193660" {
+		t.Fatalf("expected pulled match settled in solo mode, got %+v", ds.ActiveRound)
+	}
+	if len(ds.ActiveRound.BannedAugments) != 1 || ds.ActiveRound.BannedAugments[0].AugmentID != 1310 {
+		t.Fatalf("expected banned augment 1310 detected, got %+v", ds.ActiveRound.BannedAugments)
+	}
+
+	// Re-listing now marks 301097193660 as AlreadyImported
+	res2, err := eng.ListRecentMatches(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res2.Matches[1].AlreadyImported {
+		t.Fatalf("expected 301097193660 marked alreadyImported=true")
+	}
+
+	// Switching accounts clears stale tagLine / lastIngest / seenGameIDs
+	eng.handleCurrentSummonerEvent(ctx, nil, json.RawMessage(`{"puuid":"acc-c-puuid","summonerId":99999,"gameName":"新号无Tag","tagLine":"","profileIconId":1,"summonerLevel":10}`))
+	snapAfter := eng.Snapshot()
+	if snapAfter.Summoner == nil || snapAfter.Summoner.Name != "新号无Tag" || snapAfter.Summoner.TagLine != "" || snapAfter.LastIngest != nil {
+		t.Fatalf("account switch left stale summoner/ingest state: %+v", snapAfter)
+	}
+}

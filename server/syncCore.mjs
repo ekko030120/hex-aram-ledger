@@ -391,6 +391,105 @@ function normalizeTableStatus(raw) {
   return raw === 'settled' ? 'settled' : 'open';
 }
 
+// --- Desktop assistant (EXE) mode / grouping mirror ---------------------------------------
+export const ASSISTANT_MODES = ['2+2+1', '2+2', 'solo', 'custom10'];
+const ASSISTANT_MODE_LABELS = {
+  '2+2+1': '2+2+1',
+  '2+2': '2+2',
+  solo: '个人赛',
+  custom10: '十人自定义',
+};
+const ASSISTANT_GROUP_IDS = new Set(['A', 'B', 'C', 'OUT', 'BLUE', 'RED']);
+
+function clampText(val, maxLen) {
+  if (typeof val !== 'string') return '';
+  return val.trim().slice(0, maxLen);
+}
+
+function clampIntInRange(val, min, max, fallback) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(n)));
+}
+
+function normalizeAssistantGroup(val) {
+  const g = typeof val === 'string' ? val.trim().toUpperCase() : '';
+  return ASSISTANT_GROUP_IDS.has(g) ? g : '';
+}
+
+function normalizeAssistantMode(val) {
+  const m = typeof val === 'string' ? val.trim() : '';
+  return ASSISTANT_MODES.includes(m) ? m : '';
+}
+
+export function validateAssistantSetupPayload(raw) {
+  if (!raw || typeof raw !== 'object') {
+    return { ok: false, error: '分组同步载荷必须为 JSON 对象。' };
+  }
+  const mode = normalizeAssistantMode(raw.mode);
+  if (!mode) {
+    return { ok: false, error: '未知的助手对局模式。' };
+  }
+  const rawPlayers = Array.isArray(raw.players) ? raw.players : [];
+  if (rawPlayers.length > 20) {
+    return { ok: false, error: '单次分组同步玩家数量超出上限 (20)。' };
+  }
+  const players = [];
+  for (const p of rawPlayers) {
+    if (!p || typeof p !== 'object') continue;
+    const name = clampText(p.name, 40);
+    if (!name) continue;
+    const group = mode === 'solo' ? '' : normalizeAssistantGroup(p.group);
+    players.push({
+      name,
+      gameName: clampText(p.gameName, 40) || undefined,
+      tagLine: clampText(p.tagLine, 16) || undefined,
+      profileIconId: clampIntInRange(p.profileIconId, 0, 1_000_000, 0) || undefined,
+      group: group || undefined,
+      groupLabel: clampText(p.groupLabel, 24) || undefined,
+      multiplier: clampIntInRange(p.multiplier, 1, 5, 1),
+      factorPct: clampIntInRange(p.factorPct, 10, 1000, 100),
+      isHost: p.isHost === true,
+      excluded: p.excluded === true,
+    });
+  }
+  const rawHooks = Array.isArray(raw.hooks) ? raw.hooks.slice(0, 20) : [];
+  const hooks = [];
+  for (const h of rawHooks) {
+    if (!h || typeof h !== 'object') continue;
+    const playerA = clampText(h.playerA, 40);
+    const playerB = clampText(h.playerB, 40);
+    if (!playerA || !playerB) continue;
+    hooks.push({
+      playerA,
+      playerB,
+      ratioA: clampIntInRange(h.ratioA, 10, 1000, 100),
+      ratioB: clampIntInRange(h.ratioB, 10, 1000, 100),
+      ratioLabel: clampText(h.ratioLabel, 24),
+      usePersonalFactor: h.usePersonalFactor === true,
+      singleRound: h.singleRound === true,
+      active: h.active !== false,
+    });
+  }
+  const active = raw.active === true && players.length > 0;
+  return {
+    ok: true,
+    setup: {
+      active,
+      mode,
+      modeLabel: clampText(raw.modeLabel, 24) || ASSISTANT_MODE_LABELS[mode],
+      formula: active ? clampText(raw.formula, 160) : '',
+      groupsLocked: raw.groupsLocked === true,
+      rosterSource: clampText(raw.rosterSource, 16),
+      players: active ? players : [],
+      hooks: active ? hooks : [],
+      rev: safeNonNegInt(raw.rev),
+      senderName: clampText(raw.senderName, 40),
+      updatedAt: new Date().toISOString(),
+    },
+  };
+}
+
 export function validateMatchIngestPayload(raw) {
   if (!raw || typeof raw !== 'object') {
     return { ok: false, error: '推送战绩载荷必须为 JSON 对象。' };
@@ -442,6 +541,14 @@ export function validateMatchIngestPayload(raw) {
             .map((a) => Number(a))
             .filter((a) => Number.isFinite(a) && a > 0)
         : [],
+      // Optional: how the desktop assistant settled this player (nickname, group, factor).
+      displayName: clampText(p.displayName, 40) || undefined,
+      group: normalizeAssistantGroup(p.group) || undefined,
+      groupMultiplier:
+        p.groupMultiplier !== undefined ? clampIntInRange(p.groupMultiplier, 1, 5, 1) : undefined,
+      factorPct:
+        p.factorPct !== undefined ? clampIntInRange(p.factorPct, 10, 1000, 100) : undefined,
+      excluded: p.excluded === true ? true : undefined,
     });
   }
 
@@ -486,6 +593,14 @@ export function validateMatchIngestPayload(raw) {
       createdAt: new Date().toISOString(),
       players,
       bannedAugmentsDetected,
+      assistantMode: normalizeAssistantMode(raw.assistantMode) || undefined,
+      assistantModeLabel: clampText(raw.assistantModeLabel, 24) || undefined,
+      winnerLabels: Array.isArray(raw.winnerLabels)
+        ? raw.winnerLabels
+            .slice(0, 10)
+            .map((w) => clampText(w, 40))
+            .filter(Boolean)
+        : undefined,
       consumed: false,
     },
   };
@@ -781,12 +896,21 @@ export function createSyncServer(options = {}) {
   };
 
   const startedAt = Date.now();
+  const metrics = {
+    roomsCreated: 0,
+    ingestsReceived: 0,
+    downloadsServed: 0,
+    errors5xx: 0,
+  };
   const limiter = createSlidingWindowLimiter();
 
   /** @type {Map<string, any>} */
   const rooms = new Map();
   /** @type {Map<string, any>} */
   const liveTelemetryByRoom = new Map();
+  /** Latest mode / grouping mirrored from the host's desktop assistant (in memory, re-sent every 45s). */
+  /** @type {Map<string, any>} */
+  const assistantSetupByRoom = new Map();
   /** @type {Map<string, Set<{ res: http.ServerResponse, clientId: string, nickname: string, role: string, connectedAt: string }>>} */
   const sseByRoom = new Map();
   /** @type {Map<string, { mtimeMs: number, size: number, gzip: Buffer }>} */
@@ -939,6 +1063,9 @@ export function createSyncServer(options = {}) {
           return;
         }
         const stream = fs.createReadStream(filePath, { start, end });
+        res.on('close', () => {
+          if (!stream.destroyed) stream.destroy();
+        });
         stream.on('error', () => {
           if (!res.headersSent) {
             sendJson(res, 500, { error: '下载文件读取失败。' });
@@ -960,6 +1087,9 @@ export function createSyncServer(options = {}) {
       return;
     }
     const stream = fs.createReadStream(filePath);
+    res.on('close', () => {
+      if (!stream.destroyed) stream.destroy();
+    });
     stream.on('error', () => {
       if (!res.headersSent) {
         sendJson(res, 500, { error: '下载文件读取失败。' });
@@ -1024,6 +1154,9 @@ export function createSyncServer(options = {}) {
       res.end();
     } else {
       const stream = fs.createReadStream(filePath);
+      res.on('close', () => {
+        if (!stream.destroyed) stream.destroy();
+      });
       stream.on('error', () => {
         if (!res.headersSent) {
           sendJson(res, 500, { error: '静态文件读取失败。' });
@@ -1170,6 +1303,18 @@ export function createSyncServer(options = {}) {
     return entry;
   }
 
+  function getFreshAssistantSetup(roomCode, nowMs = Date.now()) {
+    const entry = assistantSetupByRoom.get(roomCode);
+    if (!entry) return null;
+    const ts = Date.parse(entry.updatedAt || '');
+    // The assistant re-sends its setup every 45s; 5 minutes of silence means it was closed.
+    if (!entry.active || !Number.isFinite(ts) || nowMs - ts > 5 * 60_000) {
+      assistantSetupByRoom.delete(roomCode);
+      return null;
+    }
+    return entry;
+  }
+
   function buildPublicSnapshot(record) {
     return {
       roomCode: record.roomCode,
@@ -1186,6 +1331,7 @@ export function createSyncServer(options = {}) {
       participants: getParticipants(record.roomCode),
       pendingIngests: record.pendingIngests.filter((i) => !i.consumed),
       liveTelemetry: getFreshLiveTelemetry(record.roomCode),
+      assistantSetup: getFreshAssistantSetup(record.roomCode),
     };
   }
 
@@ -1246,6 +1392,7 @@ export function createSyncServer(options = {}) {
       if (ttl > 0 && nowMs - lastTs > ttl) {
         rooms.delete(code);
         liveTelemetryByRoom.delete(code);
+        assistantSetupByRoom.delete(code);
         deletePersistedRoom(code);
         removed += 1;
       }
@@ -1386,6 +1533,7 @@ export function createSyncServer(options = {}) {
           sseClients: stats.onlineClients,
           maxRooms,
           uptimeSec: Math.floor((Date.now() - startedAt) / 1000),
+          metrics,
         });
         return;
       }
@@ -1553,6 +1701,7 @@ export function createSyncServer(options = {}) {
           };
           rooms.set(roomCode, record);
           persistRoom(record);
+          metrics.roomsCreated += 1;
 
           sendJson(res, 201, { ...buildPublicSnapshot(record), hostToken });
         } catch (err) {
@@ -1921,6 +2070,7 @@ export function createSyncServer(options = {}) {
             }
             rooms.delete(roomCode);
             liveTelemetryByRoom.delete(roomCode);
+            assistantSetupByRoom.delete(roomCode);
             deletePersistedRoom(roomCode);
             sendJson(res, 200, { ok: true, roomCode });
           } catch (err) {
@@ -2180,6 +2330,67 @@ export function createSyncServer(options = {}) {
           return;
         }
 
+        // POST /api/rooms/:roomCode/assistant-setup
+        // The host's desktop assistant mirrors its current mode (2+2+1 / 2+2 / 个人赛 / 十人) and
+        // groups here, so every phone sees exactly what was clicked on the PC.
+        if (method === 'POST' && subPath === 'assistant-setup') {
+          if (!checkTelemetryRateLimit(req)) {
+            sendJson(res, 429, {
+              error: 'setup_rate_limited',
+              message: '分组同步过于频繁，请稍后重试。',
+            });
+            return;
+          }
+          try {
+            const body = await readJsonBody(req, maxBodyBytes);
+            const pin =
+              typeof req.headers['x-room-pin'] === 'string'
+                ? req.headers['x-room-pin']
+                : body.pin;
+            const check = checkPinWithRateLimit(req, pin, record);
+            if (!check.ok) {
+              sendJson(res, check.status, {
+                error: check.error,
+                message:
+                  check.status === 429 ? check.message : '推送口令错误或缺失。',
+              });
+              return;
+            }
+            if (record.status === 'settled') {
+              sendJson(res, 423, {
+                error: 'table_settled',
+                message: '本桌已结算封账，无法接收分组同步。',
+              });
+              return;
+            }
+            const validated = validateAssistantSetupPayload(body);
+            if (!validated.ok) {
+              sendJson(res, 400, { error: validated.error });
+              return;
+            }
+            const setup = validated.setup.active ? validated.setup : null;
+            const prev = assistantSetupByRoom.get(roomCode) || null;
+            if (setup) {
+              assistantSetupByRoom.set(roomCode, setup);
+            } else {
+              assistantSetupByRoom.delete(roomCode);
+            }
+            record.lastActiveAt = validated.setup.updatedAt;
+            const strip = (v) => (v ? { ...v, updatedAt: '', rev: 0 } : null);
+            const changed = JSON.stringify(strip(prev)) !== JSON.stringify(strip(setup));
+            if (changed) {
+              broadcast(roomCode, 'assistant_setup', { roomCode, setup });
+            }
+            sendJson(res, 200, { ok: true, setup, changed });
+          } catch (err) {
+            const code = err?.statusCode || 500;
+            sendJson(res, code, {
+              error: code === 400 ? '无效的分组同步 JSON。' : '分组同步失败。',
+            });
+          }
+          return;
+        }
+
         // POST /api/rooms/:roomCode/ingest
         if (method === 'POST' && subPath === 'ingest') {
           if (!checkWriteRateLimit(req)) {
@@ -2226,6 +2437,7 @@ export function createSyncServer(options = {}) {
             }
 
             record.pendingIngests.push(validated.ingest);
+            metrics.ingestsReceived += 1;
             if (record.pendingIngests.length > 20) {
               record.pendingIngests = record.pendingIngests.slice(-20);
             }
@@ -2344,6 +2556,9 @@ export function createSyncServer(options = {}) {
           return;
         }
         const inline = parsedUrl.searchParams.get('inline') === '1';
+        if (method === 'GET' && !req.headers.range) {
+          metrics.downloadsServed += 1;
+        }
         serveDownloadFile(req, res, resolved, decodedName, stat, method, inline);
         return;
       }
@@ -2395,7 +2610,9 @@ export function createSyncServer(options = {}) {
       }
 
       sendJson(res, 404, { error: 'Not Found' });
-    } catch {
+    } catch (err) {
+      metrics.errors5xx += 1;
+      console.error('[sync-server] unhandled request error:', err?.message || err);
       if (!res.headersSent) {
         sendJson(res, 500, { error: '服务器内部处理异常。' });
       } else {

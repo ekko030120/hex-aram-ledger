@@ -102,6 +102,7 @@ type SideHook struct {
 	RatioA            int    `json:"ratioA"`
 	RatioB            int    `json:"ratioB"`
 	UsePersonalFactor bool   `json:"usePersonalFactor,omitempty"`
+	SingleRound       bool   `json:"singleRound,omitempty"` // true = 单局挂包/临挂（本局结算后自动停用），false = 持续把挂
 	Active            bool   `json:"active"`
 	Note              string `json:"note,omitempty"`
 }
@@ -117,6 +118,7 @@ type SettledHook struct {
 	RatioB            int    `json:"ratioB"`
 	RatioLabel        string `json:"ratioLabel"`
 	UsePersonalFactor bool   `json:"usePersonalFactor,omitempty"`
+	SingleRound       bool   `json:"singleRound,omitempty"`
 	RawA              int    `json:"rawA"`
 	RawB              int    `json:"rawB"`
 	FactorA           Factor `json:"factorA"`
@@ -290,11 +292,14 @@ type LeaderboardSummary struct {
 
 // StateSnapshot is returned by GET /api/damage/state to drive the 3-tab desktop UI.
 type StateSnapshot struct {
+	Rev           uint64             `json:"rev"`      // monotonic state revision (drop older snapshots)
+	Instance      string             `json:"instance"` // process-run nonce (rev restarts after relaunch)
 	Mode          Mode               `json:"mode"`
 	ModeFormula   string             `json:"modeFormula"`
 	RosterSource  string             `json:"rosterSource"` // lcu, manual, demo
 	IsDemo        bool               `json:"isDemo"`
 	DemoPreset    string             `json:"demoPreset,omitempty"`
+	Placeholder   bool               `json:"placeholder"` // untouched "1号玩家..5号玩家" waiting slots (not real players yet)
 	GroupsLocked  bool               `json:"groupsLocked"`
 	CurrentStep   int                `json:"currentStep"` // 1..4 breadcrumb
 	Players       []Player           `json:"players"`
@@ -334,23 +339,26 @@ type persistedSession struct {
 	Players        []Player          `json:"players"`
 	Groups         []Group           `json:"groups"`
 	Hooks          []SideHook        `json:"hooks,omitempty"`
-	AliasMemory    map[string]string `json:"aliasMemory,omitempty"`
-	ExcludedMemory map[string]bool   `json:"excludedMemory,omitempty"`
-	History        []RoundResult     `json:"history"`
+	AliasMemory       map[string]string `json:"aliasMemory,omitempty"`
+	ExcludedMemory    map[string]bool   `json:"excludedMemory,omitempty"`
+	History           []RoundResult     `json:"history"`
+	LobbySig          string            `json:"lobbySig,omitempty"`
+	MatchRosterPinned bool              `json:"matchRosterPinned,omitempty"`
 }
 
 type realSessionStash struct {
-	mode           Mode
-	rosterSource   string
-	groupsLocked   bool
-	players        []Player
-	groups         []Group
-	hooks          []SideHook
-	history        []RoundResult
-	activeRoundID  string
-	factorMemory   map[string]Factor
-	aliasMemory    map[string]string
-	excludedMemory map[string]bool
+	mode              Mode
+	rosterSource      string
+	groupsLocked      bool
+	matchRosterPinned bool
+	players           []Player
+	groups            []Group
+	hooks             []SideHook
+	history           []RoundResult
+	activeRoundID     string
+	factorMemory      map[string]Factor
+	aliasMemory       map[string]string
+	excludedMemory    map[string]bool
 }
 
 // Engine owns authoritative damage-match state (roster, factors, votes, groups, hooks, settlement, tonight's leaderboard).
@@ -371,9 +379,46 @@ type Engine struct {
 	factorMemory   map[string]Factor // keyed by normalized identity (puuid / sid / gameName / name)
 	aliasMemory    map[string]string // preserves streamer custom nicknames across LCU syncs
 	excludedMemory map[string]bool   // preserves "路人不算" flags across LCU syncs
-	realStash      *realSessionStash // preserves real tonight's session while previewing demo presets
-	rng            *rand.Rand
+	realStash         *realSessionStash // preserves real tonight's session while previewing demo presets
+	lobbySig          string            // who was in the client lobby the last time it was read (join / leave / team swap changes it)
+	matchRosterPinned bool              // true when roster was adopted from a pulled/settled match; solo lobby polls must not wipe it
+	rng               *rand.Rand
 	seq            uint64
+
+	// rev increases on every state change so UIs can drop stale poll responses, and
+	// changeCh (buffered 1) wakes listeners (HUD / local UI push / cloud setup sync).
+	rev      uint64
+	instance string
+	changeCh chan struct{}
+}
+
+// bumpLocked marks the authoritative state as changed. Caller must hold e.mu.
+func (e *Engine) bumpLocked() {
+	e.rev++
+	if e.changeCh == nil {
+		return
+	}
+	select {
+	case e.changeCh <- struct{}{}:
+	default:
+	}
+}
+
+// Changes returns a channel that receives a (coalesced) signal after every state change.
+func (e *Engine) Changes() <-chan struct{} {
+	return e.changeCh
+}
+
+// Rev returns the current state revision (monotonic within one process run).
+func (e *Engine) Rev() uint64 {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.rev
+}
+
+// Instance identifies this process run; together with Rev it lets UIs drop stale snapshots.
+func (e *Engine) Instance() string {
+	return e.instance
 }
 
 func (e *Engine) nextIDLocked(prefix string) string {
@@ -398,6 +443,9 @@ func NewEngine(storagePath string) *Engine {
 		aliasMemory:    make(map[string]string),
 		excludedMemory: make(map[string]bool),
 		rng:            rand.New(rand.NewSource(time.Now().UnixNano())),
+		instance:       fmt.Sprintf("%x", time.Now().UnixNano()),
+		changeCh:       make(chan struct{}, 1),
+		rev:            1,
 	}
 	if storagePath != "" {
 		e.loadFromDisk()
@@ -713,6 +761,8 @@ func (e *Engine) loadFromDisk() {
 	if ps.RosterSource != "" {
 		e.rosterSource = ps.RosterSource
 	}
+	e.lobbySig = ps.LobbySig
+	e.matchRosterPinned = ps.MatchRosterPinned
 	e.groupsLocked = ps.GroupsLocked
 	for k, v := range ps.AliasMemory {
 		if strings.TrimSpace(v) != "" {
@@ -761,6 +811,7 @@ func (e *Engine) loadFromDisk() {
 }
 
 func (e *Engine) persistLocked() {
+	e.bumpLocked()
 	if e.storagePath == "" || e.isDemo {
 		return
 	}
@@ -772,9 +823,11 @@ func (e *Engine) persistLocked() {
 		Players:        e.players,
 		Groups:         e.groups,
 		Hooks:          e.hooks,
-		AliasMemory:    e.aliasMemory,
-		ExcludedMemory: e.excludedMemory,
-		History:        e.history,
+		AliasMemory:       e.aliasMemory,
+		ExcludedMemory:    e.excludedMemory,
+		History:           e.history,
+		LobbySig:          e.lobbySig,
+		MatchRosterPinned: e.matchRosterPinned,
 	}
 	raw, err := json.MarshalIndent(ps, "", "  ")
 	if err != nil {
@@ -839,21 +892,35 @@ func (e *Engine) stashRealSessionLocked() {
 		}
 	}
 	e.realStash = &realSessionStash{
-		mode:           e.mode,
-		rosterSource:   e.rosterSource,
-		groupsLocked:   e.groupsLocked,
-		players:        append([]Player(nil), e.players...),
-		groups:         cloneGroupsSlice(e.groups),
-		hooks:          append([]SideHook(nil), e.hooks...),
-		history:        append([]RoundResult(nil), e.history...),
-		activeRoundID:  e.activeRoundID,
-		factorMemory:   cloneFactorMemory(e.factorMemory),
-		aliasMemory:    cloneAliasMemory(e.aliasMemory),
-		excludedMemory: cloneExcludedMemory(e.excludedMemory),
+		mode:              e.mode,
+		rosterSource:      e.rosterSource,
+		groupsLocked:      e.groupsLocked,
+		matchRosterPinned: e.matchRosterPinned,
+		players:           append([]Player(nil), e.players...),
+		groups:            cloneGroupsSlice(e.groups),
+		hooks:             append([]SideHook(nil), e.hooks...),
+		history:           append([]RoundResult(nil), e.history...),
+		activeRoundID:     e.activeRoundID,
+		factorMemory:      cloneFactorMemory(e.factorMemory),
+		aliasMemory:       cloneAliasMemory(e.aliasMemory),
+		excludedMemory:    cloneExcludedMemory(e.excludedMemory),
 	}
 }
 
 // exitDemoLocked leaves demo showcase mode and restores tonight's real history, factors, aliases, hooks, and roster.
+// ExitDemo leaves demo data (if shown) and brings back tonight's real roster and history.
+// It reports whether demo data was showing.
+func (e *Engine) ExitDemo() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.isDemo {
+		return false
+	}
+	e.exitDemoLocked()
+	e.bumpLocked()
+	return true
+}
+
 func (e *Engine) exitDemoLocked() {
 	if !e.isDemo {
 		return
@@ -868,6 +935,7 @@ func (e *Engine) exitDemoLocked() {
 		e.mode = st.mode
 		e.rosterSource = st.rosterSource
 		e.groupsLocked = st.groupsLocked
+		e.matchRosterPinned = st.matchRosterPinned
 		e.players = append([]Player(nil), st.players...)
 		e.groups = cloneGroupsSlice(st.groups)
 		e.hooks = append([]SideHook(nil), st.hooks...)
@@ -906,9 +974,40 @@ func (e *Engine) SyncLobbyMembers(snap *lcu.LobbySnapshot) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
+	// The client lobby is re-read every few seconds. Only a real change in it (someone joins,
+	// leaves or swaps team) may take over the roster; otherwise what the host clicked stays.
+	sig := lobbyMembershipSig(snap)
+	sameLobby := e.lobbySig != "" && sig == e.lobbySig
 	if e.isDemo {
+		if sameLobby {
+			return false // the host is looking at demo data on purpose
+		}
 		// Leaving demo showcase mode restores tonight's persisted real history & factors
 		e.exitDemoLocked()
+	}
+	if e.rosterSource == "manual" && !e.isUntouchedDefaultSlotRosterLocked() {
+		if sameLobby {
+			return false // hand-edited after this lobby was read: keep the edit
+		}
+		if len(snap.Members) < 2 && len(e.activePlayersLocked()) >= 2 {
+			// Host sitting alone in a lobby never wipes the names they typed in;
+			// the roster follows the lobby again as soon as a friend joins.
+			e.lobbySig = sig
+			return false
+		}
+	}
+	if e.matchRosterPinned && len(snap.Members) < 2 && len(e.activePlayersLocked()) >= 2 {
+		if lobbyMemberInRoster(snap.Members[0], e.players) {
+			// Host sitting alone in a lobby right after pulling/finishing a 5p match must not have
+			// those 5 teammates wiped back to 1 lonely player; lobby resumes once a friend joins.
+			e.lobbySig = sig
+			return false
+		}
+		// A different account logged into a solo lobby: release the previous account's match roster.
+		e.matchRosterPinned = false
+	}
+	if len(snap.Members) >= 2 {
+		e.matchRosterPinned = false
 	}
 
 	// Preserve existing factors, custom nicknames, and excluded flags in memory
@@ -1000,6 +1099,18 @@ func (e *Engine) SyncLobbyMembers(snap *lcu.LobbySnapshot) bool {
 		}
 	}
 
+	nextMode := e.mode
+	if snap.IsCustom || len(nextPlayers) > 5 {
+		nextMode = ModeCustom10
+	} else if e.mode == ModeCustom10 {
+		nextMode = Mode221
+	}
+	if e.rosterSource == "lcu" && nextMode == e.mode && sameRosterDetails(e.players, nextPlayers) && len(e.groups) > 0 && e.groupsValidLocked() {
+		// Periodic re-read of an unchanged lobby: no disk write, no window refresh.
+		e.lobbySig = sig
+		return false
+	}
+
 	rosterChanged := !samePlayerIDSet(e.players, nextPlayers)
 	isCustomTarget := snap.IsCustom || len(nextPlayers) > 5 || e.mode == ModeCustom10
 	if isCustomTarget && !samePlayerTeamAssignments(e.players, nextPlayers) {
@@ -1007,6 +1118,7 @@ func (e *Engine) SyncLobbyMembers(snap *lcu.LobbySnapshot) bool {
 	}
 	e.players = nextPlayers
 	e.rosterSource = "lcu"
+	e.lobbySig = sig
 
 	if snap.IsCustom || len(nextPlayers) > 5 {
 		if e.mode != ModeCustom10 {
@@ -1025,6 +1137,59 @@ func (e *Engine) SyncLobbyMembers(snap *lcu.LobbySnapshot) bool {
 	}
 	e.persistLocked()
 	return rosterChanged
+}
+
+func lobbyMemberInRoster(m lcu.LobbyMember, roster []Player) bool {
+	puuid := lcu.CleanPUUID(m.PUUID)
+	mName := normName(m.GameName)
+	if mName == "" {
+		mName = normName(m.DisplayName)
+	}
+	for _, p := range roster {
+		if puuid != "" && p.PUUID != "" && p.PUUID == puuid {
+			return true
+		}
+		if m.SummonerID > 0 && p.SummonerID > 0 && p.SummonerID == m.SummonerID {
+			return true
+		}
+		if mName != "" && ((p.GameName != "" && normName(p.GameName) == mName) || normName(p.Name) == mName) {
+			return true
+		}
+	}
+	return false
+}
+
+// lobbyMembershipSig identifies who is in the client lobby (and on which team), ignoring order.
+func lobbyMembershipSig(snap *lcu.LobbySnapshot) string {
+	parts := make([]string, 0, len(snap.Members)+1)
+	for i, m := range snap.Members {
+		id := lcu.CleanPUUID(m.PUUID)
+		if id == "" && m.SummonerID > 0 {
+			id = fmt.Sprintf("sid_%d", m.SummonerID)
+		}
+		if id == "" {
+			id = fmt.Sprintf("n%d_%s", i, normName(m.DisplayName))
+		}
+		parts = append(parts, fmt.Sprintf("%s@%d", id, m.TeamID))
+	}
+	sort.Strings(parts)
+	if snap.IsCustom {
+		parts = append(parts, "custom")
+	}
+	return strings.Join(parts, "|")
+}
+
+// sameRosterDetails reports whether two rosters are identical in order and every visible field.
+func sameRosterDetails(a, b []Player) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func samePlayerIDSet(a, b []Player) bool {
@@ -1552,6 +1717,9 @@ func (e *Engine) AddPlayer(name string) (*Player, error) {
 	}
 	p.Factor = e.recallFactorLocked(p)
 	e.players = append(e.players, p)
+	if !e.isDemo {
+		e.rosterSource = "manual" // a hand edit: the lobby re-read keeps it until the lobby changes
+	}
 	if len(e.activePlayersLocked()) > 5 && e.mode != ModeCustom10 && e.mode != ModeSolo {
 		e.mode = ModeCustom10
 	}
@@ -1601,19 +1769,27 @@ func (e *Engine) RemovePlayer(playerID string) error {
 	if e.activeVote != nil && (e.activeVote.TargetPlayerID == playerID || e.activeVote.ExcludedPlayerID == playerID) {
 		e.activeVote = nil
 	}
+	if !e.isDemo {
+		e.rosterSource = "manual" // a hand edit: the lobby re-read keeps it until the lobby changes
+	}
 	e.groupsLocked = false
 	e.buildDefaultGroupsLocked(false)
 	e.persistLocked()
 	return nil
 }
 
-// AddHook creates a new independent 1v1 side challenge ("把挂") between any two active players.
+// AddHook creates a new persistent 1v1 side challenge ("把挂") between any two active players.
 func (e *Engine) AddHook(playerAID, playerBID string, ratioA, ratioB int, usePersonal bool, note string) (*SideHook, error) {
+	return e.AddHookWithOptions(playerAID, playerBID, ratioA, ratioB, usePersonal, false, note)
+}
+
+// AddHookWithOptions creates a 1v1 side challenge ("把挂" when singleRound=false, "单局挂包" when singleRound=true).
+func (e *Engine) AddHookWithOptions(playerAID, playerBID string, ratioA, ratioB int, usePersonal bool, singleRound bool, note string) (*SideHook, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
 	if playerAID == "" || playerBID == "" || playerAID == playerBID {
-		return nil, fmt.Errorf("请选择两位不同的参战玩家绑定把挂")
+		return nil, fmt.Errorf("请选择两位不同的参战玩家绑定把挂/挂包")
 	}
 	var pA, pB *Player
 	for i := range e.players {
@@ -1628,10 +1804,13 @@ func (e *Engine) AddHook(playerAID, playerBID string, ratioA, ratioB int, usePer
 		return nil, fmt.Errorf("所选玩家不在当前名单内")
 	}
 	if pA.Excluded || pB.Excluded {
-		return nil, fmt.Errorf("已标记为「路人不算」的玩家无法绑定把挂")
+		return nil, fmt.Errorf("已标记为「路人不算」的玩家无法绑定把挂/挂包")
 	}
 	for _, h := range e.hooks {
-		if h.Active && ((h.PlayerAID == playerAID && h.PlayerBID == playerBID) || (h.PlayerAID == playerBID && h.PlayerBID == playerAID)) {
+		if h.Active && h.SingleRound == singleRound && ((h.PlayerAID == playerAID && h.PlayerBID == playerBID) || (h.PlayerAID == playerBID && h.PlayerBID == playerAID)) {
+			if singleRound {
+				return nil, fmt.Errorf("「%s」与「%s」本局已有生效中的单局挂包，可直接修改比例或对调", pA.Name, pB.Name)
+			}
 			return nil, fmt.Errorf("「%s」与「%s」已有生效中的把挂，可直接修改比例或对调", pA.Name, pB.Name)
 		}
 	}
@@ -1643,6 +1822,7 @@ func (e *Engine) AddHook(playerAID, playerBID string, ratioA, ratioB int, usePer
 		RatioA:            clampHookRatio(ratioA),
 		RatioB:            clampHookRatio(ratioB),
 		UsePersonalFactor: usePersonal,
+		SingleRound:       singleRound,
 		Active:            true,
 		Note:              strings.TrimSpace(note),
 	}
@@ -1654,6 +1834,11 @@ func (e *Engine) AddHook(playerAID, playerBID string, ratioA, ratioB int, usePer
 
 // UpdateHook modifies an existing side hook's opponents, ratio, factor mode, active state, or note.
 func (e *Engine) UpdateHook(hookID, playerAID, playerBID string, ratioA, ratioB int, usePersonal *bool, active *bool, note *string) (*SideHook, error) {
+	return e.UpdateHookWithOptions(hookID, playerAID, playerBID, ratioA, ratioB, usePersonal, nil, active, note)
+}
+
+// UpdateHookWithOptions modifies an existing side hook including its SingleRound (单局挂包) flag.
+func (e *Engine) UpdateHookWithOptions(hookID, playerAID, playerBID string, ratioA, ratioB int, usePersonal *bool, singleRound *bool, active *bool, note *string) (*SideHook, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
@@ -1698,6 +1883,9 @@ func (e *Engine) UpdateHook(hookID, playerAID, playerBID string, ratioA, ratioB 
 	if usePersonal != nil {
 		h.UsePersonalFactor = *usePersonal
 	}
+	if singleRound != nil {
+		h.SingleRound = *singleRound
+	}
 	if active != nil {
 		h.Active = *active
 	}
@@ -1706,8 +1894,8 @@ func (e *Engine) UpdateHook(hookID, playerAID, playerBID string, ratioA, ratioB 
 	}
 	if h.Active {
 		for i, other := range e.hooks {
-			if i != idx && other.Active && ((other.PlayerAID == h.PlayerAID && other.PlayerBID == h.PlayerBID) || (other.PlayerAID == h.PlayerBID && other.PlayerBID == h.PlayerAID)) {
-				return nil, fmt.Errorf("这两位玩家已存在另一条生效把挂")
+			if i != idx && other.Active && other.SingleRound == h.SingleRound && ((other.PlayerAID == h.PlayerAID && other.PlayerBID == h.PlayerBID) || (other.PlayerAID == h.PlayerBID && other.PlayerBID == h.PlayerAID)) {
+				return nil, fmt.Errorf("这两位玩家已存在另一条同类生效把挂/挂包")
 			}
 		}
 	}
@@ -2075,6 +2263,7 @@ func (e *Engine) SetManualRoster(names []string, hostIndex int) error {
 		e.rememberFactorLocked(p)
 	}
 	e.rosterSource = "manual"
+	e.matchRosterPinned = false
 	e.activeVote = nil
 	e.groupsLocked = false
 
@@ -2231,6 +2420,7 @@ func (e *Engine) CastVote(voterID string, approve bool) (*FactorVote, error) {
 func (e *Engine) CancelVote() {
 	e.mu.Lock()
 	e.activeVote = nil
+	e.bumpLocked()
 	e.mu.Unlock()
 }
 
@@ -2296,6 +2486,18 @@ func (e *Engine) ApplyMatchIngest(ing cloud.MatchIngestPayload) (*RoundResult, e
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
+	// Avoid duplicating the same gameId before touching active roster (demo mode checks again after restoring real history)
+	if !e.isDemo && ing.GameID != "" {
+		for i := range e.history {
+			if e.history[i].GameID == ing.GameID {
+				e.activeRoundID = e.history[i].ID
+				e.bumpLocked()
+				cp := e.history[i]
+				return &cp, nil
+			}
+		}
+	}
+
 	// If a real LCU game finishes while the UI is still showing a demo showcase,
 	// restore tonight's real persisted history & factors before settling.
 	if ing.Source == "lcu" && e.isDemo {
@@ -2305,30 +2507,20 @@ func (e *Engine) ApplyMatchIngest(ing cloud.MatchIngestPayload) (*RoundResult, e
 			for i := range e.history {
 				if e.history[i].GameID == ing.GameID {
 					e.activeRoundID = e.history[i].ID
+					e.bumpLocked()
 					cp := e.history[i]
 					return &cp, nil
 				}
 			}
 		}
-		if len(ing.Players) >= 2 && (e.isUntouchedDefaultSlotRosterLocked() || !rosterOverlapsIngest(e.players, ing.Players)) {
+		if len(ing.Players) >= 2 && (e.isUntouchedDefaultSlotRosterLocked() || !rosterOverlapsIngest(e.players, ing.Players) || (e.matchRosterPinned && !rosterMatchesIngestPUUIDs(e.players, ing.Players))) {
 			e.adoptRosterFromIngestLocked(ing)
 			e.rosterSource = "lcu"
 		}
-	} else if !e.isDemo && len(ing.Players) >= 2 && (len(e.players) < 2 || e.isUntouchedDefaultSlotRosterLocked() || (e.rosterSource == "lcu" && !rosterOverlapsIngest(e.players, ing.Players))) {
+	} else if !e.isDemo && len(ing.Players) >= 2 && (len(e.players) < 2 || e.isUntouchedDefaultSlotRosterLocked() || (e.rosterSource == "lcu" && !rosterOverlapsIngest(e.players, ing.Players)) || (e.matchRosterPinned && !rosterMatchesIngestPUUIDs(e.players, ing.Players))) {
 		e.adoptRosterFromIngestLocked(ing)
 		if ing.Source == "lcu" {
 			e.rosterSource = "lcu"
-		}
-	}
-
-	// Avoid duplicating the same gameId
-	if ing.GameID != "" {
-		for i := range e.history {
-			if e.history[i].GameID == ing.GameID {
-				e.activeRoundID = e.history[i].ID
-				cp := e.history[i]
-				return &cp, nil
-			}
 		}
 	}
 
@@ -2605,10 +2797,31 @@ func (e *Engine) ApplyMatchIngest(ing cloud.MatchIngestPayload) (*RoundResult, e
 	}
 
 	rr := e.buildSettledRoundLocked(ing.GameID, queueName, ing.GameDurationSec, inputs, bannedByPlayerID, allBanned, extraExcluded)
+	e.completeSingleRoundHooksLocked(rr.HookResults)
 	e.history = append(e.history, rr)
 	e.activeRoundID = rr.ID
 	e.persistLocked()
 	return &rr, nil
+}
+
+func (e *Engine) completeSingleRoundHooksLocked(settled []SettledHook) {
+	if len(settled) == 0 || len(e.hooks) == 0 {
+		return
+	}
+	doneIDs := make(map[string]bool)
+	for _, sh := range settled {
+		if sh.SingleRound && sh.HookID != "" {
+			doneIDs[sh.HookID] = true
+		}
+	}
+	if len(doneIDs) == 0 {
+		return
+	}
+	for i := range e.hooks {
+		if e.hooks[i].SingleRound && doneIDs[e.hooks[i].ID] {
+			e.hooks[i].Active = false
+		}
+	}
 }
 
 func rosterOverlapsIngest(roster []Player, ingPlayers []cloud.MatchIngestPlayer) bool {
@@ -2629,6 +2842,32 @@ func rosterOverlapsIngest(roster []Player, ingPlayers []cloud.MatchIngestPlayer)
 		}
 	}
 	return false
+}
+
+// rosterMatchesIngestPUUIDs reports whether every active roster member with a known PUUID
+// actually appears in ingPlayers. Used when switching between pulled historical matches so
+// random teammates from Game 1 never hijack different random teammates in Game 2.
+func rosterMatchesIngestPUUIDs(roster []Player, ingPlayers []cloud.MatchIngestPlayer) bool {
+	ingPUUIDs := make(map[string]bool, len(ingPlayers))
+	for _, ip := range ingPlayers {
+		if pu := lcu.CleanPUUID(ip.PUUID); pu != "" {
+			ingPUUIDs[pu] = true
+		}
+	}
+	if len(ingPUUIDs) == 0 {
+		return true
+	}
+	checked := 0
+	for _, p := range roster {
+		if p.Excluded || p.PUUID == "" {
+			continue
+		}
+		checked++
+		if !ingPUUIDs[p.PUUID] {
+			return false
+		}
+	}
+	return checked > 0
 }
 
 func (e *Engine) isUntouchedDefaultSlotRosterLocked() bool {
@@ -2761,6 +3000,7 @@ func (e *Engine) adoptRosterFromIngestLocked(ing cloud.MatchIngestPayload) {
 		}
 	}
 	e.players = players
+	e.matchRosterPinned = true
 	e.pruneOrphanedHooksLocked()
 	e.groupsLocked = false
 	e.activeVote = nil
@@ -2820,10 +3060,228 @@ func (e *Engine) SettleManual(in ManualSettleInput) (*RoundResult, error) {
 	}
 
 	rr := e.buildSettledRoundLocked("", queueName, dur, inputs, nil, nil, nil)
+	e.completeSingleRoundHooksLocked(rr.HookResults)
 	e.history = append(e.history, rr)
 	e.activeRoundID = rr.ID
 	e.persistLocked()
 	return &rr, nil
+}
+
+// RecomputeRound recalculates an already-settled round under a chosen mode (2+2+1 / 2+2 / solo / custom10)
+// while preserving its exact raw damages, champions, KDA, banned augments, and historical factors.
+// When syncLiveMode is true, the engine's active mode on Tab 0 also updates to match.
+// When syncCurrentHooks is true, active side hooks ("把挂/挂包") currently configured on Tab 0 are applied.
+func (e *Engine) RecomputeRound(roundID string, mode Mode, syncLiveMode bool, syncCurrentHooks bool) (*RoundResult, error) {
+	if mode != Mode221 && mode != Mode22 && mode != ModeSolo && mode != ModeCustom10 {
+		return nil, fmt.Errorf("不支持的对局模式: %s", mode)
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	targetID := strings.TrimSpace(roundID)
+	if targetID == "" {
+		targetID = e.activeRoundID
+	}
+	rIdx := -1
+	for i := range e.history {
+		if e.history[i].ID == targetID {
+			rIdx = i
+			break
+		}
+	}
+	if rIdx < 0 && len(e.history) > 0 {
+		rIdx = len(e.history) - 1
+	}
+	if rIdx < 0 {
+		return nil, fmt.Errorf("当前没有可重新结算的对局")
+	}
+
+	orig := e.history[rIdx]
+	if syncLiveMode && e.mode != mode {
+		e.mode = mode
+		e.groupsLocked = false
+		e.buildDefaultGroupsLocked(false)
+	}
+	if orig.IsRemake {
+		orig.Mode = mode
+		e.history[rIdx] = orig
+		e.persistLocked()
+		cp := orig
+		return &cp, nil
+	}
+
+	// Collect all round participants, raw inputs, historical factors, and banned augments
+	inputs := make(map[string]ManualSettlePlayer, len(orig.RawInputs)+10)
+	for k, v := range orig.RawInputs {
+		inputs[k] = v
+	}
+	roundPlayers := make([]Player, 0, 10)
+	seenPID := make(map[string]bool, 10)
+	liveByID := make(map[string]Player, len(e.players))
+	for _, p := range e.players {
+		liveByID[p.ID] = p
+	}
+	bannedByPID := make(map[string][]cloud.BannedAugmentHit)
+	allBanned := make([]cloud.BannedAugmentHit, 0, len(orig.BannedAugments))
+	bannedSeen := make(map[string]bool)
+
+	collectPlayer := func(sp SettledPlayer, teamID int) {
+		if seenPID[sp.PlayerID] {
+			return
+		}
+		seenPID[sp.PlayerID] = true
+		if _, exists := inputs[sp.PlayerID]; !exists {
+			inputs[sp.PlayerID] = ManualSettlePlayer{
+				PlayerID:     sp.PlayerID,
+				Name:         sp.Name,
+				ChampionID:   sp.ChampionID,
+				ChampionName: sp.ChampionName,
+				RawDamage:    sp.RawDamage,
+				Kills:        sp.Kills,
+				Deaths:       sp.Deaths,
+				Assists:      sp.Assists,
+			}
+		}
+		if len(sp.BannedAugments) > 0 {
+			bannedByPID[sp.PlayerID] = append([]cloud.BannedAugmentHit(nil), sp.BannedAugments...)
+			for _, b := range sp.BannedAugments {
+				k := fmt.Sprintf("%s:%d", sp.PlayerID, b.AugmentID)
+				if !bannedSeen[k] {
+					bannedSeen[k] = true
+					allBanned = append(allBanned, b)
+				}
+			}
+		}
+		if lp, ok := liveByID[sp.PlayerID]; ok && !lp.Excluded {
+			cp := lp
+			if sp.PersonalFactor > 0 {
+				cp.Factor = clampFactor(sp.PersonalFactor)
+			}
+			if cp.TeamID == 0 && teamID != 0 {
+				cp.TeamID = teamID
+			}
+			roundPlayers = append(roundPlayers, cp)
+		} else {
+			f := sp.PersonalFactor
+			if f <= 0 {
+				f = DefaultFactor
+			}
+			roundPlayers = append(roundPlayers, Player{
+				ID:            sp.PlayerID,
+				Name:          sp.Name,
+				ProfileIconID: sp.ProfileIconID,
+				ChampionID:    sp.ChampionID,
+				ChampionName:  sp.ChampionName,
+				TeamID:        teamID,
+				Factor:        clampFactor(f),
+				AvatarColor:   sp.AvatarColor,
+			})
+		}
+	}
+	for _, g := range orig.Groups {
+		tid := 0
+		if g.ID == "BLUE" {
+			tid = 100
+		} else if g.ID == "RED" {
+			tid = 200
+		}
+		for _, sp := range g.Players {
+			collectPlayer(sp, tid)
+		}
+	}
+	for _, sp := range orig.OutsidePlayers {
+		collectPlayer(sp, 0)
+	}
+	if len(roundPlayers) == 0 {
+		return nil, fmt.Errorf("本局没有可重新结算的玩家数据")
+	}
+
+	// Determine hooks to evaluate
+	var evalHooks []SideHook
+	if syncCurrentHooks {
+		evalHooks = append([]SideHook(nil), e.hooks...)
+		// Keep any already-settled single-round hook for this round if still present in e.hooks as inactive
+		settledSingle := make(map[string]bool)
+		for _, hk := range orig.HookResults {
+			if hk.SingleRound && hk.HookID != "" {
+				settledSingle[hk.HookID] = true
+			}
+		}
+		for i := range evalHooks {
+			if settledSingle[evalHooks[i].ID] {
+				evalHooks[i].Active = true
+			}
+		}
+	} else {
+		evalHooks = make([]SideHook, 0, len(orig.HookResults))
+		for _, hk := range orig.HookResults {
+			if !seenPID[hk.PlayerAID] || !seenPID[hk.PlayerBID] {
+				continue
+			}
+			evalHooks = append(evalHooks, SideHook{
+				ID:                hk.HookID,
+				PlayerAID:         hk.PlayerAID,
+				PlayerBID:         hk.PlayerBID,
+				RatioA:            hk.RatioA,
+				RatioB:            hk.RatioB,
+				UsePersonalFactor: hk.UsePersonalFactor,
+				SingleRound:       hk.SingleRound,
+				Active:            true,
+				Note:              hk.Note,
+			})
+		}
+	}
+
+	// Save live engine state, compute recomputed round cleanly, then restore live engine state
+	savedMode := e.mode
+	savedPlayers := append([]Player(nil), e.players...)
+	savedGroups := cloneGroupsSlice(e.groups)
+	savedHooks := append([]SideHook(nil), e.hooks...)
+
+	e.mode = mode
+	e.players = roundPlayers
+	e.hooks = evalHooks
+	// If live groups already match the target mode and cover the exact same player set, use them
+	// (so host's custom draw/swap on Tab 0 is faithfully applied!); otherwise build default groups for target mode.
+	useSavedGroups := savedMode == mode && samePlayerIDSet(savedPlayers, roundPlayers) && e.groupsValidForLocked(savedGroups)
+	if useSavedGroups {
+		e.groups = cloneGroupsSlice(savedGroups)
+	} else {
+		e.buildDefaultGroupsLocked(false)
+	}
+
+	rebuilt := e.buildSettledRoundLocked(orig.GameID, orig.QueueName, orig.DurationSec, inputs, bannedByPID, allBanned, orig.ExcludedNames)
+	rebuilt.ID = orig.ID
+	rebuilt.RoundNumber = orig.RoundNumber
+	rebuilt.CreatedAt = orig.CreatedAt
+	rebuilt.ReportText = formatRoundReport(rebuilt)
+	e.history[rIdx] = rebuilt
+	e.activeRoundID = rebuilt.ID
+
+	e.mode = savedMode
+	e.players = savedPlayers
+	e.groups = savedGroups
+	e.hooks = savedHooks
+
+	e.persistLocked()
+	cp := rebuilt
+	return &cp, nil
+}
+
+// RoundByGameID returns a copy of the settled round with matching gameID (if any).
+func (e *Engine) RoundByGameID(gameID string) *RoundResult {
+	if strings.TrimSpace(gameID) == "" {
+		return nil
+	}
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	for i := len(e.history) - 1; i >= 0; i-- {
+		if e.history[i].GameID == gameID {
+			cp := e.history[i]
+			return &cp
+		}
+	}
+	return nil
 }
 
 // ExcludePlayerFromRound marks a player as a random stranger ("路人不算") and immediately
@@ -3397,6 +3855,7 @@ func (e *Engine) buildSettledRoundLocked(
 			RatioB:            rB,
 			RatioLabel:        FormatHookRatio(rA, rB),
 			UsePersonalFactor: h.UsePersonalFactor,
+			SingleRound:       h.SingleRound,
 			RawA:              spA.RawDamage,
 			RawB:              spB.RawDamage,
 			FactorA:           pA.Factor,
@@ -3573,13 +4032,17 @@ func formatRoundReport(rr RoundResult) string {
 		}
 	}
 	if len(rr.HookResults) > 0 {
-		b.WriteString("【本局独立把挂结算】\n")
+		b.WriteString("【本局独立把挂 / 挂包结算】\n")
 		for _, hk := range rr.HookResults {
+			kindTag := "把挂"
+			if hk.SingleRound {
+				kindTag = "单局挂包"
+			}
 			notePart := ""
 			if hk.Note != "" {
 				notePart = " · " + hk.Note
 			}
-			fmt.Fprintf(&b, "· %s vs %s（%s%s）：%s\n", hk.PlayerAName, hk.PlayerBName, hk.RatioLabel, notePart, hk.FormulaText)
+			fmt.Fprintf(&b, "· [%s] %s vs %s（%s%s）：%s\n", kindTag, hk.PlayerAName, hk.PlayerBName, hk.RatioLabel, notePart, hk.FormulaText)
 		}
 	}
 	if len(rr.ExcludedNames) > 0 {
@@ -3602,6 +4065,7 @@ func (e *Engine) SelectRound(roundID string) error {
 	for _, r := range e.history {
 		if r.ID == roundID {
 			e.activeRoundID = r.ID
+			e.bumpLocked()
 			return nil
 		}
 	}
@@ -3965,11 +4429,14 @@ func (e *Engine) Snapshot() StateSnapshot {
 	}
 
 	return StateSnapshot{
+		Rev:           e.rev,
+		Instance:      e.instance,
 		Mode:          e.mode,
 		ModeFormula:   e.modeFormulaLocked(),
 		RosterSource:  e.rosterSource,
 		IsDemo:        e.isDemo,
 		DemoPreset:    e.demoPreset,
+		Placeholder:   !e.isDemo && e.isUntouchedDefaultSlotRosterLocked(),
 		GroupsLocked:  e.groupsLocked,
 		CurrentStep:   step,
 		Players:       players,
@@ -3988,8 +4455,13 @@ func (e *Engine) Snapshot() StateSnapshot {
 func (e *Engine) LoadDemoPreset(preset string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	defer e.bumpLocked()
 
 	switch strings.ToLower(strings.TrimSpace(preset)) {
+	case "exit", "off", "real":
+		// Leave demo showcase mode and restore tonight's real roster / history.
+		e.exitDemoLocked()
+		return nil
 	case "", "5p", "2+2+1":
 		e.stashRealSessionLocked()
 		e.loadDemo5pLocked(Mode221)
@@ -4067,6 +4539,7 @@ func (e *Engine) OpenDemoVote() {
 	}
 	e.evaluateVoteLocked(v)
 	e.activeVote = v
+	e.bumpLocked()
 }
 
 func (e *Engine) loadDemo5pLocked(mode Mode) {

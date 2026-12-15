@@ -107,6 +107,28 @@
       const text = Number.isInteger(r) ? String(r) : r.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
       return '<span class="pill">×' + text + '</span>';
     }
+    const MODE_LABELS = { '2+2+1': '2+2+1', '2+2': '2+2', solo: '个人赛', custom10: '十人自定义' };
+    function buildSetupHtml(dmg) {
+      if (!dmg || dmg.placeholder || !Array.isArray(dmg.players) || dmg.players.length === 0) return '';
+      const byId = {};
+      dmg.players.forEach(p => { byId[p.id] = p; });
+      const title = (dmg.isDemo ? '示例数据 · ' : '当前模式 ') + (MODE_LABELS[dmg.mode] || dmg.mode) +
+        (dmg.mode === 'solo' ? '' : (dmg.groupsLocked ? ' · 已抽签锁定' : ' · 尚未抽签'));
+      let rows = '';
+      if (dmg.mode === 'solo') {
+        rows = dmg.players.filter(p => !p.excluded).map((p, i) =>
+          '<tr><td>#' + (i + 1) + '</td><td>' + esc(p.name) + '</td></tr>').join('');
+      } else {
+        rows = (dmg.groups || []).map(g => {
+          const names = (g.playerIds || []).map(id => byId[id]).filter(p => p && !p.excluded).map(p => esc(p.name));
+          if (!names.length) return '';
+          const label = g.outsideMain ? '场外' : (g.id === 'BLUE' ? '蓝方' : g.id === 'RED' ? '红方' : (g.id + ' 组'));
+          return '<tr><td>' + esc(label) + fmtMult(g.multiplier) + '</td><td>' + names.join(' / ') + '</td></tr>';
+        }).join('');
+      }
+      return '<div style="padding:2px 0 6px;color:#E3B35B;font-weight:700;">' + esc(title) + '</div>' +
+        '<table><tbody>' + rows + '</tbody></table>';
+    }
     async function tick() {
       try {
         const [sRes, dRes] = await Promise.all([
@@ -175,15 +197,37 @@
           }
           body.innerHTML = html;
         } else {
-          badge.textContent = d.lcuStatus === 'connected' ? 'LOL 已连接' : '待机中';
-          body.textContent = d.lcuStatus === 'elevation_required'
-            ? '检测到 WeGame 管理员运行，请在主界面点击「管理员重启」'
-            : '等待进入海克斯大乱斗对局...';
+          badge.textContent = d.lcuStatus === 'connected'
+            ? ((d.summoner && d.summoner.name) ? d.summoner.name : 'LOL 已连接')
+            : '待机中';
+          const setupHtml = buildSetupHtml(dmg);
+          if (d.lcuStatus === 'elevation_required') {
+            body.textContent = '检测到 WeGame 管理员运行，请在主界面点击「管理员重启」';
+          } else if (d.modeNotice) {
+            body.textContent = d.modeNotice;
+          } else if (setupHtml) {
+            body.innerHTML = setupHtml;
+          } else {
+            body.textContent = '等待进入海克斯大乱斗对局...';
+          }
         }
       } catch {}
     }
     tick();
-    setInterval(tick, 1500);
+    // Instant updates when the host clicks in the main window; slow poll only as a fallback.
+    let lastTickAt = Date.now();
+    let tickTimer = null;
+    const scheduleTick = () => {
+      if (tickTimer) return;
+      tickTimer = setTimeout(() => { tickTimer = null; lastTickAt = Date.now(); tick(); }, 30);
+    };
+    try {
+      const es = new EventSource('/api/events');
+      es.addEventListener('change', scheduleTick);
+    } catch {}
+    setInterval(() => {
+      if (Date.now() - lastTickAt >= 3000) { lastTickAt = Date.now(); tick(); }
+    }, 1000);
   </script>
 </body>
 </html>

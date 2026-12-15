@@ -28,12 +28,12 @@
 | 入口 / 下载线路 | 地址 | 说明 |
 | :--- | :--- | :--- |
 | **在线牧场账本（公网多桌联机）** | [https://hd.thewzy.com](https://hd.thewzy.com) | 电脑 / 手机 / 微信打开即用，扫码建桌实时 SSE 同步 |
-| **Windows 助手官网直连（推荐）** | [HexAramAssistant.exe](https://hd.thewzy.com/downloads/HexAramAssistant.exe) | 华为云高速直连（最新构建）· **`8.06 MB`**（`8,446,464` bytes）· 免安装双击即用 · [SHA-256 校验](https://hd.thewzy.com/downloads/HexAramAssistant.exe.sha256) |
+| **Windows 助手官网直连（推荐）** | [HexAramAssistant.exe](https://hd.thewzy.com/downloads/HexAramAssistant.exe) | 华为云高速直连（最新构建）· **`8.21 MB`**（`8,610,816` bytes）· 免安装双击即用 · [SHA-256 校验](https://hd.thewzy.com/downloads/HexAramAssistant.exe.sha256) |
 | **GitHub 加速镜像 1（ghfast）** | [ghfast.top/…/v2.0.0/HexAramAssistant.exe](https://ghfast.top/https://github.com/ekko030120/hex-aram-ledger/releases/download/v2.0.0/HexAramAssistant.exe) | 国内高速加速下载通道 |
 | **GitHub 加速镜像 2（gh-proxy）** | [gh-proxy.com/…/v2.0.0/HexAramAssistant.exe](https://gh-proxy.com/https://github.com/ekko030120/hex-aram-ledger/releases/download/v2.0.0/HexAramAssistant.exe) | 备用国内加速通道 |
 | **GitHub 官方 Release** | [v2.0.0 Release 页面](https://github.com/ekko030120/hex-aram-ledger/releases/tag/v2.0.0) | 原始归档与版本更新日志 |
 
-- **官网直连最新构建 SHA-256**：`68b6f9fbe62411077a13cdee5c2ce95fd1868cdc679d8f4d2b55bf702ef94c12`
+- **官网直连最新构建 SHA-256**：`88123a3a41c3b89936faa1bfc2230b796ed37d5bf9dd40462aa5e111ede68984`
 - **PowerShell 校验命令**：`Get-FileHash .\HexAramAssistant.exe -Algorithm SHA256`
 
 ---
@@ -49,6 +49,11 @@
 1. 下载 **[HexAramAssistant.exe](https://hd.thewzy.com/downloads/HexAramAssistant.exe)**（任意中文/英文路径均可，无需解压与安装），直接双击启动。
 2. 英雄联盟（国服 WeGame / 外服 Riot 客户端）进大厅后自动同步名单（支持点击 `✏️` 自定义主播/好友昵称，4 人匹配路人可一键排除）；选择 **`2+2+1`** / **`2+2`**（支持场外把挂与几比几透明计算） / **`个人赛`**（结算直接按个人排行） / **`十人自定义`**，需要调整个人倍率时点击 **「调系数」** 发起严格 `>2/3` 投票。
 3. 对局结束瞬间自动抓取精准对英雄伤害并展示双层占比条与今晚总榜；如需和手机端牧场账本联动，点右上角 **「管理」** 填入云端 6 位房号即可自动推送（不绑定亦可 100% 离线单机使用）。
+
+### 场景 C：电脑助手 + 网页一起用（开黑推荐，点什么网页就跟什么）
+1. 网页开桌拿到 6 位房号；电脑助手右上角 **「管理 → 云端多设备同步」** 填房号点 **「连接同步」**（或在网页 **「记一局 → 桌面助手 · LCU 自动推数」** 里点 **「一键拉起并绑定」**）。
+2. 在助手里点 **`2+2+1`** / **`2+2`** / **`个人赛`** / **`十人自定义`**、点 **「重新抽签」**：网页 **「记一局」** 顶部立刻显示同样的模式和分组，本局自动跟随（助手选 `2+2`，网页就是 `212 / 2v2`，场外把挂的人不计主盘）。
+3. 每局结束，助手把伤害连同分组、个人系数一起推到网页，弹窗里点 **「确认填入本局」** 即可，排到的路人自动跳过；网页显示的胜方与助手判定一致。
 
 ---
 
@@ -164,6 +169,25 @@
 <summary><strong>4. 为什么游戏内原生置顶 HUD 没显示在游戏画面上方？</strong></summary>
 
 请将《英雄联盟》游戏内「视频 → 窗口模式」设为 **「无边框」**（独占全屏模式会遮挡所有系统级置顶悬浮窗）。拖动 HUD 任意空白处即可自由调整角落位置。
+</details>
+
+<details>
+<summary><strong>5. 助手里的名单什么时候跟着客户端大厅变？</strong></summary>
+
+大厅里有人进出（或自定义房间换队）时，名单自动跟随大厅；你在助手里手动加 / 删的人会一直保留，直到大厅成员变化。看「示例数据」时不会被大厅打断，点 **「退出示例」** 或开始真实对局会自动回到真实名单。
+</details>
+
+<details>
+<summary><strong>6. 哪些对局会被计入？打了别的模式会不会被算进去？</strong></summary>
+
+只计入 **极地大乱斗** 和 **海克斯大乱斗**（匹配、海克斯巅峰赛、冠军杯赛，以及嚎哭深渊上的自定义房间）。召唤师峡谷（包括峡谷自定义 5v5 内战）、斗魂竞技场、无限火力、云顶之弈、人机、大乱斗 1v1 等 **一律不计入**：不显示实时数据、不推送到网页、赛后也不结算，助手里会提示「这局是 XX，不是大乱斗」。在别的模式的大厅里，名单也不会跟着变，切回大乱斗大厅后自动恢复同步。
+</details>
+
+<details>
+<summary><strong>7. 把挂与单局挂包在哪挂？已结算的对局怎么切换 2+2+1 / 个人赛？</strong></summary>
+
+- **桌面助手**：在 **「对局」** 页顶部点 **「⚔️ 把挂 / 挂包」** 或任意玩家行末的 **「挂」**，即可选择 **持续把挂**（每局自动结算并累计今晚比分）或 **单局挂包**（只算下一局，打完自动停用），自由设置几比几伤害比；在 **「结算」** 页顶部可直接一键切换本局结算方式（`2+2+1` / `2+2` / `个人赛` / `十人自定义`）并重算总榜，也可点 **「导入近期战绩」** 从当前登录账号的近期大乱斗记录里挑选任意局导入。
+- **网页牧场账本**：在 **「记一局」** 玩家表下方常驻 **「⚔️ 把挂 / 挂包」** 按钮，点开即可添加跨局 **持续把挂** 或本局 **单局挂包 1v1 / 1v4 围剿包**。
 </details>
 
 ---

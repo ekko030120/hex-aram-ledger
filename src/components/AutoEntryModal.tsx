@@ -31,6 +31,7 @@ import {
   parseScoreboardOcrText,
   saveSummonerBindings,
 } from '../ocr/scoreboardParser';
+import { assistantGroupLabel, formatFactorPct } from '../sync/assistantSetup';
 import {
   DetectedAugmentViolation,
   MappedPlayerImportRow,
@@ -720,7 +721,7 @@ export const AutoEntryModal: React.FC<AutoEntryModalProps> = ({
 
                 {pendingIngests.length === 0 ? (
                   <div className="text-zinc-500 py-2">
-                    暂无待处理的客户端自动推送战绩。运行下方伴侣脚本后，每局极地/海克斯大乱斗结束会自动弹到这里（也可先跑 <code>--demo-push</code> 测试链路）。
+                    暂无待处理的战绩。电脑上打开桌面助手并绑定本桌后，每局大乱斗结束会自动弹到这里。
                   </div>
                 ) : (
                   <div className="space-y-2">
@@ -801,9 +802,14 @@ export const AutoEntryModal: React.FC<AutoEntryModalProps> = ({
                       <Download className="w-4 h-4 text-[#e5c886] shrink-0" aria-hidden="true" />
                       Windows 桌面助手（免安装单文件 · 零依赖开箱即用）
                     </div>
-                    <p className="text-[11px] text-zinc-300 leading-relaxed">
-                      下载 <code>HexAramAssistant.exe</code> 双击即可运行（无需装 Python / Node），内置置顶悬浮窗（HUD）与 <code>hexaram://</code> 一键绑定，自动适配国服 WeGame UAC 提权提示并强制直连本机回环（无视代理/加速器）。
-                    </p>
+                    <ol className="text-[11px] text-zinc-300 leading-relaxed list-decimal pl-4 space-y-0.5">
+                      <li>下载 <code>HexAramAssistant.exe</code>，双击运行（免安装，先开着英雄联盟客户端）。</li>
+                      <li>
+                        点右边「一键拉起并绑定」；或在助手右上角「管理 → 云端多设备同步」填房号
+                        {liveRoomCode ? <> <strong className="text-[#f5e3b3]">{liveRoomCode}</strong></> : null}。
+                      </li>
+                      <li>助手里选好 2+2+1 / 2+2 / 个人赛，本页会自动跟着变；每局结束战绩自动弹到这里核对。</li>
+                    </ol>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
@@ -888,92 +894,97 @@ export const AutoEntryModal: React.FC<AutoEntryModalProps> = ({
                 )}
               </div>
 
-              {/* Windows Companion Script Setup Guide */}
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                <div className="p-3.5 rounded-xl surface-recessed border-[#d8b56c]/25 space-y-2.5">
-                  <div className="font-bold text-[#e8cb8a] flex items-center gap-1.5">
-                    <Terminal className="w-4 h-4" />
-                    Windows 本机 LCU 伴侣脚本启动指南（零 pip 依赖）
-                  </div>
-                  <p className="text-[11px] text-zinc-400 leading-relaxed">
-                    内置脚本位于 <code className="text-[#e8cb8a]">companion/lcu_bridge.py</code>（亦可双击 <code className="text-[#e8cb8a]">companion/start_lcu_bridge.bat</code>）。采用<strong>双通道发现机制</strong>：优先读 <code>lockfile</code>，针对国服 WeGame 出现 0 字节 <code>lockfile</code> 时自动回退读取 <code>LeagueClientUx.exe</code> 命令行参数提取端口与 Token，无需管理员权限。
-                  </p>
-
-                  <div className="space-y-1.5">
-                    <div className="text-[11px] text-zinc-400">
-                      1. 持续监听模式（每局结束自动推数）：
+              {/* Developer-only alternatives: folded so newcomers only see the EXE */}
+              <details className="rounded-xl surface-recessed">
+                <summary className="px-3.5 py-2.5 cursor-pointer select-none text-[12px] font-semibold text-zinc-300">
+                  高级（一般用不到）：Python 伴侣脚本 / 离线粘贴战绩 JSON
+                </summary>
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 p-3.5 pt-1">
+                  <div className="p-3.5 rounded-xl surface-recessed border-[#d8b56c]/25 space-y-2.5">
+                    <div className="font-bold text-[#e8cb8a] flex items-center gap-1.5">
+                      <Terminal className="w-4 h-4" />
+                      Windows 本机 LCU 伴侣脚本启动指南（零 pip 依赖）
                     </div>
-                    <div className="flex items-center gap-1.5">
-                      <code className="flex-1 px-2.5 py-1.5 rounded-lg surface-recessed text-[#e8cb8a] font-mono text-[11px] break-all">
-                        {lcuWatchCmd}
-                      </code>
+                    <p className="text-[11px] text-zinc-400 leading-relaxed">
+                      内置脚本位于 <code className="text-[#e8cb8a]">companion/lcu_bridge.py</code>（亦可双击 <code className="text-[#e8cb8a]">companion/start_lcu_bridge.bat</code>）。采用<strong>双通道发现机制</strong>：优先读 <code>lockfile</code>，针对国服 WeGame 出现 0 字节 <code>lockfile</code> 时自动回退读取 <code>LeagueClientUx.exe</code> 命令行参数提取端口与 Token，无需管理员权限。
+                    </p>
+
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] text-zinc-400">
+                        1. 持续监听模式（每局结束自动推数）：
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <code className="flex-1 px-2.5 py-1.5 rounded-lg surface-recessed text-[#e8cb8a] font-mono text-[11px] break-all">
+                          {lcuWatchCmd}
+                        </code>
+                        <button
+                          type="button"
+                          onClick={() => void copyCommand('watch', lcuWatchCmd)}
+                          className="px-2 py-1.5 rounded-lg btn-ghost text-zinc-200 cursor-pointer shrink-0"
+                          title="复制启动命令"
+                        >
+                          {copiedCmd === 'watch' ? (
+                            <Check className="w-3.5 h-3.5 text-emerald-400" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] text-zinc-400">
+                        2. 不开游戏直接测试推送链路（发送模拟大乱斗战绩）：
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <code className="flex-1 px-2.5 py-1.5 rounded-lg surface-recessed text-[#f2dfb0] font-mono text-[11px] break-all">
+                          {lcuDemoCmd}
+                        </code>
+                        <button
+                          type="button"
+                          onClick={() => void copyCommand('demo', lcuDemoCmd)}
+                          className="px-2 py-1.5 rounded-lg btn-ghost text-zinc-200 cursor-pointer shrink-0"
+                          title="复制测试命令"
+                        >
+                          {copiedCmd === 'demo' ? (
+                            <Check className="w-3.5 h-3.5 text-emerald-400" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Offline LCU JSON paste */}
+                  <div className="p-3.5 rounded-xl surface-recessed space-y-2.5 flex flex-col">
+                    <div className="font-bold text-zinc-200 flex items-center gap-1.5">
+                      <FileJson className="w-4 h-4 text-[#e8cb8a]" />
+                      纯离线备选：粘贴 / 导入 LCU 战绩 JSON
+                    </div>
+                    <p className="text-[11px] text-zinc-400">
+                      若不启动后端同步服，可运行 <code>python companion/lcu_bridge.py --push-latest --dump-json match.json</code>，将生成的 JSON 粘贴于此直接导入（亦兼容原生 Riot LCU Match JSON）。
+                    </p>
+                    <textarea
+                      value={lcuJsonInput}
+                      onChange={(e) => setLcuJsonInput(e.target.value)}
+                      rows={5}
+                      placeholder='粘贴 {"players":[...]} 或 Riot LCU {"participants":[...]} JSON...'
+                      className="w-full flex-1 px-3 py-2 rounded-lg input-luxe text-zinc-200 font-mono text-[11px]"
+                    />
+                    <div className="flex justify-end">
                       <button
                         type="button"
-                        onClick={() => void copyCommand('watch', lcuWatchCmd)}
-                        className="px-2 py-1.5 rounded-lg btn-ghost text-zinc-200 cursor-pointer shrink-0"
-                        title="复制启动命令"
+                        disabled={!lcuJsonInput.trim()}
+                        onClick={handleParseLcuJson}
+                        className="px-3.5 py-1.5 rounded-lg btn-gold disabled:opacity-40  font-bold cursor-pointer"
                       >
-                        {copiedCmd === 'watch' ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-400" />
-                        ) : (
-                          <Copy className="w-3.5 h-3.5" />
-                        )}
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <div className="text-[11px] text-zinc-400">
-                      2. 不开游戏直接测试推送链路（发送模拟大乱斗战绩）：
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <code className="flex-1 px-2.5 py-1.5 rounded-lg surface-recessed text-[#f2dfb0] font-mono text-[11px] break-all">
-                        {lcuDemoCmd}
-                      </code>
-                      <button
-                        type="button"
-                        onClick={() => void copyCommand('demo', lcuDemoCmd)}
-                        className="px-2 py-1.5 rounded-lg btn-ghost text-zinc-200 cursor-pointer shrink-0"
-                        title="复制测试命令"
-                      >
-                        {copiedCmd === 'demo' ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-400" />
-                        ) : (
-                          <Copy className="w-3.5 h-3.5" />
-                        )}
+                        解析 LCU JSON
                       </button>
                     </div>
                   </div>
                 </div>
-
-                {/* Offline LCU JSON paste */}
-                <div className="p-3.5 rounded-xl surface-recessed space-y-2.5 flex flex-col">
-                  <div className="font-bold text-zinc-200 flex items-center gap-1.5">
-                    <FileJson className="w-4 h-4 text-[#e8cb8a]" />
-                    纯离线备选：粘贴 / 导入 LCU 战绩 JSON
-                  </div>
-                  <p className="text-[11px] text-zinc-400">
-                    若不启动后端同步服，可运行 <code>python companion/lcu_bridge.py --push-latest --dump-json match.json</code>，将生成的 JSON 粘贴于此直接导入（亦兼容原生 Riot LCU Match JSON）。
-                  </p>
-                  <textarea
-                    value={lcuJsonInput}
-                    onChange={(e) => setLcuJsonInput(e.target.value)}
-                    rows={5}
-                    placeholder='粘贴 {"players":[...]} 或 Riot LCU {"participants":[...]} JSON...'
-                    className="w-full flex-1 px-3 py-2 rounded-lg input-luxe text-zinc-200 font-mono text-[11px]"
-                  />
-                  <div className="flex justify-end">
-                    <button
-                      type="button"
-                      disabled={!lcuJsonInput.trim()}
-                      onClick={handleParseLcuJson}
-                      className="px-3.5 py-1.5 rounded-lg btn-gold disabled:opacity-40  font-bold cursor-pointer"
-                    >
-                      解析 LCU JSON
-                    </button>
-                  </div>
-                </div>
-              </div>
+              </details>
             </div>
           )}
 
@@ -1080,7 +1091,32 @@ export const AutoEntryModal: React.FC<AutoEntryModalProps> = ({
                                 ({row.championName})
                               </span>
                             )}
+                            {row.assistantGroup && !row.excluded && (
+                              <span
+                                className="px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-200 text-[10px] font-bold"
+                                title="电脑助手本局的分组"
+                              >
+                                {assistantGroupLabel(row.assistantGroup, row.assistantGroup === 'C' ? 2 : 1)}
+                              </span>
+                            )}
+                            {row.excluded && (
+                              <span
+                                className="px-1.5 py-0.2 rounded bg-white/[0.06] text-zinc-400 text-[10px] font-bold"
+                                title="电脑助手里标记为路人，不计入"
+                              >
+                                路人·不计
+                              </span>
+                            )}
                           </div>
+                          {(row.displayName || (row.assistantFactorPct && row.assistantFactorPct !== 100)) && (
+                            <span className="block text-[10px] text-[#e5c886]">
+                              {row.displayName ? `助手昵称：${row.displayName}` : ''}
+                              {row.displayName && row.assistantFactorPct && row.assistantFactorPct !== 100 ? ' · ' : ''}
+                              {row.assistantFactorPct && row.assistantFactorPct !== 100
+                                ? `个人系数 ×${formatFactorPct(row.assistantFactorPct)}`
+                                : ''}
+                            </span>
+                          )}
                           {row.matchScore >= 0.45 && (
                             <span className="text-[10px] text-emerald-400">
                               {row.matchScore >= 0.99

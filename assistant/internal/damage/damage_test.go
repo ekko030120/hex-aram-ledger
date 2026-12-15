@@ -489,7 +489,26 @@ func TestDemoModeExitPreservesPersistedHistoryAndFactorsAndPUUIDBannedAugments(t
 		t.Fatal(err)
 	}
 
-	// 3. Re-enter real LCU lobby -> MUST exit demo and restore REAL_GAME_1 & b1's 1.40x factor without wiping disk!
+	// 3. Re-reading the SAME lobby (the client is polled every few seconds) keeps the demo the
+	// host chose to look at; leaving it (button / lobby change / game start) restores
+	// REAL_GAME_1 & b1's 1.40x factor without wiping disk!
+	sameLobby := &lcu.LobbySnapshot{
+		QueueID: 2400,
+		Members: []lcu.LobbyMember{
+			{PUUID: "b1", DisplayName: "小明", TagLine: "1111", IsLeader: true},
+			{PUUID: "b2", DisplayName: "小明", TagLine: "2222"},
+			{PUUID: "b3", DisplayName: "三楼"},
+			{PUUID: "b4", DisplayName: "四楼"},
+			{PUUID: "b5", DisplayName: "五楼"},
+		},
+	}
+	eng.SyncLobbyMembers(sameLobby)
+	if !eng.Snapshot().IsDemo {
+		t.Fatal("re-reading the unchanged lobby must not kick the host out of demo data")
+	}
+	if !eng.ExitDemo() {
+		t.Fatal("ExitDemo should report that demo data was showing")
+	}
 	eng.SyncLobbyMembers(&lcu.LobbySnapshot{
 		QueueID: 2400,
 		Members: []lcu.LobbyMember{
@@ -1266,5 +1285,243 @@ func TestEditHookOpponentsAndSwapNeverCorruptsHistoricalLeaderboardWins(t *testi
 		if he.Draws != 0 {
 			t.Fatalf("no historical win should be miscounted as a draw: %+v", he)
 		}
+	}
+}
+
+func TestPulledMatchRosterSurvivesSoloLobbyReReadAndReleasesOnAccountSwitchOrFriendJoin(t *testing.T) {
+	storePath := filepath.Join(t.TempDir(), "solo_pull_pin.json")
+	eng := NewEngine(storePath)
+
+	// 1. User sits alone in an ARAM lobby
+	soloMe := &lcu.LobbySnapshot{
+		QueueID:  450,
+		GameMode: "ARAM",
+		MapID:    12,
+		Members: []lcu.LobbyMember{
+			{PUUID: "me-puuid", SummonerID: 17555783049, GameName: "鹿渊迢迢", DisplayName: "鹿渊迢迢", TagLine: "46381", IsLeader: true},
+		},
+	}
+	eng.SyncLobbyMembers(soloMe)
+	if len(eng.Snapshot().Players) != 1 {
+		t.Fatalf("expected 1 solo player initially, got %d", len(eng.Snapshot().Players))
+	}
+
+	// 2. User pulls their latest 5-player Hextech ARAM game -> roster adopts 5 players
+	rr, err := eng.ApplyMatchIngest(cloud.MatchIngestPayload{
+		Source:       "lcu",
+		GameID:       "301097254101",
+		QueueName:    "海克斯大乱斗",
+		MatchOutcome: "win",
+		Players: []cloud.MatchIngestPlayer{
+			{PUUID: "f1", SummonerName: "给你一jio要么#57636", ChampionName: "战争之影", Damage: 48272},
+			{PUUID: "f2", SummonerName: "毒一样得男人#37077", ChampionName: "探险家", Damage: 24214},
+			{PUUID: "f3", SummonerName: "愿梦中唯有暮光i#45329", ChampionName: "武器大师", Damage: 37934},
+			{PUUID: "me-puuid", SummonerName: "鹿渊迢迢#46381", ChampionName: "含羞蓓蕾", Damage: 67989},
+			{PUUID: "f5", SummonerName: "无敌提莫队长#94578", ChampionName: "荣耀行刑官", Damage: 34223},
+		},
+	})
+	if err != nil || rr == nil {
+		t.Fatalf("ApplyMatchIngest failed: %v", err)
+	}
+	if len(eng.Snapshot().Players) != 5 {
+		t.Fatalf("expected 5 adopted match players, got %d", len(eng.Snapshot().Players))
+	}
+
+	// 3. Repeated 1-person lobby polls (same account) MUST NOT wipe the 5-player match roster!
+	for i := 0; i < 3; i++ {
+		if eng.SyncLobbyMembers(soloMe) {
+			t.Fatal("solo lobby poll must not overwrite pulled 5-player match roster")
+		}
+	}
+	if got := len(eng.Snapshot().Players); got != 5 {
+		t.Fatalf("pulled 5-player match roster was wiped to %d players on solo lobby re-read", got)
+	}
+
+	// Reload from disk -> matchRosterPinned persists across restarts too
+	reloaded := NewEngine(storePath)
+	reloaded.SyncLobbyMembers(soloMe)
+	if got := len(reloaded.Snapshot().Players); got != 5 {
+		t.Fatalf("reloaded engine wiped pulled 5-player roster to %d on solo lobby poll", got)
+	}
+
+	// 4. A friend joins the lobby -> real multiplayer lobby cleanly takes over!
+	duoLobby := &lcu.LobbySnapshot{
+		QueueID:  2400,
+		GameMode: "KIWI",
+		MapID:    12,
+		Members: []lcu.LobbyMember{
+			{PUUID: "me-puuid", GameName: "鹿渊迢迢", DisplayName: "鹿渊迢迢", IsLeader: true},
+			{PUUID: "f3", GameName: "愿梦中唯有暮光i", DisplayName: "愿梦中唯有暮光i"},
+		},
+	}
+	if !reloaded.SyncLobbyMembers(duoLobby) {
+		t.Fatal("2-player lobby must update roster")
+	}
+	if got := len(reloaded.Snapshot().Players); got != 2 {
+		t.Fatalf("expected 2 players after friend joined, got %d", got)
+	}
+
+	// 5. Account switch: a different account sitting alone in a solo lobby releases old pinned match roster!
+	otherSolo := &lcu.LobbySnapshot{
+		QueueID:  450,
+		GameMode: "ARAM",
+		MapID:    12,
+		Members: []lcu.LobbyMember{
+			{PUUID: "other-acc", GameName: "新登录小号", DisplayName: "新登录小号", IsLeader: true},
+		},
+	}
+	if !eng.SyncLobbyMembers(otherSolo) {
+		t.Fatal("different account solo lobby should release previous account's pinned match roster")
+	}
+	if snap := eng.Snapshot(); len(snap.Players) != 1 || snap.Players[0].PUUID != "other-acc" {
+		t.Fatalf("expected new account solo roster, got %+v", snap.Players)
+	}
+}
+
+func TestRecomputeRoundSwitchesModesAndAutoCompletesSingleRoundPackageHooks(t *testing.T) {
+	eng := NewEngine(filepath.Join(t.TempDir(), "recompute_hooks.json"))
+	if err := eng.SetManualRoster([]string{"甲", "乙", "丙", "丁", "戊"}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.SetMode(Mode221); err != nil {
+		t.Fatal(err)
+	}
+	snap0 := eng.Snapshot()
+	ids := make([]string, 5)
+	for i, p := range snap0.Players {
+		ids[i] = p.ID
+	}
+
+	// Settle Round 1 under 2+2+1 (C = 戊 40k * 2 = 80k wins)
+	r1, err := eng.SettleManual(ManualSettleInput{
+		Players: []ManualSettlePlayer{
+			{PlayerID: ids[0], RawDamage: 60000}, // 甲 highest individual
+			{PlayerID: ids[1], RawDamage: 10000},
+			{PlayerID: ids[2], RawDamage: 20000},
+			{PlayerID: ids[3], RawDamage: 25000},
+			{PlayerID: ids[4], RawDamage: 40000},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r1.Mode != Mode221 || len(r1.WinnerLabels) != 1 || r1.WinnerLabels[0] != "C 组" {
+		t.Fatalf("expected C 组 to win in 2+2+1, got mode=%s winners=%v", r1.Mode, r1.WinnerLabels)
+	}
+
+	// Switch Round 1 to 个人赛 (solo) -> 甲 (60,000) MUST win and Tab 0 mode must sync to solo!
+	r1Solo, err := eng.RecomputeRound(r1.ID, ModeSolo, true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r1Solo.Mode != ModeSolo || len(r1Solo.SoloRanking) != 5 || r1Solo.SoloRanking[0].Player.Name != "甲" {
+		t.Fatalf("expected 甲 #1 in solo recompute, got mode=%s ranking=%+v", r1Solo.Mode, r1Solo.SoloRanking)
+	}
+	if eng.Mode() != ModeSolo {
+		t.Fatalf("expected live mode synced to solo, got %s", eng.Mode())
+	}
+	if lb := eng.Snapshot().Leaderboard; lb.TopWinnerName != "甲" || lb.TopWinnerWins != 1 {
+		t.Fatalf("leaderboard must reflect solo recompute winner 甲, got %+v", lb)
+	}
+
+	// Add 1 persistent 把挂 (甲 vs 乙, 1:1) AND 1 single-round 单局挂包 (丙 vs 丁, 1:1)
+	persistHk, err := eng.AddHookWithOptions(ids[0], ids[1], 100, 100, false, false, "长期把挂")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkgHk, err := eng.AddHookWithOptions(ids[2], ids[3], 100, 100, false, true, "单局挂包")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Recompute Round 1 into 2+2 with syncCurrentHooks=true -> A(70k) beats B(45k), 戊 is OUT, both hooks evaluated!
+	r1TwoTwo, err := eng.RecomputeRound(r1.ID, Mode22, true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r1TwoTwo.Mode != Mode22 || len(r1TwoTwo.OutsidePlayers) != 1 || len(r1TwoTwo.HookResults) != 2 {
+		t.Fatalf("expected 2+2 with 1 outside + 2 hook results, got mode=%s out=%d hooks=%d",
+			r1TwoTwo.Mode, len(r1TwoTwo.OutsidePlayers), len(r1TwoTwo.HookResults))
+	}
+	if !r1TwoTwo.HookResults[1].SingleRound {
+		t.Fatalf("expected second hook result marked SingleRound=true, got %+v", r1TwoTwo.HookResults[1])
+	}
+
+	// Settle Round 2 -> single-round 挂包 settles in Round 2 and auto-deactivates, persistent 把挂 stays active!
+	r2, err := eng.SettleManual(ManualSettleInput{
+		Players: []ManualSettlePlayer{
+			{PlayerID: ids[0], RawDamage: 30000},
+			{PlayerID: ids[1], RawDamage: 35000},
+			{PlayerID: ids[2], RawDamage: 40000},
+			{PlayerID: ids[3], RawDamage: 20000},
+			{PlayerID: ids[4], RawDamage: 25000},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r2.HookResults) != 2 {
+		t.Fatalf("expected both hooks settled in Round 2, got %d", len(r2.HookResults))
+	}
+	var pActive, pkgActive bool
+	for _, h := range eng.Snapshot().Hooks {
+		if h.ID == persistHk.ID {
+			pActive = h.Active
+		}
+		if h.ID == pkgHk.ID {
+			pkgActive = h.Active
+		}
+	}
+	if !pActive || pkgActive {
+		t.Fatalf("persistent hook must stay active (%v) and single-round package must auto-deactivate (%v)", pActive, pkgActive)
+	}
+}
+
+func TestPulledConsecutiveMatchesWithDifferentRandomTeammatesNeverMisattributeBannedAugments(t *testing.T) {
+	eng := NewEngine(filepath.Join(t.TempDir(), "diff_strangers.json"))
+	// Pull Game 1 (me + friend + 3 strangers A/B/C)
+	if _, err := eng.ApplyMatchIngest(cloud.MatchIngestPayload{
+		Source:       "lcu",
+		GameID:       "G1",
+		MatchOutcome: "win",
+		Players: []cloud.MatchIngestPlayer{
+			{PUUID: "me", SummonerName: "鹿渊迢迢#46381", Damage: 50000},
+			{PUUID: "fr", SummonerName: "愿梦中唯有暮光i#45329", Damage: 40000},
+			{PUUID: "s1", SummonerName: "给你一jio要么#57636", Damage: 30000},
+			{PUUID: "s2", SummonerName: "毒一样得男人#37077", Damage: 25000},
+			{PUUID: "s3", SummonerName: "无敌提莫队长#94578", Damage: 20000},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Add a hook between the two returning friends (me vs fr)
+	if _, err := eng.AddHook("me", "fr", 100, 100, false, "好友把挂"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Pull Game 2 (me + friend + 3 NEW strangers, one picked banned augment 1310 小丑学院)
+	r2, err := eng.ApplyMatchIngest(cloud.MatchIngestPayload{
+		Source:       "lcu",
+		GameID:       "G2",
+		MatchOutcome: "loss",
+		Players: []cloud.MatchIngestPlayer{
+			{PUUID: "me", SummonerName: "鹿渊迢迢#46381", Damage: 51396},
+			{PUUID: "fr", SummonerName: "愿梦中唯有暮光i#45329", Damage: 42000},
+			{PUUID: "lin", SummonerName: "天上掉下个琳妹妹#11111", Damage: 35000, Augments: []int{1310}},
+			{PUUID: "n2", SummonerName: "新队友二#22222", Damage: 28000},
+			{PUUID: "n3", SummonerName: "新队友三#33333", Damage: 22000},
+		},
+		BannedAugmentsDetected: []cloud.BannedAugmentHit{
+			{SummonerName: "天上掉下个琳妹妹#11111", PUUID: "lin", AugmentID: 1310, CNName: "小丑学院"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r2.BannedAugments) != 1 || r2.BannedAugments[0].SummonerName != "天上掉下个琳妹妹" {
+		t.Fatalf("banned augment must be attributed to 天上掉下个琳妹妹, got %+v", r2.BannedAugments)
+	}
+	if len(r2.HookResults) != 1 || r2.HookResults[0].PlayerAID != "me" || r2.HookResults[0].PlayerBID != "fr" {
+		t.Fatalf("hook between returning friends must survive and settle in Game 2, got %+v", r2.HookResults)
 	}
 }
