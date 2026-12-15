@@ -115,6 +115,17 @@ func hudSetupLines(ds damage.StateSnapshot) (string, string) {
 	if ds.Placeholder || len(ds.Players) == 0 {
 		return "", ""
 	}
+	if !ds.IsDemo && ds.RosterSource == "lcu" {
+		active := 0
+		for _, p := range ds.Players {
+			if !p.Excluded {
+				active++
+			}
+		}
+		if active == 1 {
+			return "当前仅你 1 人，等待车友进房", "单排路人局不会自动入账 · 车友进房后自动同步"
+		}
+	}
 	title := "当前模式 " + ModeLabel(ds.Mode)
 	if ds.IsDemo {
 		title = "示例数据 · " + ModeLabel(ds.Mode)

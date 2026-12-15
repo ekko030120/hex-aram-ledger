@@ -80,6 +80,7 @@ type LobbyHandoffSnapshot struct {
 
 type crewState struct {
 	mu                   sync.Mutex
+	generation           uint64
 	latestLobby          *LobbyHandoffSnapshot
 	activeMatchLobby     *LobbyHandoffSnapshot
 	handoffByGameID      map[string]*LobbyHandoffSnapshot
@@ -99,6 +100,8 @@ type crewState struct {
 	coplayWarmedAt  time.Time
 	warming         bool
 	warmDoneCh      chan struct{}
+	warmCancel      context.CancelFunc
+	pendingWarmIDs  []string
 
 	pendingConfirm    *PendingCrewConfirmation
 	lastSoloSkip      string
@@ -125,8 +128,18 @@ func (c *crewState) initLocked() {
 	}
 }
 
+func stripStrangerTag(name string) string {
+	s := strings.TrimSpace(name)
+	for _, suf := range []string{"(路人不算)", "（路人不算）", "(路人)", "（路人）"} {
+		if strings.HasSuffix(s, suf) {
+			s = strings.TrimSpace(strings.TrimSuffix(s, suf))
+		}
+	}
+	return s
+}
+
 func normCrewName(name string) string {
-	s := strings.ToLower(strings.TrimSpace(name))
+	s := strings.ToLower(stripStrangerTag(name))
 	if idx := strings.Index(s, "#"); idx > 0 {
 		s = strings.TrimSpace(s[:idx])
 	}
@@ -134,7 +147,7 @@ func normCrewName(name string) string {
 }
 
 func displayShortName(name string) string {
-	s := strings.TrimSpace(name)
+	s := stripStrangerTag(name)
 	if idx := strings.Index(s, "#"); idx > 0 {
 		s = strings.TrimSpace(s[:idx])
 	}
@@ -160,6 +173,12 @@ func cloneLobbyHandoff(src *LobbyHandoffSnapshot) *LobbyHandoffSnapshot {
 
 func (e *Engine) resetCrewState() {
 	e.crew.mu.Lock()
+	e.crew.generation++
+	cancel := e.crew.warmCancel
+	e.crew.warmCancel = nil
+	e.crew.warming = false
+	e.crew.warmDoneCh = nil
+	e.crew.pendingWarmIDs = nil
 	e.crew.latestLobby = nil
 	e.crew.activeMatchLobby = nil
 	e.crew.handoffByGameID = make(map[string]*LobbyHandoffSnapshot)
@@ -181,6 +200,9 @@ func (e *Engine) resetCrewState() {
 	e.crew.livePauseReason = ""
 	e.crew.soloLiveLoggedKey = ""
 	e.crew.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 }
 
 // noteLobbyHandoff updates the latest live lobby snapshot for L1 handoff.
@@ -220,6 +242,13 @@ func (e *Engine) noteLobbyHandoff(snap *lcu.LobbySnapshot) {
 func (e *Engine) clearLatestLobbyHandoff() {
 	e.crew.mu.Lock()
 	e.crew.latestLobby = nil
+	// Leaving the lobby invalidates any unbound/stale activeMatchLobby from an earlier queue/game
+	// (bound games remain safely indexed in handoffByGameID[gid] for delayed post-game lookup).
+	if e.crew.activeMatchLobby != nil {
+		if e.crew.activeMatchLobby.GameID == "" || e.crew.handoffByGameID[e.crew.activeMatchLobby.GameID] != nil {
+			e.crew.activeMatchLobby = nil
+		}
+	}
 	e.crew.mu.Unlock()
 }
 
@@ -229,12 +258,20 @@ func (e *Engine) latchLobbyForMatch(forceRefresh bool) {
 	defer e.crew.mu.Unlock()
 	e.crew.initLocked()
 	if e.crew.latestLobby == nil || time.Since(e.crew.latestLobby.ObservedAt) > 15*time.Minute {
+		if forceRefresh {
+			// Starting a new match without a fresh lobby snapshot must clear any stale previous-game handoff.
+			e.crew.activeMatchLobby = nil
+			e.crew.activeSessionParty = nil
+		}
 		return
 	}
 	if forceRefresh || e.crew.activeMatchLobby == nil {
 		cp := cloneLobbyHandoff(e.crew.latestLobby)
 		cp.GameID = ""
 		e.crew.activeMatchLobby = cp
+		if forceRefresh {
+			e.crew.activeSessionParty = nil
+		}
 	}
 }
 
@@ -308,6 +345,7 @@ func (e *Engine) refreshFriendsIfStale(ctx context.Context, client *lcu.Client) 
 	}
 	e.crew.mu.Lock()
 	e.crew.initLocked()
+	gen := e.crew.generation
 	fresh := !e.crew.friendsFetchedAt.IsZero() && time.Since(e.crew.friendsFetchedAt) < 2*time.Minute
 	e.crew.mu.Unlock()
 	if fresh {
@@ -336,6 +374,10 @@ func (e *Engine) refreshFriendsIfStale(ctx context.Context, client *lcu.Client) 
 		}
 	}
 	e.crew.mu.Lock()
+	if e.crew.generation != gen {
+		e.crew.mu.Unlock()
+		return
+	}
 	e.crew.friendsByPUUID = byPUUID
 	e.crew.friendsByNormName = byNorm
 	e.crew.friendsCount = len(friends)
@@ -343,9 +385,10 @@ func (e *Engine) refreshFriendsIfStale(ctx context.Context, client *lcu.Client) 
 	e.crew.mu.Unlock()
 }
 
-// warmCoplayCacheAsync starts (or joins) a low-concurrency (concurrency=2) background fetch of ONLY
+// warmCoplayCache starts (or joins) a low-concurrency (concurrency=2) background fetch of ONLY
 // the currently logged-in account's recent 20 match details (`games/{gameId}`) plus L3 friends.
-// When maxWait > 0 it waits up to maxWait before returning so callers never block indefinitely.
+// Background fetching runs on a detached lifecycle context (cancelled on account switch/reset)
+// so returning from an HTTP handler after maxWait never aborts the background 20-game warmup.
 func (e *Engine) warmCoplayCache(ctx context.Context, client *lcu.Client, gameIDs []string, maxWait time.Duration) {
 	if client == nil {
 		return
@@ -371,6 +414,7 @@ func (e *Engine) warmCoplayCache(ctx context.Context, client *lcu.Client, gameID
 
 	e.crew.mu.Lock()
 	e.crew.initLocked()
+	gen := e.crew.generation
 	if len(trimmedIDs) > 0 {
 		e.crew.recentGameOrder = append([]string(nil), trimmedIDs...)
 	} else {
@@ -388,6 +432,19 @@ func (e *Engine) warmCoplayCache(ctx context.Context, client *lcu.Client, gameID
 		return
 	}
 	if e.crew.warming {
+		// Queue any newly requested uncached IDs so the running worker drains them before finishing.
+		if len(missing) > 0 {
+			existingPend := make(map[string]bool, len(e.crew.pendingWarmIDs))
+			for _, id := range e.crew.pendingWarmIDs {
+				existingPend[id] = true
+			}
+			for _, id := range missing {
+				if !existingPend[id] {
+					e.crew.pendingWarmIDs = append(e.crew.pendingWarmIDs, id)
+					existingPend[id] = true
+				}
+			}
+		}
 		ch := e.crew.warmDoneCh
 		e.crew.mu.Unlock()
 		if maxWait > 0 && ch != nil {
@@ -399,58 +456,90 @@ func (e *Engine) warmCoplayCache(ctx context.Context, client *lcu.Client, gameID
 		}
 		return
 	}
+	bgCtx, bgCancel := context.WithTimeout(context.Background(), 45*time.Second)
 	e.crew.warming = true
 	doneCh := make(chan struct{})
 	e.crew.warmDoneCh = doneCh
+	e.crew.warmCancel = bgCancel
 	e.crew.mu.Unlock()
 
 	go func() {
 		defer func() {
+			bgCancel()
 			e.crew.mu.Lock()
-			e.crew.warming = false
-			e.crew.coplayWarmedAt = time.Now()
+			if e.crew.generation == gen {
+				e.crew.warming = false
+				e.crew.warmCancel = nil
+				e.crew.pendingWarmIDs = nil
+				e.crew.coplayWarmedAt = time.Now()
+			}
 			close(doneCh)
 			e.crew.mu.Unlock()
 			e.notifyUI()
 		}()
 
 		// L3: official read-only friends list
-		e.refreshFriendsIfStale(ctx, client)
+		e.refreshFriendsIfStale(bgCtx, client)
 
-		if len(missing) == 0 {
-			return
-		}
-		// L4: low-concurrency (concurrency=2) fetch of own recent 20 games/{gameId} ONLY
 		const maxConcurrency = 2
-		sem := make(chan struct{}, maxConcurrency)
-		var wg sync.WaitGroup
-		for _, gid := range missing {
-			if ctx.Err() != nil {
+		fetchBatch := func(batch []string) {
+			if len(batch) == 0 || bgCtx.Err() != nil {
+				return
+			}
+			// L4: low-concurrency (concurrency=2) fetch of own recent 20 games/{gameId} ONLY
+			sem := make(chan struct{}, maxConcurrency)
+			var wg sync.WaitGroup
+			for _, gid := range batch {
+				if bgCtx.Err() != nil {
+					break
+				}
+				wg.Add(1)
+				sem <- struct{}{}
+				go func(targetGID string) {
+					defer wg.Done()
+					defer func() { <-sem }()
+					if bgCtx.Err() != nil {
+						return
+					}
+					qCtx, cancel := context.WithTimeout(bgCtx, 3*time.Second)
+					var detail map[string]any
+					err := client.GetJSON(qCtx, "/lol-match-history/v1/games/"+targetGID, &detail)
+					cancel()
+					if err != nil || len(detail) == 0 {
+						return
+					}
+					rec := lcu.ExtractCoplayFromMatchDetail(detail, localPUUID, localSID)
+					if rec == nil {
+						return
+					}
+					e.storeCoplayRecordForGen(rec, gen)
+				}(gid)
+			}
+			wg.Wait()
+		}
+
+		fetchBatch(missing)
+
+		// Drain any additional missing gameIDs queued while the first batch was in flight.
+		for bgCtx.Err() == nil {
+			e.crew.mu.Lock()
+			if e.crew.generation != gen || len(e.crew.pendingWarmIDs) == 0 {
+				e.crew.mu.Unlock()
 				break
 			}
-			wg.Add(1)
-			sem <- struct{}{}
-			go func(targetGID string) {
-				defer wg.Done()
-				defer func() { <-sem }()
-				if ctx.Err() != nil {
-					return
+			nextBatch := make([]string, 0, len(e.crew.pendingWarmIDs))
+			for _, gid := range e.crew.pendingWarmIDs {
+				if _, ok := e.crew.coplayByGameID[gid]; !ok {
+					nextBatch = append(nextBatch, gid)
 				}
-				qCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-				var detail map[string]any
-				err := client.GetJSON(qCtx, "/lol-match-history/v1/games/"+targetGID, &detail)
-				cancel()
-				if err != nil || len(detail) == 0 {
-					return
-				}
-				rec := lcu.ExtractCoplayFromMatchDetail(detail, localPUUID, localSID)
-				if rec == nil {
-					return
-				}
-				e.storeCoplayRecord(rec)
-			}(gid)
+			}
+			e.crew.pendingWarmIDs = nil
+			e.crew.mu.Unlock()
+			if len(nextBatch) == 0 {
+				break
+			}
+			fetchBatch(nextBatch)
 		}
-		wg.Wait()
 	}()
 
 	if maxWait > 0 {
@@ -468,6 +557,22 @@ func (e *Engine) storeCoplayRecord(rec *lcu.MatchCoplayRecord) {
 	}
 	e.crew.mu.Lock()
 	defer e.crew.mu.Unlock()
+	e.storeCoplayRecordLocked(rec)
+}
+
+func (e *Engine) storeCoplayRecordForGen(rec *lcu.MatchCoplayRecord, gen uint64) {
+	if rec == nil || rec.GameID == "" {
+		return
+	}
+	e.crew.mu.Lock()
+	defer e.crew.mu.Unlock()
+	if e.crew.generation != gen {
+		return
+	}
+	e.storeCoplayRecordLocked(rec)
+}
+
+func (e *Engine) storeCoplayRecordLocked(rec *lcu.MatchCoplayRecord) {
 	e.crew.initLocked()
 	if _, exists := e.crew.coplayByGameID[rec.GameID]; !exists {
 		e.crew.coplayCacheOrd = append(e.crew.coplayCacheOrd, rec.GameID)
@@ -776,13 +881,13 @@ func (e *Engine) evaluateMatchCrew(
 	e.crew.mu.Unlock()
 
 	// Include target match itself in the 20-game co-play counts if not yet cached in recentGameOrder
+	targetGID := gameID
+	if targetGID == "" {
+		targetGID = "__current_match__"
+	}
 	if !seenTargetInWindow {
-		targetGID := gameID
-		if targetGID == "" {
-			targetGID = "__current_match__"
-		}
 		targetTs := createdAtMs
-		if targetTs <= 0 {
+		if targetTs <= 0 && isLivePostGame {
 			targetTs = time.Now().UnixMilli()
 		}
 		for _, p := range players {
@@ -798,7 +903,7 @@ func (e *Engine) evaluateMatchCrew(
 		}
 	}
 
-	lookupCoplay := func(puuid, name string) (int, int64) {
+	lookupCoplayAgg := func(puuid, name string) *coplayAgg {
 		var agg *coplayAgg
 		if pu := lcu.CleanPUUID(puuid); pu != "" {
 			agg = coplayStats["puuid:"+pu]
@@ -808,6 +913,9 @@ func (e *Engine) evaluateMatchCrew(
 				agg = coplayStats["name:"+nk]
 			}
 		}
+		return agg
+	}
+	aggCountAndSpan := func(agg *coplayAgg) (int, int64) {
 		if agg == nil {
 			return 0, 0
 		}
@@ -816,18 +924,6 @@ func (e *Engine) evaluateMatchCrew(
 			span = agg.maxTs - agg.minTs
 		}
 		return len(agg.games), span
-	}
-
-	// Pass 1: count how many distinct teammates in THIS match have co-play >= 2 (for 3+ cluster detection)
-	repeatedInMatch := 0
-	for _, p := range players {
-		if isSelf(p.PUUID, p.SummonerName) {
-			continue
-		}
-		cnt, _ := lookupCoplay(p.PUUID, p.SummonerName)
-		if cnt >= 2 {
-			repeatedInMatch++
-		}
 	}
 
 	crewPUUIDs := make(map[string]bool)
@@ -847,6 +943,18 @@ func (e *Engine) evaluateMatchCrew(
 	coplayConfirmedCount := 0
 	const twoHoursMs = int64(2 * 60 * 60 * 1000)
 
+	type l4Cand struct {
+		pu  string
+		nk  string
+		dn  string
+		agg *coplayAgg
+		cnt int
+		spn int64
+	}
+	l4Candidates := make([]l4Cand, 0, len(players))
+
+	// First pass: resolve self, L3a (official friends), and L3b (local acquaintance book),
+	// keeping strictly non-friend/non-acquaintance players for L4 co-play & 3+ cluster analysis.
 	for _, p := range players {
 		pu := lcu.CleanPUUID(p.PUUID)
 		nk := normCrewName(p.SummonerName)
@@ -899,27 +1007,63 @@ func (e *Engine) evaluateMatchCrew(
 			continue
 		}
 
-		// L4: Recent 20-game co-play frequency & cluster / >2h cross-session promotion
-		cnt, spanMs := lookupCoplay(pu, p.SummonerName)
-		if cnt >= 3 || (cnt == 2 && (repeatedInMatch >= 2 || spanMs > twoHoursMs)) {
+		agg := lookupCoplayAgg(pu, p.SummonerName)
+		cnt, spanMs := aggCountAndSpan(agg)
+		l4Candidates = append(l4Candidates, l4Cand{
+			pu:  pu,
+			nk:  nk,
+			dn:  dn,
+			agg: agg,
+			cnt: cnt,
+			spn: spanMs,
+		})
+	}
+
+	// Second pass (L4): determine which non-friend candidates belong to a genuine 3+ cluster
+	// (at least 2 non-friend repeated teammates who also co-occurred together in a prior recent game).
+	priorGameRepeaters := make(map[string]int)
+	for _, c := range l4Candidates {
+		if c.cnt < 2 || c.agg == nil {
+			continue
+		}
+		for gid := range c.agg.games {
+			if gid != "" && gid != targetGID {
+				priorGameRepeaters[gid]++
+			}
+		}
+	}
+	inNonFriendCluster := func(c l4Cand) bool {
+		if c.cnt < 2 || c.agg == nil {
+			return false
+		}
+		for gid := range c.agg.games {
+			if gid != "" && gid != targetGID && priorGameRepeaters[gid] >= 2 {
+				return true
+			}
+		}
+		return false
+	}
+
+	for _, c := range l4Candidates {
+		if c.cnt >= 3 || (c.cnt == 2 && (inNonFriendCluster(c) || c.spn > twoHoursMs)) {
 			coplayConfirmedCount++
-			if pu != "" {
-				crewPUUIDs[pu] = true
+			if c.pu != "" {
+				crewPUUIDs[c.pu] = true
 			}
-			if nk != "" {
-				crewNames[nk] = true
+			if c.nk != "" {
+				crewNames[c.nk] = true
 			}
-			if dn != "" {
-				crewDisplay = append(crewDisplay, dn)
+			if c.dn != "" {
+				crewDisplay = append(crewDisplay, c.dn)
 			}
 			continue
 		}
-		if cnt == 2 {
+		if c.cnt == 2 {
 			// Single non-friend met 2 games in a row within <= 2h -> suspected crew (non-blocking confirm!)
-			if dn != "" {
-				suspectedNames = append(suspectedNames, dn)
+			if c.dn != "" {
+				suspectedNames = append(suspectedNames, c.dn)
 			}
-			suspectedRefs = append(suspectedRefs, suspectedMemberRef{PUUID: pu, Name: dn})
+			suspectedRefs = append(suspectedRefs, suspectedMemberRef{PUUID: c.pu, Name: c.dn})
 		}
 	}
 
@@ -992,31 +1136,47 @@ func (e *Engine) shouldSuppressCloudLiveTelemetry(players []cloud.LiveTelemetryP
 		return false, ""
 	}
 
+	curActiveGID := e.getFreshExpectedGameID()
 	e.crew.mu.Lock()
 	handoff := cloneLobbyHandoff(e.crew.activeMatchLobby)
 	sessParty := e.crew.activeSessionParty
 	friendsByPUUID := e.crew.friendsByPUUID
 	friendsByNorm := e.crew.friendsByNormName
 	hasFriends := !e.crew.friendsFetchedAt.IsZero()
-	coplayCount := len(e.crew.coplayByGameID)
+	windowIDs := e.crew.recentGameOrder
+	if len(windowIDs) == 0 {
+		windowIDs = e.crew.coplayCacheOrd
+	}
 	coplayByName := make(map[string]int)
 	coplayByPUUID := make(map[string]int)
-	if coplayCount > 0 {
-		for _, rec := range e.crew.coplayByGameID {
-			if rec == nil {
-				continue
+	coplayWindowCount := 0
+	for i, gid := range windowIDs {
+		if i >= 20 {
+			break
+		}
+		rec := e.crew.coplayByGameID[gid]
+		if rec == nil {
+			continue
+		}
+		coplayWindowCount++
+		for _, cm := range rec.CoPlayers {
+			if cm.PUUID != "" {
+				coplayByPUUID[cm.PUUID]++
 			}
-			for _, cm := range rec.CoPlayers {
-				if cm.PUUID != "" {
-					coplayByPUUID[cm.PUUID]++
-				}
-				if cm.NormName != "" {
-					coplayByName[cm.NormName]++
-				}
+			if cm.NormName != "" {
+				coplayByName[cm.NormName]++
 			}
 		}
 	}
 	e.crew.mu.Unlock()
+
+	// Drop stale L1 handoff if expired (>90m) or bound to a different game than the current active match
+	if handoff != nil {
+		if time.Since(handoff.ObservedAt) > 90*time.Minute ||
+			(handoff.GameID != "" && curActiveGID != "" && handoff.GameID != curActiveGID) {
+			handoff = nil
+		}
+	}
 
 	// L1 ironclad proof
 	if handoff != nil {
@@ -1040,8 +1200,8 @@ func (e *Engine) shouldSuppressCloudLiveTelemetry(players []cloud.LiveTelemetryP
 	}
 
 	// Mid-game launch fallback (no L1 handoff, Tab 0 has <2 real players): check L2 / L3 / L4 overlap on live teammates
-	if lcuConn && localPUUID != "" && len(players) >= 2 && (hasFriends || coplayCount > 0 || (sessParty != nil && sessParty.HasPartyData)) {
-		if sessParty != nil && sessParty.HasPartyData && len(sessParty.SamePartyPUUIDs) >= 2 {
+	if lcuConn && localPUUID != "" && len(players) >= 2 && (hasFriends || coplayWindowCount > 0 || (sessParty != nil && sessParty.HasPartyData)) {
+		if sessParty != nil && sessParty.HasPartyData && (len(sessParty.SamePartyPUUIDs) >= 2 || len(sessParty.SamePartyNames) >= 2) {
 			return false, ""
 		}
 		for _, lp := range players {

@@ -710,11 +710,16 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无效的请求体"})
 			return
 		}
-		if _, err := eng.Damage().DeleteRound(body.RoundID); err != nil {
+		deletedGID, err := eng.Damage().DeleteRound(body.RoundID)
+		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 			return
 		}
-		eng.RefreshHUD()
+		if deletedGID != "" {
+			eng.ClearLastIngestForGame(deletedGID)
+		} else {
+			eng.RefreshHUD()
+		}
 		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
 	})
 	mux.HandleFunc("/api/damage/round/restore-player", func(w http.ResponseWriter, r *http.Request) {
@@ -815,6 +820,7 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 			return
 		}
 		eng.Damage().ResetTonight()
+		eng.ClearLastIngestForGame("")
 		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
 	})
 	mux.HandleFunc("/api/damage/demo", func(w http.ResponseWriter, r *http.Request) {

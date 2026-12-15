@@ -133,6 +133,33 @@ func TestExtractCoplayFromMatchDetailStandardAndCustom10p(t *testing.T) {
 	if crec == nil || !crec.IsCustom || len(crec.CoPlayers) != 2 || crec.CreatedAtMs == 0 {
 		t.Fatalf("expected custom 10p coplay to include both blue & red human players (2), got %+v", crec)
 	}
+
+	// Standard ARAM where local player cannot be matched (localTeamID == 0) must return nil (never count enemies!)
+	if nilRec := ExtractCoplayFromMatchDetail(std, "unknown-local-puuid", 0); nilRec != nil {
+		t.Fatalf("expected nil coplay record when local player team cannot be identified in standard match, got %+v", nilRec)
+	}
+
+	// Custom game bot with EmptyPUUID + summonerId=0 and omitted isBot flag must be filtered out
+	var custEmptyBot map[string]any
+	_ = DecodeJSONUseNumber([]byte(`{
+		"gameId": 50003,
+		"queueId": 0,
+		"gameType": "CUSTOM_GAME",
+		"participantIdentities": [
+			{"participantId": 1, "player": {"puuid": "me", "summonerId": 1001, "gameName": "自己"}},
+			{"participantId": 2, "player": {"puuid": "red1", "summonerId": 1002, "gameName": "红一"}},
+			{"participantId": 3, "player": {"puuid": "00000000-0000-0000-0000-000000000000", "summonerId": 0, "summonerName": "Garen Bot"}}
+		],
+		"participants": [
+			{"participantId": 1, "teamId": 100},
+			{"participantId": 2, "teamId": 200},
+			{"participantId": 3, "teamId": 200}
+		]
+	}`), &custEmptyBot)
+	brec := ExtractCoplayFromMatchDetail(custEmptyBot, "me", 1001)
+	if brec == nil || len(brec.CoPlayers) != 1 || brec.CoPlayers[0].PUUID != "red1" {
+		t.Fatalf("expected EmptyPUUID+sid=0 AI bot filtered out, got %+v", brec)
+	}
 }
 
 func TestExtractLobbySnapshotExtractsPartyID(t *testing.T) {

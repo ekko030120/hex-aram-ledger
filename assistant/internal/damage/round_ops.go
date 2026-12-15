@@ -270,7 +270,8 @@ func (e *Engine) RestorePlayerToRound(roundID, playerID string) (*RoundResult, e
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	targetID := strings.TrimSpace(roundID)
+	explicitID := strings.TrimSpace(roundID)
+	targetID := explicitID
 	if targetID == "" {
 		targetID = e.activeRoundID
 	}
@@ -281,7 +282,7 @@ func (e *Engine) RestorePlayerToRound(roundID, playerID string) (*RoundResult, e
 			break
 		}
 	}
-	if rIdx < 0 && len(e.history) > 0 {
+	if rIdx < 0 && explicitID == "" && len(e.history) > 0 {
 		rIdx = len(e.history) - 1
 	}
 	if rIdx < 0 {
@@ -420,9 +421,9 @@ func (e *Engine) RestorePlayerToRound(roundID, playerID string) (*RoundResult, e
 		}
 	}
 	for _, sp := range orig.OutsidePlayers {
-		addSP(sp, 0)
+		addSP(sp, sp.TeamID)
 	}
-	addSP(restoredSP, 0)
+	addSP(restoredSP, restoredSP.TeamID)
 
 	// Reconstruct historical hooks
 	histHooks := make([]SideHook, 0, len(orig.HookResults))
@@ -470,7 +471,11 @@ func (e *Engine) RestorePlayerToRound(roundID, playerID string) (*RoundResult, e
 	e.mode = histMode
 	e.players = roundPlayers
 	e.hooks = histHooks
-	e.buildDefaultGroupsLocked(false)
+	if extended, ok := buildRestoredGroupsFromOrig(orig, restoredSP, histMode); ok && e.groupsValidForLocked(extended) {
+		e.groups = extended
+	} else {
+		e.buildDefaultGroupsLocked(false)
+	}
 
 	rebuilt := e.buildSettledRoundLocked(orig.GameID, orig.QueueName, orig.DurationSec, inputs, bannedByPID, allBanned, extraExcludedNames)
 	rebuilt.ID = orig.ID
@@ -503,7 +508,8 @@ func (e *Engine) AddRoundHook(roundID, playerAID, playerBID string, ratioA, rati
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	targetID := strings.TrimSpace(roundID)
+	explicitID := strings.TrimSpace(roundID)
+	targetID := explicitID
 	if targetID == "" {
 		targetID = e.activeRoundID
 	}
@@ -514,7 +520,7 @@ func (e *Engine) AddRoundHook(roundID, playerAID, playerBID string, ratioA, rati
 			break
 		}
 	}
-	if rIdx < 0 && len(e.history) > 0 {
+	if rIdx < 0 && explicitID == "" && len(e.history) > 0 {
 		rIdx = len(e.history) - 1
 	}
 	if rIdx < 0 {
@@ -647,4 +653,139 @@ func (e *Engine) DeleteRoundHook(roundID, hookID string) (*RoundResult, error) {
 	e.persistLocked()
 	cp := rr
 	return &cp, nil
+}
+
+// buildRestoredGroupsFromOrig preserves a round's existing custom group pairings when restoring
+// a previously excluded player back into Mode221, Mode22, or ModeCustom10.
+func buildRestoredGroupsFromOrig(orig RoundResult, restoredSP SettledPlayer, mode Mode) ([]Group, bool) {
+	if mode == ModeSolo || len(orig.Groups) == 0 {
+		return nil, false
+	}
+	groups := make([]Group, 0, len(orig.Groups)+2)
+	for _, sg := range orig.Groups {
+		pids := make([]string, 0, len(sg.Players))
+		for _, sp := range sg.Players {
+			if sp.PlayerID != "" {
+				pids = append(pids, sp.PlayerID)
+			}
+		}
+		if len(pids) == 0 {
+			continue
+		}
+		groups = append(groups, Group{
+			ID:         sg.ID,
+			Label:      sg.Label,
+			Subtitle:   sg.Subtitle,
+			Multiplier: sg.Multiplier,
+			Accent:     sg.Accent,
+			PlayerIDs:  pids,
+		})
+	}
+	if len(orig.OutsidePlayers) > 0 {
+		outIDs := make([]string, 0, len(orig.OutsidePlayers))
+		for _, sp := range orig.OutsidePlayers {
+			if sp.PlayerID != "" {
+				outIDs = append(outIDs, sp.PlayerID)
+			}
+		}
+		if len(outIDs) > 0 {
+			groups = append(groups, Group{
+				ID:          "OUT",
+				Label:       "场外把挂位",
+				Subtitle:    "不计 2+2 主盘 · 可独立把挂",
+				Multiplier:  1,
+				OutsideMain: true,
+				PlayerIDs:   outIDs,
+			})
+		}
+	}
+
+	switch mode {
+	case ModeCustom10:
+		blueIdx, redIdx := -1, -1
+		for i := range groups {
+			if groups[i].ID == "BLUE" {
+				blueIdx = i
+			} else if groups[i].ID == "RED" {
+				redIdx = i
+			}
+		}
+		if blueIdx < 0 || redIdx < 0 {
+			return nil, false
+		}
+		if restoredSP.TeamID == 100 {
+			groups[blueIdx].PlayerIDs = append(groups[blueIdx].PlayerIDs, restoredSP.PlayerID)
+		} else if restoredSP.TeamID == 200 {
+			groups[redIdx].PlayerIDs = append(groups[redIdx].PlayerIDs, restoredSP.PlayerID)
+		} else if len(groups[blueIdx].PlayerIDs) <= len(groups[redIdx].PlayerIDs) {
+			groups[blueIdx].PlayerIDs = append(groups[blueIdx].PlayerIDs, restoredSP.PlayerID)
+		} else {
+			groups[redIdx].PlayerIDs = append(groups[redIdx].PlayerIDs, restoredSP.PlayerID)
+		}
+		groups[blueIdx].Subtitle = fmt.Sprintf("%d 人阵营", len(groups[blueIdx].PlayerIDs))
+		groups[redIdx].Subtitle = fmt.Sprintf("%d 人阵营", len(groups[redIdx].PlayerIDs))
+		return groups, true
+
+	case Mode221:
+		// 2 existing 2-person teams (A, B) + 1 restored 5th player -> C group (单人双倍) preserving A & B!
+		if len(groups) == 2 && !groups[0].OutsideMain && !groups[1].OutsideMain &&
+			len(groups[0].PlayerIDs) == 2 && len(groups[1].PlayerIDs) == 2 {
+			groups = append(groups, Group{
+				ID:         "C",
+				Label:      "C 组",
+				Subtitle:   "单人双倍",
+				Multiplier: 2,
+				Accent:     true,
+				PlayerIDs:  []string{restoredSP.PlayerID},
+			})
+			return groups, true
+		}
+		// If a 3-group round had a player removed from a 2p team (leaving a 1p non-accent team), restore into it.
+		if len(groups) == 3 {
+			for i := range groups {
+				if !groups[i].OutsideMain && !groups[i].Accent && len(groups[i].PlayerIDs) == 1 {
+					groups[i].PlayerIDs = append(groups[i].PlayerIDs, restoredSP.PlayerID)
+					return normalizeGroupMultipliersAfterRemoval(groups, Mode221), true
+				}
+			}
+		}
+		return nil, false
+
+	case Mode22:
+		mainIdxs := make([]int, 0, 2)
+		outIdx := -1
+		for i := range groups {
+			if groups[i].OutsideMain {
+				outIdx = i
+			} else {
+				mainIdxs = append(mainIdxs, i)
+			}
+		}
+		if len(mainIdxs) == 2 {
+			// Fill an incomplete main team first (e.g. 3 -> 4 players)
+			for _, mi := range mainIdxs {
+				if len(groups[mi].PlayerIDs) < 2 {
+					groups[mi].PlayerIDs = append(groups[mi].PlayerIDs, restoredSP.PlayerID)
+					groups[mi].Subtitle = fmt.Sprintf("%d 人小队", len(groups[mi].PlayerIDs))
+					return groups, true
+				}
+			}
+			// Both A and B already have 2 players -> place restored player in OUT bench preserving A & B!
+			if outIdx >= 0 {
+				groups[outIdx].PlayerIDs = append(groups[outIdx].PlayerIDs, restoredSP.PlayerID)
+			} else {
+				groups = append(groups, Group{
+					ID:          "OUT",
+					Label:       "场外把挂位",
+					Subtitle:    "不计 2+2 主盘 · 可独立把挂",
+					Multiplier:  1,
+					OutsideMain: true,
+					PlayerIDs:   []string{restoredSP.PlayerID},
+				})
+			}
+			return groups, true
+		}
+		return nil, false
+	}
+	return nil, false
 }

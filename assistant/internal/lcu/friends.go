@@ -266,7 +266,12 @@ func ExtractCoplayFromMatchDetail(game map[string]any, localPUUID string, localS
 	}
 
 	isCustom := strings.EqualFold(asString(game["gameType"]), "CUSTOM_GAME")
-	includeBothTeams := isCustom || localTeamID == 0
+	// For non-custom games, if we cannot identify which team the local player was on,
+	// return nil rather than mistakenly counting 5 enemy players as co-players.
+	if !isCustom && localTeamID == 0 {
+		return nil
+	}
+	includeBothTeams := isCustom
 
 	coPlayers := make([]CoplayMember, 0, 9)
 	for idx, rawP := range participants {
@@ -283,10 +288,15 @@ func ExtractCoplayFromMatchDetail(game map[string]any, localPUUID string, localS
 			pid = idx + 1
 		}
 		ident := identities[pid]
-		pu := CleanPUUID(firstNonEmpty(asString(p["puuid"]), asString(ident["puuid"])))
+		rawPU := strings.TrimSpace(firstNonEmpty(asString(p["puuid"]), asString(ident["puuid"])))
+		pu := CleanPUUID(rawPU)
 		sid := safeInt64(p["summonerId"])
 		if sid == 0 && ident != nil {
 			sid = safeInt64(ident["summonerId"])
+		}
+		// Riot marks custom-game AI bots with EmptyPUUID + summonerId=0 even when isBot/botPlayer is omitted
+		if rawPU == EmptyPUUID && sid == 0 {
+			continue
 		}
 		if (localPUUID != "" && pu != "" && pu == localPUUID) || (localSummonerID > 0 && sid > 0 && sid == localSummonerID) {
 			continue // exclude self

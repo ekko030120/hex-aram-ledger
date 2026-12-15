@@ -110,6 +110,11 @@
     const MODE_LABELS = { '2+2+1': '2+2+1', '2+2': '2+2', solo: '个人赛', custom10: '十人自定义' };
     function buildSetupHtml(dmg) {
       if (!dmg || dmg.placeholder || !Array.isArray(dmg.players) || dmg.players.length === 0) return '';
+      const activePlayers = dmg.players.filter(p => !p.excluded);
+      if (!dmg.isDemo && dmg.rosterSource === 'lcu' && activePlayers.length === 1) {
+        return '<div style="padding:2px 0 4px;color:#E3B35B;font-weight:700;">当前仅你 1 人，等待车友进房</div>' +
+          '<div style="color:#BDB9AE;line-height:1.5;">单排路人局默认不自动入账，车友进房后名单自动同步。</div>';
+      }
       const byId = {};
       dmg.players.forEach(p => { byId[p.id] = p; });
       const title = (dmg.isDemo ? '示例数据 · ' : '当前模式 ') + (MODE_LABELS[dmg.mode] || dmg.mode) +
@@ -144,15 +149,16 @@
         if (!isPostGame && d.liveTelemetry && d.liveTelemetry.active && d.liveTelemetry.players && d.liveTelemetry.players.length) {
           const t = d.liveTelemetry;
           const is10p = t.players.length > 5;
+          const soloLocalTag = d.liveTelemetryCloudPaused ? ' · 仅本机' : '';
           if (t.phase === 'ChampSelect') {
-            badge.textContent = is10p ? '10人选人' : '选人 1F-5F';
+            badge.textContent = (is10p ? '10人选人' : '选人 1F-5F') + soloLocalTag;
             body.innerHTML = '<table><thead><tr><th>楼层 / 召唤师</th><th class="num">状态</th></tr></thead><tbody>' +
               t.players.slice(0, 5).map((p, i) => {
                 const prefix = is10p ? (p.team10p === 'blue' ? '[蓝] ' : p.team10p === 'red' ? '[红] ' : '') : ((p.floor || (i + 1)) + 'F ');
                 return '<tr><td>' + prefix + esc(shortName(p.summonerName)) + (p.championName ? ' · ' + esc(p.championName) : '') + '</td><td class="num accent">已锁楼层</td></tr>';
               }).join('') + '</tbody></table>';
           } else {
-            badge.textContent = (t.isDemo ? '演示 ' : '') + (is10p ? '10人 ' : '') + fmtTime(t.gameTimeSec);
+            badge.textContent = (t.isDemo ? '演示 ' : '') + (is10p ? '10人 ' : '') + fmtTime(t.gameTimeSec) + soloLocalTag;
             const col = t.damageAvailable ? '实时伤害' : '装备经济';
             body.innerHTML = '<table><thead><tr><th>召唤师 / 英雄</th><th class="num">KDA</th><th class="num">' + col + '</th></tr></thead><tbody>' +
               t.players.slice(0, 5).map((p, i) => {

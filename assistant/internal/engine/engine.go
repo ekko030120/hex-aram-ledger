@@ -494,7 +494,22 @@ func (e *Engine) syncHUD() {
 	if e.lastIngest != nil {
 		cp := *e.lastIngest
 		if len(e.lastIngest.Players) > 0 {
-			hasNonDefaultRoster := !e.damage.IsUntouchedDefaultRoster() && len(dsnap.Players) > 0
+			hasMultiRoster := !e.damage.IsUntouchedDefaultRoster() && len(dsnap.Players) >= 2
+			roundExcludedPUUID := make(map[string]bool)
+			roundExcludedName := make(map[string]bool)
+			if dsnap.ActiveRound != nil && dsnap.ActiveRound.GameID != "" && dsnap.ActiveRound.GameID == e.lastIngest.GameID {
+				for _, ep := range dsnap.ActiveRound.ExcludedPlayers {
+					if pu := lcu.CleanPUUID(ep.PUUID); pu != "" {
+						roundExcludedPUUID[pu] = true
+					}
+					if nk := normCrewName(ep.Name); nk != "" {
+						roundExcludedName[nk] = true
+					}
+					if nk := normCrewName(ep.GameName); nk != "" {
+						roundExcludedName[nk] = true
+					}
+				}
+			}
 			resolveIn := make([]damage.TeamResolveInput, len(e.lastIngest.Players))
 			for i, ip := range e.lastIngest.Players {
 				resolveIn[i] = damage.TeamResolveInput{
@@ -511,8 +526,15 @@ func (e *Engine) syncHUD() {
 				if res.Excluded {
 					continue
 				}
-				// Filter out unmatched random stranger (e.g. 5th random teammate in a 4-friend lobby)
-				if !res.Matched && hasNonDefaultRoster && len(dsnap.Players) < len(e.lastIngest.Players) && len(e.lastIngest.Players) <= 5 {
+				if pu := lcu.CleanPUUID(ip.PUUID); pu != "" && roundExcludedPUUID[pu] {
+					continue
+				}
+				if nk := normCrewName(ip.SummonerName); nk != "" && roundExcludedName[nk] {
+					continue
+				}
+				// Filter out unmatched random stranger ONLY when Tab 0 holds a >=2-player live premade roster
+				// (so a 1-person solo lobby never strips teammates from an imported historical round on HUD).
+				if !res.Matched && hasMultiRoster && len(dsnap.Players) < len(e.lastIngest.Players) && len(e.lastIngest.Players) <= 5 {
 					continue
 				}
 				if res.Matched && res.DisplayName != "" {
@@ -545,6 +567,20 @@ func (e *Engine) syncHUD() {
 	e.mu.RUnlock()
 	e.hudCtrl.Update(st)
 	e.notifyUI()
+}
+
+// ClearLastIngestForGame clears e.lastIngest when gameID is empty (ResetTonight) or matches the deleted round
+// so deleted/cleared rounds do not linger on the native HUD.
+func (e *Engine) ClearLastIngestForGame(gameID string) {
+	gid := strings.TrimSpace(gameID)
+	e.mu.Lock()
+	if e.lastIngest != nil && (gid == "" || e.lastIngest.GameID == gid) {
+		e.lastIngest = nil
+		e.lastIngestAt = ""
+		e.lastIngestPushed = false
+	}
+	e.mu.Unlock()
+	e.syncHUD()
 }
 
 // Snapshot returns a thread-safe copy of engine status for the local UI.
@@ -1615,11 +1651,7 @@ func (e *Engine) seedSeenMatches(ctx context.Context, client *lcu.Client) bool {
 	}
 	e.mu.Unlock()
 	// Kick off non-blocking L3 friends + L4 own 20-game low-concurrency (concurrency=2) background warmup
-	warmCtx, cancelWarm := context.WithTimeout(context.Background(), 45*time.Second)
-	go func() {
-		defer cancelWarm()
-		e.warmCoplayCache(warmCtx, client, gameIDs, 45*time.Second)
-	}()
+	e.warmCoplayCache(context.Background(), client, gameIDs, 0)
 	return true
 }
 
@@ -2163,7 +2195,13 @@ func (e *Engine) captureChampSelect(ctx context.Context, client *lcu.Client, ses
 	dsnap := e.damage.Snapshot()
 	hasNonDefaultRoster := !e.damage.IsUntouchedDefaultRoster() && len(dsnap.Players) > 0
 	players := make([]cloud.LiveTelemetryPlayer, 0, len(snap.Entries))
+	rawCrewPlayers := make([]cloud.LiveTelemetryPlayer, 0, len(snap.Entries))
 	for i, entry := range snap.Entries {
+		rawCrewPlayers = append(rawCrewPlayers, cloud.LiveTelemetryPlayer{
+			SummonerName: entry.SummonerName,
+			ChampionName: entry.ChampionName,
+			Floor:        entry.Floor,
+		})
 		res := resolved[i]
 		name := res.DisplayName
 		if name == "" {
@@ -2192,7 +2230,7 @@ func (e *Engine) captureChampSelect(ctx context.Context, client *lcu.Client, ses
 	e.mu.Lock()
 	e.liveTelemetry = &tel
 	e.mu.Unlock()
-	suppressed, pauseReason := e.shouldSuppressCloudLiveTelemetry(players)
+	suppressed, pauseReason := e.shouldSuppressCloudLiveTelemetry(rawCrewPlayers)
 	e.crew.mu.Lock()
 	e.crew.liveCloudPaused = suppressed
 	e.crew.livePauseReason = pauseReason
@@ -2252,6 +2290,7 @@ func (e *Engine) applyLiveClientData(ctx context.Context, data *liveclient.AllGa
 	e.mu.RUnlock()
 
 	tel := liveclient.BuildTelemetry(data, floors, includeAll, sender)
+	rawCrewPlayers := append([]cloud.LiveTelemetryPlayer(nil), tel.Players...)
 	e.damage.ApplyAliasesToLiveTelemetry(&tel)
 	telCopy := tel
 	e.mu.Lock()
@@ -2262,7 +2301,7 @@ func (e *Engine) applyLiveClientData(ctx context.Context, data *liveclient.AllGa
 	}
 	e.liveTelemetry = &telCopy
 	e.mu.Unlock()
-	suppressed, pauseReason := e.shouldSuppressCloudLiveTelemetry(tel.Players)
+	suppressed, pauseReason := e.shouldSuppressCloudLiveTelemetry(rawCrewPlayers)
 	logSoloPause := false
 	e.crew.mu.Lock()
 	e.crew.liveCloudPaused = suppressed
@@ -2873,8 +2912,10 @@ func (e *Engine) deliverMatchIngestFull(ctx context.Context, client *lcu.Client,
 		} else {
 			switch eval.Kind {
 			case CrewVerdictSolo:
-				if !autoSolo && !isManualRoster {
+				isL1Solo := eval.Source == "L1_solo_lobby"
+				if !autoSolo && (isL1Solo || !isManualRoster) {
 					// Pure solo random queue: intercept local ledger settlement AND cloud push!
+					// L1 negative solo ironclad proof (1 person queuing alone) ALWAYS intercepts even if an old manual roster exists on Tab 0.
 					e.crew.mu.Lock()
 					e.crew.lastSoloSkip = fmt.Sprintf("刚才的%s判定为%s，已自动拦截未计入今晚总榜与云端房间（如需查看可点「导入近期战绩」）", payloadCopy.QueueName, eval.BadgeLabel)
 					e.crew.mu.Unlock()
@@ -2883,6 +2924,7 @@ func (e *Engine) deliverMatchIngestFull(ctx context.Context, client *lcu.Client,
 					return
 				}
 				if autoSolo {
+					ingestOpts.KeepLiveRoster = true
 					ingestOpts.CrewSummary = "单排(已开启自动记账)"
 					ingestOpts.CrewSource = "solo_override"
 				}

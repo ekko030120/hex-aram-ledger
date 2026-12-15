@@ -632,3 +632,285 @@ func TestListRecentMatchesIncludesImportedRoundIDAndCrewBadges(t *testing.T) {
 		t.Fatalf("expected match 90002 solo badge, got %+v", items[1])
 	}
 }
+
+func TestWarmCoplayCacheSurvivesCancelledRequestCtxAndAccountSwitchGenerationGuard(t *testing.T) {
+	var releaseOld chan struct{}
+	releaseOld = make(chan struct{})
+	lcuSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/lol-chat/v1/friends":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"puuid": "f-acct-a", "gameName": "甲好友"},
+			})
+		case "/lol-match-history/v1/games/501", "/lol-match-history/v1/games/502", "/lol-match-history/v1/games/503", "/lol-match-history/v1/games/504":
+			time.Sleep(45 * time.Millisecond)
+			gid := strings.TrimPrefix(r.URL.Path, "/lol-match-history/v1/games/")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"gameId":   gid,
+				"queueId":  2400,
+				"gameType": "MATCHED_GAME",
+				"participantIdentities": []any{
+					map[string]any{"participantId": 1, "player": map[string]any{"puuid": "puuid-me", "gameName": "我本人"}},
+					map[string]any{"participantId": 2, "player": map[string]any{"puuid": "puuid-mate-" + gid, "gameName": "队友" + gid}},
+				},
+				"participants": []any{
+					map[string]any{"participantId": 1, "teamId": 100},
+					map[string]any{"participantId": 2, "teamId": 100},
+				},
+			})
+		case "/lol-match-history/v1/games/999":
+			<-releaseOld
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"gameId":   999,
+				"queueId":  2400,
+				"gameType": "MATCHED_GAME",
+				"participantIdentities": []any{
+					map[string]any{"participantId": 1, "player": map[string]any{"puuid": "puuid-me", "gameName": "我本人"}},
+					map[string]any{"participantId": 2, "player": map[string]any{"puuid": "stale-acct-a-mate", "gameName": "旧号队友"}},
+				},
+				"participants": []any{
+					map[string]any{"participantId": 1, "teamId": 100},
+					map[string]any{"participantId": 2, "teamId": 100},
+				},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer lcuSrv.Close()
+
+	eng, _, _, _, _, cleanup := setupTestEngineWithCloud(t)
+	defer cleanup()
+	client := lcu.NewClientWithBaseURL(lcuSrv.URL, lcu.Credentials{Port: 1, Password: "p", Protocol: "http"}, 2*time.Second)
+
+	// 1. Caller cancels HTTP request context right after maxWait returns -> background warmup MUST still finish all 4 games!
+	reqCtx, reqCancel := context.WithCancel(context.Background())
+	eng.warmCoplayCache(reqCtx, client, []string{"501", "502", "503", "504"}, 20*time.Millisecond)
+	reqCancel()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		st := eng.crewCacheSummary()
+		if !st.Warming && st.CoplayGamesCount == 4 && st.FriendsCount == 1 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if st := eng.crewCacheSummary(); st.CoplayGamesCount != 4 || st.FriendsCount != 1 {
+		t.Fatalf("background warmup must survive caller reqCtx cancellation and fetch all 4 games, got %+v", st)
+	}
+
+	// 2. Account switch (resetCrewState) while game 999 is in flight must cancel & discard Account A's delayed write!
+	eng.warmCoplayCache(context.Background(), client, []string{"999"}, 15*time.Millisecond)
+	eng.resetCrewState()
+	close(releaseOld)
+	time.Sleep(60 * time.Millisecond)
+	if st := eng.crewCacheSummary(); st.CoplayGamesCount != 0 || st.FriendsCount != 0 || st.Warming {
+		t.Fatalf("resetCrewState must prevent stale Account A responses from poisoning Account B cache, got %+v", st)
+	}
+}
+
+func TestCrewL1NegativeSoloBlocksEvenWithManualRosterAndSoloOverrideNeverPass4s(t *testing.T) {
+	eng, ingests, _, _, mu, cleanup := setupTestEngineWithCloud(t)
+	defer cleanup()
+
+	// User previously edited a manual roster on Tab 0
+	if err := eng.Damage().SetManualRoster([]string{"手动友甲", "手动友乙", "手动友丙", "手动友丁"}, 0); err != nil {
+		t.Fatal(err)
+	}
+	// User sits alone in 1-person LCU lobby -> L1 SoloConfirmed=true (SyncLobbyMembers keeps manual roster)
+	soloLobby := &lcu.LobbySnapshot{
+		PartyID: "party-solo-manual",
+		QueueID: 2400,
+		Members: []lcu.LobbyMember{
+			{PUUID: "puuid-me", DisplayName: "我本人", GameName: "我本人", IsLeader: true},
+		},
+	}
+	eng.Damage().SyncLobbyMembers(soloLobby)
+	eng.noteLobbyHandoff(soloLobby)
+	eng.latchLobbyForMatch(true)
+	eng.bindHandoffGameID("G_SOLO_MANUAL")
+
+	soloPayload := makeFivePlayerPayload("G_SOLO_MANUAL", []cloud.MatchIngestPlayer{
+		{PUUID: "puuid-me", SummonerName: "我本人", Damage: 41000},
+		{PUUID: "puuid-r1", SummonerName: "陌生路人1", Damage: 39000},
+		{PUUID: "puuid-r2", SummonerName: "陌生路人2", Damage: 35000},
+		{PUUID: "puuid-r3", SummonerName: "陌生路人3", Damage: 28000},
+		{PUUID: "puuid-r4", SummonerName: "陌生路人4", Damage: 22000},
+	})
+	eng.deliverMatchIngestFull(context.Background(), nil, soloPayload, false, time.Now().UnixMilli())
+
+	if histLen := len(eng.Damage().Snapshot().History); histLen != 0 {
+		t.Fatalf("L1 negative solo lobby must block auto-settlement EVEN when a manual roster exists on Tab 0, got hist=%d", histLen)
+	}
+	mu.Lock()
+	pushed := len(*ingests)
+	mu.Unlock()
+	if pushed != 0 {
+		t.Fatalf("L1 negative solo lobby must block cloud push even with manual roster, got %d pushes", pushed)
+	}
+
+	// Now enable AutoRecordSolo: solo match settles honestly with its real 5 players (NOT Pass 4 onto 手动友甲..丁!)
+	eng.SetAutoRecordSolo(true)
+	eng.noteLobbyHandoff(soloLobby)
+	eng.latchLobbyForMatch(true)
+	eng.bindHandoffGameID("G_SOLO_OVERRIDE")
+	soloPayload2 := makeFivePlayerPayload("G_SOLO_OVERRIDE", []cloud.MatchIngestPlayer{
+		{PUUID: "puuid-me", SummonerName: "我本人", Damage: 41000},
+		{PUUID: "puuid-n1", SummonerName: "新路人1", Damage: 39000},
+		{PUUID: "puuid-n2", SummonerName: "新路人2", Damage: 35000},
+		{PUUID: "puuid-n3", SummonerName: "新路人3", Damage: 28000},
+		{PUUID: "puuid-n4", SummonerName: "新路人4", Damage: 22000},
+	})
+	eng.deliverMatchIngestFull(context.Background(), nil, soloPayload2, false, time.Now().UnixMilli())
+
+	ds := eng.Damage().Snapshot()
+	if len(ds.History) != 1 || ds.ActiveRound == nil {
+		t.Fatalf("expected solo_override to settle 1 round, got hist=%d", len(ds.History))
+	}
+	for _, g := range ds.ActiveRound.Groups {
+		for _, sp := range g.Players {
+			if strings.HasPrefix(sp.Name, "手动友") {
+				t.Fatalf("solo_override must NOT Pass 4 mismatch damages onto unrelated manual Tab 0 names, got %+v", sp)
+			}
+		}
+	}
+}
+
+func TestCrewL4ClusterDoesNotFalsePromoteStrangerWithL3FriendAndUnknownHistoricalTsNoFakeSpan(t *testing.T) {
+	eng, _, _, _, _, cleanup := setupTestEngineWithCloud(t)
+	defer cleanup()
+
+	nowMs := time.Now().UnixMilli()
+	twentyMinAgo := nowMs - int64(20*time.Minute/time.Millisecond)
+	fourHoursAgo := nowMs - int64(4*time.Hour/time.Millisecond)
+
+	// Seed L3 friend "puuid-f1"
+	eng.crew.mu.Lock()
+	eng.crew.initLocked()
+	eng.crew.friendsByPUUID["puuid-f1"] = lcu.FriendInfo{PUUID: "puuid-f1", GameName: "固定好友"}
+	eng.crew.friendsByNormName["固定好友"] = lcu.FriendInfo{PUUID: "puuid-f1", GameName: "固定好友"}
+	eng.crew.friendsCount = 1
+	eng.crew.friendsFetchedAt = time.Now()
+	// Previous game 20min ago had both L3 friend AND 1 random stranger who queued back at the same time
+	eng.crew.coplayByGameID["PREV_DUO_1"] = &lcu.MatchCoplayRecord{
+		GameID:      "PREV_DUO_1",
+		CreatedAtMs: twentyMinAgo,
+		CoPlayers: []lcu.CoplayMember{
+			{PUUID: "puuid-f1", DisplayName: "固定好友", NormName: "固定好友"},
+			{PUUID: "puuid-rand-2x", DisplayName: "撞车路人", NormName: "撞车路人"},
+		},
+	}
+	eng.crew.recentGameOrder = []string{"PREV_DUO_1"}
+	eng.crew.mu.Unlock()
+
+	eval := eng.evaluateMatchCrew(context.Background(), nil, "CURR_DUO_2", nowMs, false, []cloud.MatchIngestPlayer{
+		{PUUID: "puuid-me", SummonerName: "我本人"},
+		{PUUID: "puuid-f1", SummonerName: "固定好友"},
+		{PUUID: "puuid-rand-2x", SummonerName: "撞车路人"},
+		{PUUID: "puuid-r1", SummonerName: "路人甲"},
+		{PUUID: "puuid-r2", SummonerName: "路人乙"},
+	}, false)
+	if eval.Kind != CrewVerdictConfirmed || eval.CrewSize != 2 {
+		t.Fatalf("expected 2-person crew (me + L3 friend ONLY), NOT falsely promoting 2-game stranger into 3+ cluster, got %+v", eval)
+	}
+	if eval.CrewPUUIDs["puuid-rand-2x"] {
+		t.Fatalf("single non-friend met 2x alongside L3 friend must NOT be promoted into CrewPUUIDs: %+v", eval.CrewPUUIDs)
+	}
+
+	// Historical match with unknown createdAtMs=0 must NOT fabricate a >2h span using time.Now()!
+	eng.crew.mu.Lock()
+	eng.crew.coplayByGameID = map[string]*lcu.MatchCoplayRecord{
+		"OLD_4H": {
+			GameID:      "OLD_4H",
+			CreatedAtMs: fourHoursAgo,
+			CoPlayers:   []lcu.CoplayMember{{PUUID: "puuid-str-0ts", DisplayName: "未知时间戳路人", NormName: "未知时间戳路人"}},
+		},
+	}
+	eng.crew.recentGameOrder = []string{"OLD_4H"}
+	eng.crew.mu.Unlock()
+
+	evalZeroTs := eng.evaluateMatchCrew(context.Background(), nil, "HIST_ZERO_TS", 0, false, []cloud.MatchIngestPlayer{
+		{PUUID: "puuid-me", SummonerName: "我本人"},
+		{PUUID: "puuid-str-0ts", SummonerName: "未知时间戳路人"},
+	}, false)
+	if evalZeroTs.Kind != CrewVerdictSuspected {
+		t.Fatalf("historical match with createdAtMs=0 must NOT fabricate >2h span via time.Now(), expected suspected, got %+v", evalZeroTs)
+	}
+}
+
+func TestStaleGame1HandoffClearedOnNewMatchAndRawLiveNamesNotBrokenByStrangerSuffix(t *testing.T) {
+	eng, _, livePushes, _, mu, cleanup := setupTestEngineWithCloud(t)
+	defer cleanup()
+
+	// Seed L3 friend "老铁一"
+	eng.crew.mu.Lock()
+	eng.crew.initLocked()
+	eng.crew.friendsByPUUID["puuid-f1"] = lcu.FriendInfo{PUUID: "puuid-f1", GameName: "老铁一"}
+	eng.crew.friendsByNormName["老铁一"] = lcu.FriendInfo{PUUID: "puuid-f1", GameName: "老铁一"}
+	eng.crew.friendsCount = 1
+	eng.crew.friendsFetchedAt = time.Now()
+	eng.crew.mu.Unlock()
+
+	// 1. Game 1 was a 4-man premade -> latched into activeMatchLobby
+	eng.noteLobbyHandoff(&lcu.LobbySnapshot{
+		PartyID: "p-g1", QueueID: 2400,
+		Members: []lcu.LobbyMember{
+			{PUUID: "puuid-me", DisplayName: "我本人"},
+			{PUUID: "puuid-f1", DisplayName: "老铁一"},
+			{PUUID: "puuid-f2", DisplayName: "老铁二"},
+			{PUUID: "puuid-f3", DisplayName: "老铁三"},
+		},
+	})
+	eng.latchLobbyForMatch(true)
+	eng.bindHandoffGameID("G1_CREW")
+
+	// User leaves lobby (WS Delete) and enters Game 2 solo (no new lobby snapshot observed before ChampSelect!)
+	eng.clearLatestLobbyHandoff()
+	eng.latchLobbyForMatch(true)
+
+	// Tab 0 is empty LCU lobby; Game 2 has only random strangers -> MUST suppress cloud LiveTelemetry (not inherit Game 1 4-man handoff!)
+	eng.Damage().SyncLobbyMembers(&lcu.LobbySnapshot{
+		QueueID: 2400,
+		Members: []lcu.LobbyMember{{PUUID: "puuid-me", DisplayName: "我本人", IsLeader: true}},
+	})
+	soloLiveData := &liveclient.AllGameData{
+		ActivePlayer: liveclient.ActivePlayer{SummonerName: "我本人#1001"},
+		GameData:     liveclient.LiveGameData{GameMode: "ARAM", GameTime: 200, MapNumber: 12},
+		AllPlayers: []liveclient.LivePlayer{
+			{SummonerName: "我本人#1001", ChampionName: "杰斯", Team: "ORDER"},
+			{SummonerName: "全陌生人#9999", ChampionName: "盖伦", Team: "ORDER"},
+		},
+	}
+	eng.applyLiveClientData(context.Background(), soloLiveData)
+	mu.Lock()
+	pushes1 := len(*livePushes)
+	mu.Unlock()
+	if pushes1 != 0 || !eng.Snapshot().LiveTelemetryCloudPaused {
+		t.Fatalf("stale Game 1 handoff must not allow Game 2 solo telemetry to push to cloud, got pushes=%d paused=%v", pushes1, eng.Snapshot().LiveTelemetryCloudPaused)
+	}
+
+	// 2. Mid-game launch with 1-player Tab 0 + L3 friend "老铁一" in port 2999 live data:
+	// ApplyAliasesToLiveTelemetry tags display name with "(路人)", yet shouldSuppressCloudLiveTelemetry MUST inspect RAW names and allow cloud push!
+	friendLiveData := &liveclient.AllGameData{
+		ActivePlayer: liveclient.ActivePlayer{SummonerName: "我本人#1001"},
+		GameData:     liveclient.LiveGameData{GameMode: "ARAM", GameTime: 210, MapNumber: 12},
+		AllPlayers: []liveclient.LivePlayer{
+			{SummonerName: "我本人#1001", ChampionName: "杰斯", Team: "ORDER"},
+			{SummonerName: "老铁一#2001", ChampionName: "金克丝", Team: "ORDER"},
+		},
+	}
+	eng.applyLiveClientData(context.Background(), friendLiveData)
+	mu.Lock()
+	pushes2 := len(*livePushes)
+	mu.Unlock()
+	if pushes2 != 1 || eng.Snapshot().LiveTelemetryCloudPaused {
+		t.Fatalf("mid-game live data containing L3 friend must NOT be broken by '(路人)' display suffix, got pushes=%d paused=%v", pushes2, eng.Snapshot().LiveTelemetryCloudPaused)
+	}
+
+	// 3. Verify hudSetupLines shows clear solo waiting copy when Tab 0 has 1 LCU player
+	title, sub := hudSetupLines(eng.Damage().Snapshot())
+	if !strings.Contains(title, "仅你 1 人") || sub == "" {
+		t.Fatalf("expected solo lobby HUD setup lines, got title=%q sub=%q", title, sub)
+	}
+}

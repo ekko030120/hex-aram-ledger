@@ -182,6 +182,7 @@ type SettledPlayer struct {
 	GameName        string                   `json:"gameName,omitempty"`
 	ProfileIconID   int                      `json:"profileIconId,omitempty"`
 	AvatarColor     string                   `json:"avatarColor"`
+	TeamID          int                      `json:"teamId,omitempty"`
 	ChampionID      int                      `json:"championId,omitempty"`
 	ChampionName    string                   `json:"championName,omitempty"`
 	RawDamage       int                      `json:"rawDamage"`
@@ -2832,6 +2833,7 @@ func (e *Engine) settleDecoupledIngestLocked(ing cloud.MatchIngestPayload, queue
 			GameName:        p.GameName,
 			ProfileIconID:   p.ProfileIconID,
 			AvatarColor:     p.AvatarColor,
+			TeamID:          p.TeamID,
 			ChampionID:      ip.ChampionID,
 			ChampionName:    ip.ChampionName,
 			RawDamage:       ip.Damage,
@@ -2882,16 +2884,24 @@ func (e *Engine) settleDecoupledIngestLocked(ing cloud.MatchIngestPayload, queue
 		targetMode = Mode221
 	}
 
-	// Collect any active Tab 0 hooks whose BOTH players exist in this round's active players
+	// Collect active Tab 0 hooks whose BOTH players exist in this round's active players.
+	// Single-round packages ("只算下一局") are never applied to historical backfills; persistent hooks
+	// between returning friends still evaluate cleanly when pulling recent matches.
+	roundHooks := make([]SideHook, 0)
 	activeRoundByID := make(map[string]bool, len(players))
 	for _, p := range players {
 		if !p.Excluded {
 			activeRoundByID[p.ID] = true
 		}
 	}
-	roundHooks := make([]SideHook, 0, len(e.hooks))
 	for _, h := range e.hooks {
-		if h.Active && activeRoundByID[h.PlayerAID] && activeRoundByID[h.PlayerBID] {
+		if !h.Active {
+			continue
+		}
+		if opts.Historical && h.SingleRound {
+			continue
+		}
+		if activeRoundByID[h.PlayerAID] && activeRoundByID[h.PlayerBID] {
 			roundHooks = append(roundHooks, h)
 		}
 	}
@@ -2975,6 +2985,12 @@ func buildExcludedSettledPlayerFromIngest(ip cloud.MatchIngestPlayer, idx int) S
 			})
 		}
 	}
+	tid := 0
+	if ip.Team10p == "blue" {
+		tid = 100
+	} else if ip.Team10p == "red" {
+		tid = 200
+	}
 	return SettledPlayer{
 		PlayerID:        id,
 		PUUID:           puuid,
@@ -2982,6 +2998,7 @@ func buildExcludedSettledPlayerFromIngest(ip cloud.MatchIngestPlayer, idx int) S
 		GameName:        name,
 		ProfileIconID:   ip.ProfileIconID,
 		AvatarColor:     avatarPalette[idx%len(avatarPalette)],
+		TeamID:          tid,
 		ChampionID:      ip.ChampionID,
 		ChampionName:    ip.ChampionName,
 		RawDamage:       ip.Damage,
@@ -3252,11 +3269,11 @@ func (e *Engine) completeSingleRoundHooksLocked(settled []SettledHook) {
 }
 
 func (e *Engine) isUntouchedDefaultSlotRosterLocked() bool {
-	if len(e.players) == 0 {
-		return true
-	}
 	if e.rosterSource != "manual" || e.groupsLocked || len(e.hooks) > 0 {
 		return false
+	}
+	if len(e.players) == 0 {
+		return true
 	}
 	for i, p := range e.players {
 		if !strings.HasPrefix(p.ID, "slot_") {
@@ -4054,6 +4071,7 @@ func (e *Engine) buildSettledRoundLocked(
 			GameName:        p.GameName,
 			ProfileIconID:   p.ProfileIconID,
 			AvatarColor:     p.AvatarColor,
+			TeamID:          p.TeamID,
 			ChampionID:      champID,
 			ChampionName:    champName,
 			RawDamage:       raw,
@@ -4796,13 +4814,17 @@ func (e *Engine) Snapshot() StateSnapshot {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 
-	players := append([]Player(nil), e.players...)
+	players := make([]Player, len(e.players))
+	copy(players, e.players)
 	groups := make([]Group, len(e.groups))
 	for i, g := range e.groups {
 		groups[i] = g
-		groups[i].PlayerIDs = append([]string(nil), g.PlayerIDs...)
+		idsCopy := make([]string, len(g.PlayerIDs))
+		copy(idsCopy, g.PlayerIDs)
+		groups[i].PlayerIDs = idsCopy
 	}
-	hooks := append([]SideHook(nil), e.hooks...)
+	hooks := make([]SideHook, len(e.hooks))
+	copy(hooks, e.hooks)
 	history := make([]RoundResult, len(e.history))
 	copy(history, e.history)
 

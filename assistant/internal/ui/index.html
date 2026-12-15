@@ -2454,7 +2454,9 @@
       return d ? `${d.instance || ''}:${d.rev || 0}` : '';
     }
     function isSameOrNewerDamage(next, cur) {
-      if (!next || typeof next !== 'object' || !Array.isArray(next.players)) return false;
+      if (!next || typeof next !== 'object') return false;
+      if (next.players == null) next.players = [];
+      if (!Array.isArray(next.players)) return false;
       if (!cur) return true;
       if (!next.instance || !cur.instance || next.instance !== cur.instance) return true;
       return Number(next.rev || 0) >= Number(cur.rev || 0);
@@ -3148,15 +3150,22 @@
         if (isLcuSolo) {
           container.className = '';
           const soloRow = renderPlayerRowHtml(activePlayers[0], false, false);
+          const autoSoloOn = Boolean(state.sys?.autoRecordSolo);
+          const soloBadgeHtml = autoSoloOn
+            ? '<span class="crew-badge crew">已开启单排自动记账</span>'
+            : '<span class="crew-badge solo">单排防污染已开启</span>';
+          const soloSubText = autoSoloOn
+            ? '你已在管理抽屉开启「单排路人局也自动记账与推送云端」，单排局结束后将自动入账并同步；车友进房后名单将自动同步。'
+            : '单排路人局不会自动入账，也不会向好友共用云端房间推送局内状态（仅本机 HUD 显示）；车友进房后名单将自动同步。';
           setHTML(container, `
             <div class="solo-lobby-card">
               <div class="solo-lobby-head">
                 <div>
                   <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:15px;font-weight:700;">
                     <span>当前仅你 1 人，等待车友进房</span>
-                    <span class="crew-badge solo">单排防污染已开启</span>
+                    ${soloBadgeHtml}
                   </div>
-                  <div class="sub-tag" style="margin-top:4px;">单排路人局不会自动入账，也不会向好友共用云端房间推送局内状态（仅本机 HUD 显示）；车友进房后名单将自动同步。</div>
+                  <div class="sub-tag" style="margin-top:4px;">${soloSubText}</div>
                 </div>
                 <div class="btn-row">
                   ${histCount > 0 ? `<button type="button" class="btn btn-sm" onclick="switchTab(1)">去结算页复盘历史局 (${histCount}局)</button>` : ''}
@@ -3264,12 +3273,17 @@
     }
 
     function renderHooksSection(dmg, pMap, activePlayers) {
+      const panel = document.getElementById('hooksPanel');
       const listWrap = document.getElementById('hooksListWrap');
       if (!listWrap) return;
       const hooks = dmg.hooks || [];
+      const isLcuUnder2 = dmg.rosterSource === 'lcu' && !dmg.isDemo && !dmg.placeholder && activePlayers.length < 2;
+      if (panel) {
+        panel.style.display = (isLcuUnder2 && hooks.length === 0) ? 'none' : '';
+      }
       const reapplyBtn = document.getElementById('reapplyHooksRoundBtn');
       if (reapplyBtn) {
-        const canReapply = Boolean(dmg.activeRound && !dmg.activeRound.isRemake && hooks.some(h => h.active));
+        const canReapply = Boolean(!isLcuUnder2 && dmg.activeRound && !dmg.activeRound.isRemake && hooks.some(h => h.active));
         reapplyBtn.style.display = canReapply ? 'inline-flex' : 'none';
         if (canReapply) {
           reapplyBtn.textContent = `套用到第 ${dmg.activeRound.roundNumber} 局重算`;
@@ -4339,6 +4353,16 @@
       if (excludedPlayers.length > 0) {
         html += `<div class="sub-tag" style="padding-top:4px;">已排除路人（无需录入）：${esc(excludedPlayers.map(p => p.name).join('、'))}</div>`;
       }
+      const subBtn = document.getElementById('manualSettleSubmitBtn');
+      if (activePlayers.length < 2) {
+        html = `<div class="sub-tag" style="padding:12px 10px;border:1px dashed var(--border-strong);border-radius:10px;line-height:1.6;">
+          当前「对局」实时大厅不足 2 人，无法离线手动录入对局伤害。<br/>
+          如需复盘昨晚对局，请直接点上方「选近期战绩」导入，或在「对局」页下方添加离线玩家后再录入；也可点击左下角标记重开作废。
+        </div>`;
+        if (subBtn) subBtn.disabled = true;
+      } else {
+        if (subBtn) subBtn.disabled = false;
+      }
       document.getElementById('settleInputs').innerHTML = html;
       document.getElementById('settleModal').classList.add('open');
     }
@@ -4391,6 +4415,7 @@
         state.damage = await postJSON('/api/damage/player/exclude', { playerId, excluded, recomputeRoundId });
         renderAll(false);
         if (state.hookFormOpen) renderHookForm();
+        if (state.roundHookFormOpen) renderRoundHookForm();
         if (excluded && recomputeRoundId) {
           showToast('已将该路人排除并重新计算本局排行');
         } else {
@@ -4423,7 +4448,7 @@
       }
       const activePlayers = (state.damage?.players || []).filter(p => !p.excluded);
       if (activePlayers.length < 2) {
-        showToast('至少需要 2 位有效参战玩家（可先点「导入近期战绩」或手动添加玩家）');
+        showToast('当前实时大厅不足 2 人，车友进房后可在对局页挂把挂；补挂历史局请到「结算」页原地操作');
         return;
       }
       if (editHookId) {
@@ -4690,6 +4715,7 @@
         state.damage = await postJSON('/api/damage/round/restore-player', { roundId, playerId });
         syncKnownRoundFromDamage(state.damage);
         renderAll();
+        if (state.roundHookFormOpen) renderRoundHookForm();
         showToast('已将该玩家恢复计入本局并重算');
       } catch (e) { showToast(e.message); }
     }
@@ -4789,8 +4815,14 @@
         const activePlayers = (state.damage?.players || []).filter(p => !p.excluded);
         if (activePlayers.length >= 2) {
           openHookForm(null, false);
+        } else if (state.damage?.activeRound && !state.damage.activeRound.isRemake) {
+          switchTab(1);
+          openHooksFromSettlement();
+          showToast('当前大厅不足 2 人，已切换到「结算」页原地补挂');
+          return;
         } else {
-          showToast('当前名单不足 2 人，先邀好友进房、点「导入近期战绩」或下方加人即可挂把挂 / 挂包');
+          showToast('当前大厅不足 2 人，车友进房后可在对局页挂把挂；补挂历史局请先导入战绩后在「结算」页操作');
+          return;
         }
       }
       if (panel) panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -5072,9 +5104,13 @@
           }).join('');
         }
         if (footEl) {
-          footEl.textContent = data.skippedOtherCount > 0
+          const unlabeled = matches.filter(m => !m.crewLabel).length;
+          const warmSuffix = (unlabeled > 0 || state.sys?.crewStats?.warming)
+            ? ' · 车队标签后台索引中，点右上「刷新」可更新'
+            : '';
+          footEl.textContent = (data.skippedOtherCount > 0
             ? `共找到 ${matches.length} 局大乱斗（已自动过滤 ${data.skippedOtherCount} 局峡谷/竞技场/人机等其他模式）`
-            : `共找到 ${matches.length} 局极地 / 海克斯大乱斗战绩`;
+            : `共找到 ${matches.length} 局极地 / 海克斯大乱斗战绩`) + warmSuffix;
         }
       } catch (e) {
         if (metaEl) metaEl.textContent = '读取失败';

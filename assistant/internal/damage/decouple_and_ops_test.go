@@ -1,8 +1,10 @@
 package damage
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -278,5 +280,113 @@ func TestOvernightLedgerDetectionContinueResetAndLegacyMtimeFallback(t *testing.
 	engLegacy.ResetTonight()
 	if snap := engLegacy.Snapshot(); snap.OvernightLedger != nil || len(snap.History) != 0 {
 		t.Fatalf("ResetTonight must clear overnight banner and history, got ov=%+v hist=%d", snap.OvernightLedger, len(snap.History))
+	}
+}
+
+func TestClearLiveLobbyJSONNonNullPlayersAndPlaceholderFalse(t *testing.T) {
+	eng := NewEngine(filepath.Join(t.TempDir(), "empty_lcu_json.json"))
+	eng.SyncLobbyMembers(&lcu.LobbySnapshot{
+		QueueID: 2400,
+		Members: []lcu.LobbyMember{
+			{PUUID: "me", GameName: "我本人", DisplayName: "我本人", IsLeader: true},
+		},
+	})
+	if !eng.ClearLiveLobby() {
+		t.Fatal("expected ClearLiveLobby to return true")
+	}
+	snap := eng.Snapshot()
+	if snap.Placeholder {
+		t.Fatal("empty LCU lobby (rosterSource=lcu, len=0) MUST have Placeholder=false so UI renders empty-lobby card")
+	}
+	raw, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatalf("json.Marshal failed: %v", err)
+	}
+	js := string(raw)
+	if !strings.Contains(js, `"players":[]`) {
+		t.Fatalf("empty LCU lobby MUST serialize players as [] (never null, which breaks UI sync), got: %s", js)
+	}
+	if !strings.Contains(js, `"groups":[]`) || !strings.Contains(js, `"hooks":[]`) || !strings.Contains(js, `"history":[]`) {
+		t.Fatalf("expected non-null empty arrays for groups/hooks/history, got: %s", js)
+	}
+}
+
+func TestHistoricalImportSkipsLiveTab0HooksExplicitRoundIDValidationAndRestorePreservesCustomGroups(t *testing.T) {
+	eng := NewEngine(filepath.Join(t.TempDir(), "hist_hooks_restore.json"))
+	// Tab 0 has a 5-person LCU lobby with custom swapped groups ([me, f2] vs [f1, f3] vs [s5]) and an active hook
+	eng.SyncLobbyMembers(&lcu.LobbySnapshot{
+		QueueID: 2400,
+		Members: []lcu.LobbyMember{
+			{PUUID: "me", GameName: "房主", DisplayName: "房主", IsLeader: true},
+			{PUUID: "f1", GameName: "友一", DisplayName: "友一"},
+			{PUUID: "f2", GameName: "友二", DisplayName: "友二"},
+			{PUUID: "f3", GameName: "友三", DisplayName: "友三"},
+			{PUUID: "s5", GameName: "路人五", DisplayName: "路人五"},
+		},
+	})
+	if err := eng.SwapPlayers("f1", "f2"); err != nil {
+		t.Fatalf("SwapPlayers failed: %v", err)
+	}
+	if _, err := eng.AddHookWithOptions("me", "f1", 100, 150, false, true, "下一局单局挂包"); err != nil {
+		t.Fatalf("AddHookWithOptions failed: %v", err)
+	}
+
+	// 1. Historical import MUST NOT silently run tonight's live Tab 0 single-round package!
+	rHist, err := eng.ApplyMatchIngestWithOptions(cloud.MatchIngestPayload{
+		Source: "lcu", GameID: "HIST_NO_LIVE_HOOK", MatchOutcome: "win",
+		Players: []cloud.MatchIngestPlayer{
+			{PUUID: "me", SummonerName: "房主", Damage: 40000},
+			{PUUID: "f1", SummonerName: "友一", Damage: 35000},
+		},
+	}, IngestOptions{Historical: true, KeepLiveRoster: true})
+	if err != nil {
+		t.Fatalf("historical ingest failed: %v", err)
+	}
+	if len(rHist.HookResults) != 0 {
+		t.Fatalf("historical import must NOT inherit live Tab 0 single-round packages, got %+v", rHist.HookResults)
+	}
+
+	// 2. Explicit nonexistent roundID in AddRoundHook / RestorePlayerToRound must error (not mutate last round!)
+	if _, err := eng.AddRoundHook("nonexistent_round", "me", "f1", 100, 100, false, true, ""); err == nil {
+		t.Fatal("expected error for explicit nonexistent roundID in AddRoundHook")
+	}
+	if _, err := eng.RestorePlayerToRound("nonexistent_round", "s5"); err == nil {
+		t.Fatal("expected error for explicit nonexistent roundID in RestorePlayerToRound")
+	}
+
+	// 3. Live 5-player settlement with custom swapped groups ([me, f2], [f1, f3], [s5]), then exclude & restore s5 -> custom A & B preserved!
+	rLive, err := eng.ApplyMatchIngestWithOptions(cloud.MatchIngestPayload{
+		Source: "lcu", GameID: "LIVE_SWAP_5P", MatchOutcome: "win",
+		Players: []cloud.MatchIngestPlayer{
+			{PUUID: "me", SummonerName: "房主", Damage: 40000},
+			{PUUID: "f1", SummonerName: "友一", Damage: 38000},
+			{PUUID: "f2", SummonerName: "友二", Damage: 36000},
+			{PUUID: "f3", SummonerName: "友三", Damage: 34000},
+			{PUUID: "s5", SummonerName: "路人五", Damage: 50000},
+		},
+	}, IngestOptions{})
+	if err != nil {
+		t.Fatalf("live ingest failed: %v", err)
+	}
+	if _, err := eng.ExcludePlayerFromRound(rLive.ID, "s5"); err != nil {
+		t.Fatalf("ExcludePlayerFromRound failed: %v", err)
+	}
+	restored, err := eng.RestorePlayerToRound(rLive.ID, "s5")
+	if err != nil {
+		t.Fatalf("RestorePlayerToRound failed: %v", err)
+	}
+	groupMembers := make(map[string][]string)
+	groupMult := make(map[string]int)
+	for _, g := range restored.Groups {
+		groupMult[g.ID] = g.Multiplier
+		for _, sp := range g.Players {
+			groupMembers[g.ID] = append(groupMembers[g.ID], sp.PlayerID)
+		}
+	}
+	aHas := strings.Join(groupMembers["A"], ",")
+	bHas := strings.Join(groupMembers["B"], ",")
+	cHas := strings.Join(groupMembers["C"], ",")
+	if aHas != "me,f2" || bHas != "f1,f3" || cHas != "s5" || groupMult["C"] != 2 {
+		t.Fatalf("expected custom groups preserved (A=me,f2 B=f1,f3 C=s5 x2), got A=%s B=%s C=%s (mult=%d)", aHas, bHas, cHas, groupMult["C"])
 	}
 }
