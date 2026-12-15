@@ -114,6 +114,56 @@ export function parseNonNegInt(val, fallback) {
   return Math.floor(n);
 }
 
+const SEMVER_REGEX = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
+
+export function normalizeSemver(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  const m = trimmed.match(SEMVER_REGEX);
+  if (!m) return '';
+  const base = `${Number(m[1])}.${Number(m[2])}.${Number(m[3])}`;
+  return m[4] ? `${base}-${m[4]}` : base;
+}
+
+export function compareSemver(a, b) {
+  const ma = typeof a === 'string' ? a.trim().match(SEMVER_REGEX) : null;
+  const mb = typeof b === 'string' ? b.trim().match(SEMVER_REGEX) : null;
+  if (!ma && !mb) return 0;
+  if (!ma) return -1;
+  if (!mb) return 1;
+  for (let i = 1; i <= 3; i++) {
+    const na = Number(ma[i]);
+    const nb = Number(mb[i]);
+    if (na !== nb) return na > nb ? 1 : -1;
+  }
+  const preA = ma[4] || '';
+  const preB = mb[4] || '';
+  if (!preA && !preB) return 0;
+  if (!preA) return 1; // stable release > prerelease
+  if (!preB) return -1;
+  const partsA = preA.split('.');
+  const partsB = preB.split('.');
+  const len = Math.max(partsA.length, partsB.length);
+  for (let i = 0; i < len; i++) {
+    const pa = partsA[i];
+    const pb = partsB[i];
+    if (pa === undefined) return -1;
+    if (pb === undefined) return 1;
+    const isNumA = /^\d+$/.test(pa);
+    const isNumB = /^\d+$/.test(pb);
+    if (isNumA && isNumB) {
+      const na = Number(pa);
+      const nb = Number(pb);
+      if (na !== nb) return na > nb ? 1 : -1;
+    } else if (isNumA !== isNumB) {
+      return isNumA ? -1 : 1;
+    } else if (pa !== pb) {
+      return pa > pb ? 1 : -1;
+    }
+  }
+  return 0;
+}
+
 export function isPrivateOrLoopbackHost(hostWithOptionalPort) {
   if (!hostWithOptionalPort || typeof hostWithOptionalPort !== 'string') return true;
   const raw = hostWithOptionalPort.trim().toLowerCase();
@@ -795,9 +845,10 @@ function sendJson(res, statusCode, payload) {
     ...SECURITY_HEADERS,
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
+    'CDN-Cache-Control': 'no-store',
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, X-Room-Pin, X-Client-Id, X-Host-Token',
+    'Access-Control-Allow-Headers': 'Content-Type, X-Room-Pin, X-Client-Id, X-Host-Token, X-Assistant-Version',
   });
   res.end(body);
 }
@@ -911,12 +962,17 @@ export function createSyncServer(options = {}) {
   /** Latest mode / grouping mirrored from the host's desktop assistant (in memory, re-sent every 45s). */
   /** @type {Map<string, any>} */
   const assistantSetupByRoom = new Map();
+  /** Ephemeral connected desktop assistant version metadata per room (never persisted to disk). */
+  /** @type {Map<string, { version: string, isLegacy: boolean, senderName: string, seenAt: string }>} */
+  const assistantClientByRoom = new Map();
   /** @type {Map<string, Set<{ res: http.ServerResponse, clientId: string, nickname: string, role: string, connectedAt: string }>>} */
   const sseByRoom = new Map();
   /** @type {Map<string, { mtimeMs: number, size: number, gzip: Buffer }>} */
   const staticGzipCache = new Map();
   /** @type {Map<string, { mtimeMs: number, size: number, sha256: string }>} */
   const downloadShaCache = new Map();
+  let releaseJsonCache = { path: '', mtimeMs: 0, size: 0, data: null };
+  let webBuildCache = { path: '', mtimeMs: 0, size: 0, buildId: null, updatedAt: null };
 
   function getDownloadFileSha256(filePath, stat) {
     const cached = downloadShaCache.get(filePath);
@@ -942,6 +998,152 @@ export function createSyncServer(options = {}) {
     return sha256;
   }
 
+  function readReleaseManifestFile() {
+    if (!downloadsDir) return null;
+    const manifestPath = path.join(downloadsDir, 'release.json');
+    try {
+      const stat = fs.statSync(manifestPath);
+      if (!stat.isFile()) return null;
+      if (
+        releaseJsonCache.path === manifestPath &&
+        releaseJsonCache.mtimeMs === stat.mtimeMs &&
+        releaseJsonCache.size === stat.size
+      ) {
+        return releaseJsonCache.data;
+      }
+      const raw = fs.readFileSync(manifestPath, 'utf8').replace(/^\uFEFF/, '');
+      const parsed = JSON.parse(raw);
+      const data = parsed && typeof parsed === 'object' ? parsed : null;
+      releaseJsonCache = {
+        path: manifestPath,
+        mtimeMs: stat.mtimeMs,
+        size: stat.size,
+        data,
+      };
+      return data;
+    } catch {
+      return null;
+    }
+  }
+
+  function getWebBuildInfo() {
+    if (!staticDir) return { buildId: null, updatedAt: null };
+    const indexPath = path.join(staticDir, 'index.html');
+    try {
+      const stat = fs.statSync(indexPath);
+      if (!stat.isFile()) return { buildId: null, updatedAt: null };
+      if (
+        webBuildCache.path === indexPath &&
+        webBuildCache.mtimeMs === stat.mtimeMs &&
+        webBuildCache.size === stat.size
+      ) {
+        return {
+          buildId: webBuildCache.buildId,
+          updatedAt: webBuildCache.updatedAt,
+        };
+      }
+      const sha = getDownloadFileSha256(indexPath, stat);
+      const buildId = sha.slice(0, 12);
+      const updatedAt = new Date(stat.mtimeMs).toISOString();
+      webBuildCache = {
+        path: indexPath,
+        mtimeMs: stat.mtimeMs,
+        size: stat.size,
+        buildId,
+        updatedAt,
+      };
+      return { buildId, updatedAt };
+    } catch {
+      return { buildId: null, updatedAt: null };
+    }
+  }
+
+  function getDesktopReleaseInfo(reqOrigin = null) {
+    const manifest = readReleaseManifestFile();
+    const preferredName =
+      typeof manifest?.filename === 'string' && SAFE_DOWNLOAD_NAME_REGEX.test(manifest.filename)
+        ? manifest.filename
+        : 'HexAramAssistant.exe';
+
+    let exePath = downloadsDir ? path.join(downloadsDir, preferredName) : '';
+    let exeStat = null;
+    if (exePath) {
+      try {
+        const st = fs.statSync(exePath);
+        if (st.isFile()) exeStat = st;
+      } catch {
+        exeStat = null;
+      }
+    }
+
+    if (!exeStat) {
+      return {
+        available: false,
+        version: normalizeSemver(manifest?.version || ''),
+        filename: preferredName,
+        size: 0,
+        sha256: '',
+        publishedAt: typeof manifest?.publishedAt === 'string' ? manifest.publishedAt : '',
+        updatedAt: '',
+        url: '',
+        downloadUrl: '',
+        sha256Url: '',
+        highlights: typeof manifest?.highlights === 'string' ? manifest.highlights.trim() : '',
+        notes: Array.isArray(manifest?.notes)
+          ? manifest.notes.filter((n) => typeof n === 'string' && n.trim()).map((n) => n.trim()).slice(0, 20)
+          : [],
+        releasePageUrl: typeof manifest?.releasePageUrl === 'string' ? manifest.releasePageUrl.trim() : '',
+        mirrors: [],
+        minAutoUpdateVersion: normalizeSemver(manifest?.minAutoUpdateVersion || '') || '2.2.0',
+      };
+    }
+
+    const actualSha256 = getDownloadFileSha256(exePath, exeStat);
+    const manifestSha =
+      typeof manifest?.sha256 === 'string' ? manifest.sha256.trim().toLowerCase() : '';
+    const shaMatchesManifest = !manifestSha || manifestSha === actualSha256;
+    const version = normalizeSemver(manifest?.version || '');
+    const relUrl = `/downloads/${encodeURIComponent(preferredName)}`;
+    const cacheBustedRel = `${relUrl}?v=${actualSha256.slice(0, 12)}`;
+    const downloadUrl = reqOrigin ? `${reqOrigin}${cacheBustedRel}` : cacheBustedRel;
+    const shaFile = path.join(downloadsDir, `${preferredName}.sha256`);
+    const sha256Url = fs.existsSync(shaFile)
+      ? `/downloads/${encodeURIComponent(`${preferredName}.sha256`)}`
+      : '';
+
+    const mirrors =
+      shaMatchesManifest && Array.isArray(manifest?.mirrors)
+        ? manifest.mirrors
+            .filter((u) => typeof u === 'string' && /^https:\/\//i.test(u.trim()))
+            .map((u) => u.trim())
+            .slice(0, 6)
+        : [];
+
+    return {
+      available: true,
+      version,
+      filename: preferredName,
+      size: exeStat.size,
+      sha256: actualSha256,
+      publishedAt:
+        typeof manifest?.publishedAt === 'string' && manifest.publishedAt.trim()
+          ? manifest.publishedAt.trim()
+          : new Date(exeStat.mtimeMs).toISOString(),
+      updatedAt: new Date(exeStat.mtimeMs).toISOString(),
+      url: relUrl,
+      downloadUrl,
+      sha256Url,
+      highlights: typeof manifest?.highlights === 'string' ? manifest.highlights.trim() : '',
+      notes: Array.isArray(manifest?.notes)
+        ? manifest.notes.filter((n) => typeof n === 'string' && n.trim()).map((n) => n.trim()).slice(0, 20)
+        : [],
+      releasePageUrl:
+        typeof manifest?.releasePageUrl === 'string' ? manifest.releasePageUrl.trim() : '',
+      mirrors,
+      minAutoUpdateVersion: normalizeSemver(manifest?.minAutoUpdateVersion || '') || '2.2.0',
+    };
+  }
+
   function listDownloadArtifacts() {
     if (!downloadsDir || !fs.existsSync(downloadsDir)) return [];
     let entries;
@@ -950,12 +1152,23 @@ export function createSyncServer(options = {}) {
     } catch {
       return [];
     }
+    const manifest = readReleaseManifestFile();
+    const manifestVer = normalizeSemver(manifest?.version || '');
+    const manifestHighlights =
+      typeof manifest?.highlights === 'string' ? manifest.highlights.trim() : '';
+    const manifestNotes = Array.isArray(manifest?.notes)
+      ? manifest.notes.filter((n) => typeof n === 'string' && n.trim()).map((n) => n.trim()).slice(0, 20)
+      : [];
+    const manifestPublishedAt =
+      typeof manifest?.publishedAt === 'string' ? manifest.publishedAt.trim() : '';
+
     const files = [];
     for (const name of entries) {
       if (
         name.startsWith('.') ||
         name.endsWith('.tmp') ||
         name.endsWith('.sha256') ||
+        name.endsWith('.json') ||
         !SAFE_DOWNLOAD_NAME_REGEX.test(name)
       ) {
         continue;
@@ -965,13 +1178,20 @@ export function createSyncServer(options = {}) {
         const stat = fs.statSync(fullPath);
         if (!stat.isFile()) continue;
         const sha256 = getDownloadFileSha256(fullPath, stat);
-        files.push({
+        const item = {
           filename: name,
           size: stat.size,
           sha256,
           updatedAt: new Date(stat.mtimeMs).toISOString(),
           url: `/downloads/${encodeURIComponent(name)}`,
-        });
+        };
+        if (name.toLowerCase().endsWith('.exe') && manifestVer) {
+          item.version = manifestVer;
+          if (manifestHighlights) item.highlights = manifestHighlights;
+          if (manifestNotes.length > 0) item.notes = manifestNotes;
+          if (manifestPublishedAt) item.publishedAt = manifestPublishedAt;
+        }
+        files.push(item);
       } catch {
         // ignore unreadable entries
       }
@@ -1315,6 +1535,82 @@ export function createSyncServer(options = {}) {
     return entry;
   }
 
+  function buildAssistantClientView(entry) {
+    if (!entry) return null;
+    const desktop = getDesktopReleaseInfo(null);
+    const latestVersion = desktop.available ? desktop.version : '';
+    const outdated =
+      Boolean(latestVersion) &&
+      (entry.isLegacy || compareSemver(entry.version, latestVersion) < 0);
+    return {
+      version: entry.version,
+      isLegacy: entry.isLegacy,
+      outdated,
+      latestVersion,
+      senderName: entry.senderName || '',
+      seenAt: entry.seenAt,
+    };
+  }
+
+  function getFreshAssistantClient(roomCode, nowMs = Date.now()) {
+    const entry = assistantClientByRoom.get(roomCode);
+    if (!entry) return null;
+    const ts = Date.parse(entry.seenAt || '');
+    if (!Number.isFinite(ts) || nowMs - ts > 30 * 60_000) {
+      assistantClientByRoom.delete(roomCode);
+      return null;
+    }
+    return buildAssistantClientView(entry);
+  }
+
+  function recordAssistantClientActivity(roomCode, req, body, senderName = '') {
+    const rawHeaderVer =
+      typeof req?.headers?.['x-assistant-version'] === 'string'
+        ? req.headers['x-assistant-version'].trim()
+        : '';
+    const rawBodyVer =
+      typeof body?.assistantVersion === 'string' ? body.assistantVersion.trim() : '';
+    const ua =
+      typeof req?.headers?.['user-agent'] === 'string' ? req.headers['user-agent'].trim() : '';
+
+    let version = normalizeSemver(rawHeaderVer) || normalizeSemver(rawBodyVer);
+    let isLegacy = false;
+    if (!version) {
+      const uaMatch = ua.match(/^HexAramAssistant\/([^\s(]+)/i);
+      if (!uaMatch) {
+        return; // Not a HexAramAssistant desktop client (e.g. web UI or Python bridge)
+      }
+      const uaVer = uaMatch[1];
+      // Pre-2.2.0 desktop binaries all sent hardcoded "HexAramAssistant/1.0 (OfficialReadOnly)"
+      const parsedUaVer = normalizeSemver(uaVer);
+      if (parsedUaVer && compareSemver(parsedUaVer, '2.2.0') >= 0) {
+        version = parsedUaVer;
+      } else {
+        version = 'legacy';
+        isLegacy = true;
+      }
+    }
+
+    const prevView = getFreshAssistantClient(roomCode);
+    const nextEntry = {
+      version,
+      isLegacy,
+      senderName: clampText(senderName || body?.senderName || '', 40),
+      seenAt: new Date().toISOString(),
+    };
+    assistantClientByRoom.set(roomCode, nextEntry);
+    const nextView = buildAssistantClientView(nextEntry);
+    const changed =
+      !prevView ||
+      prevView.version !== nextView.version ||
+      prevView.isLegacy !== nextView.isLegacy ||
+      prevView.outdated !== nextView.outdated ||
+      prevView.latestVersion !== nextView.latestVersion;
+    if (changed) {
+      broadcast(roomCode, 'assistant_client', { roomCode, client: nextView });
+    }
+  }
+
   function buildPublicSnapshot(record) {
     return {
       roomCode: record.roomCode,
@@ -1332,6 +1628,7 @@ export function createSyncServer(options = {}) {
       pendingIngests: record.pendingIngests.filter((i) => !i.consumed),
       liveTelemetry: getFreshLiveTelemetry(record.roomCode),
       assistantSetup: getFreshAssistantSetup(record.roomCode),
+      assistantClient: getFreshAssistantClient(record.roomCode),
     };
   }
 
@@ -1393,6 +1690,7 @@ export function createSyncServer(options = {}) {
         rooms.delete(code);
         liveTelemetryByRoom.delete(code);
         assistantSetupByRoom.delete(code);
+        assistantClientByRoom.delete(code);
         deletePersistedRoom(code);
         removed += 1;
       }
@@ -1506,7 +1804,7 @@ export function createSyncServer(options = {}) {
           ...SECURITY_HEADERS,
           'Access-Control-Allow-Origin': '*',
           'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
-          'Access-Control-Allow-Headers': 'Content-Type, X-Room-Pin, X-Client-Id, X-Host-Token',
+          'Access-Control-Allow-Headers': 'Content-Type, X-Room-Pin, X-Client-Id, X-Host-Token, X-Assistant-Version',
         });
         res.end();
         return;
@@ -1580,6 +1878,22 @@ export function createSyncServer(options = {}) {
       if (method === 'GET' && pathname === '/api/downloads') {
         sendJson(res, 200, {
           files: listDownloadArtifacts(),
+        });
+        return;
+      }
+
+      // 2c. Canonical desktop + web release manifest for auto-updater & web update notices
+      if (method === 'GET' && pathname === '/api/release') {
+        const reqPublicOrigin = resolveRequestPublicOrigin(
+          req,
+          configuredPublicOrigin,
+          trustProxy
+        );
+        sendJson(res, 200, {
+          ok: true,
+          serverTime: new Date().toISOString(),
+          web: getWebBuildInfo(),
+          desktop: getDesktopReleaseInfo(reqPublicOrigin),
         });
         return;
       }
@@ -2071,6 +2385,7 @@ export function createSyncServer(options = {}) {
             rooms.delete(roomCode);
             liveTelemetryByRoom.delete(roomCode);
             assistantSetupByRoom.delete(roomCode);
+            assistantClientByRoom.delete(roomCode);
             deletePersistedRoom(roomCode);
             sendJson(res, 200, { ok: true, roomCode });
           } catch (err) {
@@ -2304,6 +2619,7 @@ export function createSyncServer(options = {}) {
               return;
             }
 
+            recordAssistantClientActivity(roomCode, req, body, validated.telemetry.senderName);
             record.lastActiveAt = validated.telemetry.updatedAt;
             if (!validated.telemetry.active) {
               liveTelemetryByRoom.delete(roomCode);
@@ -2368,6 +2684,7 @@ export function createSyncServer(options = {}) {
               sendJson(res, 400, { error: validated.error });
               return;
             }
+            recordAssistantClientActivity(roomCode, req, body, validated.setup.senderName);
             const setup = validated.setup.active ? validated.setup : null;
             const prev = assistantSetupByRoom.get(roomCode) || null;
             if (setup) {
@@ -2425,6 +2742,8 @@ export function createSyncServer(options = {}) {
               sendJson(res, 400, { error: validated.error });
               return;
             }
+
+            recordAssistantClientActivity(roomCode, req, body, '');
 
             if (validated.ingest.gameId) {
               const existingIdx = record.pendingIngests.findIndex(

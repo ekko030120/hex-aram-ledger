@@ -9,9 +9,13 @@ import { LiveSyncModal } from '../components/LiveSyncModal';
 import { LobbyTab } from '../components/LobbyTab';
 import { RecordRoundTab } from '../components/RecordRoundTab';
 import { RoomSettingsTab } from '../components/RoomSettingsTab';
+import {
+  ReleaseNotesModal,
+  UpdateNoticeBanner,
+} from '../components/UpdateNoticeBanner';
 import { createDemoRoom, createInitialAppState } from '../engine/demoData';
 import { createDefaultHouseRuleProfiles } from '../engine/houseRules';
-import { MatchIngestPayload } from '../sync/types';
+import { DesktopReleaseInfo, MatchIngestPayload } from '../sync/types';
 
 describe('New features UI render checks (House Rules, Live Sync + QR, OCR & LCU Auto Entry)', () => {
   const state = createInitialAppState();
@@ -620,5 +624,80 @@ describe('New features UI render checks (House Rules, Live Sync + QR, OCR & LCU 
     expect(html212).toContain('移出本局');
     expect(html212).toContain('场外把挂位：不计 2+2 主盘');
     expect(html212).not.toContain('NaN');
+  });
+
+  it('renders UpdateNoticeBanner (web update, legacy assistant, new release) and ReleaseNotesModal cleanly', () => {
+    const sampleRelease: DesktopReleaseInfo = {
+      available: true,
+      version: '2.2.0',
+      filename: 'HexAramAssistant.exe',
+      size: 8_800_000,
+      sha256: 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2',
+      publishedAt: '2026-12-15T10:00:00Z',
+      updatedAt: '2026-12-15T10:00:00Z',
+      url: '/downloads/HexAramAssistant.exe',
+      downloadUrl: 'https://hd.thewzy.com/downloads/HexAramAssistant.exe?v=a1b2c3d4e5f6',
+      highlights: '新增桌面内置自动检查与一键热更新',
+      notes: ['内置 SHA-256 校验与原地热替换', '网页端提醒旧版桌面助手升级'],
+      releasePageUrl: 'https://github.com/ekko030120/hex-aram-ledger/releases/tag/v2.2.0',
+      mirrors: ['https://ghfast.top/https://github.com/ekko030120/hex-aram-ledger/releases/download/v2.2.0/HexAramAssistant.exe'],
+    };
+
+    // 1. General new release + web update banner
+    const htmlGeneral = renderToStaticMarkup(
+      <UpdateNoticeBanner
+        webUpdateAvailable
+        desktopRelease={sampleRelease}
+        dismissedDesktopVersion=""
+        onOpenReleaseNotes={() => {}}
+      />
+    );
+    expect(htmlGeneral).toContain('网页端已发布新版本');
+    expect(htmlGeneral).toContain('立即刷新');
+    expect(htmlGeneral).toContain('桌面助手新版 v2.2.0 已发布');
+    expect(htmlGeneral).toContain('以前下载过旧版的同学');
+    expect(htmlGeneral).not.toContain('NaN');
+
+    // 2. Room connected to legacy v2.0.0/v2.1.0 desktop assistant
+    const htmlLegacy = renderToStaticMarkup(
+      <UpdateNoticeBanner
+        desktopRelease={sampleRelease}
+        assistantClient={{
+          version: 'legacy',
+          isLegacy: true,
+          outdated: true,
+          latestVersion: '2.2.0',
+          seenAt: '2026-12-15T10:05:00Z',
+        }}
+        isViewingSyncedRoom
+        onOpenReleaseNotes={() => {}}
+      />
+    );
+    expect(htmlLegacy).toContain('检测到本桌电脑助手为旧版本');
+    expect(htmlLegacy).toContain('复制电脑下载链接');
+    expect(htmlLegacy).not.toContain('NaN');
+
+    // 3. Dismissed general banner hides cleanly when no web update & no outdated assistant
+    const htmlDismissed = renderToStaticMarkup(
+      <UpdateNoticeBanner
+        desktopRelease={sampleRelease}
+        dismissedDesktopVersion="2.2.0"
+      />
+    );
+    expect(htmlDismissed).toBe('');
+
+    // 4. ReleaseNotesModal displays version, SHA-256, mirrors, and upgrade guidance
+    const modalHtml = renderToStaticMarkup(
+      <ReleaseNotesModal
+        open
+        onClose={() => {}}
+        desktopRelease={sampleRelease}
+      />
+    );
+    expect(modalHtml).toContain('v2.2.0 更新说明');
+    expect(modalHtml).toContain('内置 SHA-256 校验与原地热替换');
+    expect(modalHtml).toContain('a1b2c3d4e5f6');
+    expect(modalHtml).toContain('GitHub Release');
+    expect(modalHtml).not.toContain('NaN');
   });
 });

@@ -132,9 +132,9 @@ func wildcardMatch(pattern, s string) bool {
 	return strings.HasSuffix(rem, last)
 }
 
-// resolveRemoteProxy resolves env proxy first, then Windows WinINET system proxy,
+// ResolveRemoteProxy resolves env proxy first, then Windows WinINET system proxy,
 // while ALWAYS returning nil for loopback targets.
-func resolveRemoteProxy(req *http.Request) (*url.URL, error) {
+func ResolveRemoteProxy(req *http.Request) (*url.URL, error) {
 	if req == nil || req.URL == nil {
 		return nil, nil
 	}
@@ -145,4 +145,8 @@ func resolveRemoteProxy(req *http.Request) (*url.URL, error) {
 		return p, nil
 	}
 	return readWindowsSystemProxy(req)
+}
+
+func resolveRemoteProxy(req *http.Request) (*url.URL, error) {
+	return ResolveRemoteProxy(req)
 }

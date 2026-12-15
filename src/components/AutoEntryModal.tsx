@@ -804,12 +804,17 @@ export const AutoEntryModal: React.FC<AutoEntryModalProps> = ({
               <div className="p-4 rounded-xl surface-hero border-[#d8b56c]/35 space-y-3">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="space-y-1 min-w-0 flex-1">
-                    <div className="font-bold text-[#f5e3b3] text-sm flex items-center gap-1.5">
+                    <div className="font-bold text-[#f5e3b3] text-sm flex flex-wrap items-center gap-1.5">
                       <Download className="w-4 h-4 text-[#e5c886] shrink-0" aria-hidden="true" />
-                      Windows 桌面助手（免安装单文件 · 零依赖开箱即用）
+                      <span>Windows 桌面助手（免安装单文件 · 零依赖开箱即用）</span>
+                      {primaryExeArtifact?.version && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 tabular-nums">
+                          v{primaryExeArtifact.version} · 支持自动更新
+                        </span>
+                      )}
                     </div>
                     <ol className="text-[11px] text-zinc-300 leading-relaxed list-decimal pl-4 space-y-0.5">
-                      <li>下载 <code>HexAramAssistant.exe</code>，双击运行（免安装，先开着英雄联盟客户端）。</li>
+                      <li>下载 <code>HexAramAssistant.exe</code>，双击运行（免安装，先开着英雄联盟客户端；后续版本支持桌面一键自动更新）。</li>
                       <li>
                         点右边「一键拉起并绑定」；或在助手右上角「管理 → 云端多设备同步」填房号
                         {liveRoomCode ? <> <strong className="text-[#f5e3b3]">{liveRoomCode}</strong></> : null}。

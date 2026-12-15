@@ -57,3 +57,5 @@ export function scoreLanInterface(name: string, address: string): number;
 export function getLanIpv4Addresses(): Array<{ name: string; address: string }>;
 export function parsePositiveInt(val: unknown, fallback: number, min?: number): number;
 export function parseNonNegInt(val: unknown, fallback: number): number;
+export function normalizeSemver(raw: unknown): string;
+export function compareSemver(a: unknown, b: unknown): number;

@@ -19,6 +19,7 @@ import {
   fetchDownloadsManifest,
   fetchLobbyTables,
   fetchNetworkInfo,
+  fetchReleaseManifest,
   fetchRemoteRoom,
   generateQrCodeDataUrl,
   ingestMatchToRemoteRoom,
@@ -1489,6 +1490,146 @@ describe('Multi-device real-time sync server (HTTP + SSE + persistence + PIN + i
 
       const ev2 = await sse.waitForEvent('match_ingested', 2);
       expect((ev2.data as { ingest: { assistantMode: string } }).ingest.assistantMode).toBe('solo');
+    } finally {
+      sse.close();
+    }
+  });
+
+  it('serves /api/release with authoritative on-disk SHA-256, tracks web buildId changes, hides release.json from /api/downloads, and detects legacy vs up-to-date desktop assistants via SSE', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'hex-aram-release-'));
+    tempDirs.push(tmpRoot);
+    const downloadsDir = path.join(tmpRoot, 'downloads');
+    const staticDir = path.join(tmpRoot, 'dist');
+    const dataDir = path.join(tmpRoot, 'data');
+    fs.mkdirSync(downloadsDir, { recursive: true });
+    fs.mkdirSync(staticDir, { recursive: true });
+
+    const exeBytes = Buffer.from('MZfake-v220-binary-content-1234567890');
+    const exeSha = crypto.createHash('sha256').update(exeBytes).digest('hex');
+    fs.writeFileSync(path.join(downloadsDir, 'HexAramAssistant.exe'), exeBytes);
+    fs.writeFileSync(path.join(downloadsDir, 'HexAramAssistant.exe.sha256'), `${exeSha}  HexAramAssistant.exe\n`);
+    fs.writeFileSync(
+      path.join(downloadsDir, 'release.json'),
+      JSON.stringify({
+        version: '2.2.0',
+        filename: 'HexAramAssistant.exe',
+        size: exeBytes.length,
+        sha256: exeSha,
+        highlights: '内置自动更新',
+        notes: ['一键自动更新'],
+        mirrors: ['https://ghfast.top/https://github.com/ekko030120/hex-aram-ledger/releases/download/v2.2.0/HexAramAssistant.exe'],
+      })
+    );
+    fs.writeFileSync(path.join(staticDir, 'index.html'), '<html><script src="/assets/index-AAA111.js"></script></html>');
+
+    const { instance, baseUrl } = await startTestServer({
+      deployMode: 'cloud',
+      publicOrigin: 'https://hd.thewzy.com',
+      downloadsDir,
+      staticDir,
+      dataDir,
+    });
+    activeServers.push(instance);
+
+    // 1. /api/downloads hides release.json and enriches .exe with version metadata
+    const artifacts = await fetchDownloadsManifest(baseUrl);
+    expect(artifacts).toHaveLength(1);
+    expect(artifacts[0].filename).toBe('HexAramAssistant.exe');
+    expect(artifacts[0].version).toBe('2.2.0');
+    expect(artifacts[0].sha256).toBe(exeSha);
+
+    // 2. /api/release returns authoritative SHA-256, mirrors (since SHA matches), and web.buildId
+    const rel1 = await fetchReleaseManifest(baseUrl);
+    expect(rel1).not.toBeNull();
+    expect(rel1!.desktop.available).toBe(true);
+    expect(rel1!.desktop.version).toBe('2.2.0');
+    expect(rel1!.desktop.sha256).toBe(exeSha);
+    expect(rel1!.desktop.mirrors).toHaveLength(1);
+    expect(rel1!.desktop.downloadUrl).toBe(`https://hd.thewzy.com/downloads/HexAramAssistant.exe?v=${exeSha.slice(0, 12)}`);
+    expect(rel1!.web.buildId).toBeTruthy();
+
+    // 3. Updating dist/index.html immediately changes web.buildId!
+    fs.writeFileSync(path.join(staticDir, 'index.html'), '<html><script src="/assets/index-BBB222.js"></script></html>');
+    const rel2 = await fetchReleaseManifest(baseUrl);
+    expect(rel2!.web.buildId).not.toBe(rel1!.web.buildId);
+
+    // 4. If release.json has a stale SHA-256 vs on-disk exe, server serves REAL on-disk SHA-256 and drops mismatched mirrors!
+    fs.writeFileSync(
+      path.join(downloadsDir, 'release.json'),
+      JSON.stringify({
+        version: '2.2.0',
+        sha256: '0'.repeat(64),
+        mirrors: ['https://ghfast.top/https://github.com/ekko030120/hex-aram-ledger/releases/download/v2.2.0/HexAramAssistant.exe'],
+      })
+    );
+    const relStale = await fetchReleaseManifest(baseUrl);
+    expect(relStale!.desktop.sha256).toBe(exeSha);
+    expect(relStale!.desktop.mirrors).toEqual([]);
+
+    // 5. Detect legacy v2.0.0/v2.1.0 desktop assistant (User-Agent: HexAramAssistant/1.0, no X-Assistant-Version)
+    //    vs upgraded v2.2.0 desktop assistant in a live room via SSE!
+    const created = await createRemoteRoom(baseUrl, {
+      room: createDemoRoom(),
+      roomCode: 'UPD123',
+    });
+    expect(created.ok).toBe(true);
+    const sse = connectSseClient(`${baseUrl}/api/rooms/UPD123/events?clientId=phone_upd`);
+    try {
+      await sse.waitForEvent('snapshot');
+
+      // Legacy v2.0.0/v2.1.0 sends live-telemetry with old hardcoded UA
+      const legacyRes = await fetch(`${baseUrl}/api/rooms/UPD123/live-telemetry`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent': 'HexAramAssistant/1.0 (OfficialReadOnly)',
+        },
+        body: JSON.stringify({
+          active: true,
+          senderName: '旧版房主',
+          players: [{ summonerName: '炫神', kills: 1, deaths: 0, assists: 2, itemGold: 5000 }],
+        }),
+      });
+      expect(legacyRes.status).toBe(200);
+
+      const evLegacy = await sse.waitForEvent('assistant_client', 1);
+      const legacyClient = (evLegacy.data as { client: { version: string; isLegacy: boolean; outdated: boolean; latestVersion: string } }).client;
+      expect(legacyClient.version).toBe('legacy');
+      expect(legacyClient.isLegacy).toBe(true);
+      expect(legacyClient.outdated).toBe(true);
+      expect(legacyClient.latestVersion).toBe('2.2.0');
+
+      // Upgraded v2.2.0 connects with X-Assistant-Version header -> outdated flips to false immediately!
+      const newRes = await fetch(`${baseUrl}/api/rooms/UPD123/assistant-setup`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent': 'HexAramAssistant/2.2.0 (OfficialReadOnly)',
+          'X-Assistant-Version': '2.2.0',
+        },
+        body: JSON.stringify({
+          active: true,
+          mode: '2+2+1',
+          senderName: '新版房主',
+          players: [{ name: '炫神', group: 'A', multiplier: 1, factorPct: 100 }],
+        }),
+      });
+      expect(newRes.status).toBe(200);
+
+      const evNew = await sse.waitForEvent('assistant_client', 2);
+      const newClient = (evNew.data as { client: { version: string; isLegacy: boolean; outdated: boolean } }).client;
+      expect(newClient.version).toBe('2.2.0');
+      expect(newClient.isLegacy).toBe(false);
+      expect(newClient.outdated).toBe(false);
+
+      // Snapshot exposes assistantClient, and disk room JSON never persists ephemeral assistantClient!
+      const snap = await fetchRemoteRoom(baseUrl, 'UPD123');
+      expect(snap.ok).toBe(true);
+      if (snap.ok) {
+        expect(snap.snapshot.assistantClient?.version).toBe('2.2.0');
+        expect(snap.snapshot.assistantClient?.outdated).toBe(false);
+      }
+      expect(fs.readFileSync(path.join(dataDir, 'UPD123.json'), 'utf8')).not.toContain('assistantClient');
     } finally {
       sse.close();
     }

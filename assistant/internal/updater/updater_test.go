@@ -1,0 +1,423 @@
+package updater
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func makeFakePE(tag string, padBytes int) ([]byte, string) {
+	buf := bytes.NewBuffer(nil)
+	buf.WriteString("MZ") // Windows PE magic bytes
+	buf.WriteString("HEX_TEST_PE_" + tag + "_")
+	if padBytes > buf.Len() {
+		buf.Write(bytes.Repeat([]byte("A"), padBytes-buf.Len()))
+	}
+	data := buf.Bytes()
+	sum := sha256.Sum256(data)
+	return data, hex.EncodeToString(sum[:])
+}
+
+func TestSemverCompareAndNormalize(t *testing.T) {
+	cases := []struct {
+		latest, current string
+		wantNewer       bool
+	}{
+		{"2.2.1", "2.2.0", true},
+		{"v2.10.0", "2.2.0", true},
+		{"3.0.0", "2.9.9", true},
+		{"2.2.0", "2.2.0-rc.1", true},
+		{"2.2.0-rc.2", "2.2.0-rc.1", true},
+		{"2.2.0", "2.2.0", false},
+		{"2.1.9", "2.2.0", false},
+		{"2.2.0-beta.1", "2.2.0", false},
+		{"invalid", "2.2.0", false},
+		{"", "2.2.0", false},
+	}
+	for _, tc := range cases {
+		if got := IsNewerVersion(tc.latest, tc.current); got != tc.wantNewer {
+			t.Fatalf("IsNewerVersion(%q, %q) = %v, want %v", tc.latest, tc.current, got, tc.wantNewer)
+		}
+	}
+	if got := NormalizeVersion(" v2.3.4+build.9 "); got != "2.3.4" {
+		t.Fatalf("NormalizeVersion got %q, want 2.3.4", got)
+	}
+}
+
+func TestRejectsCorruptSHA256NonPEAndUntrustedRedirect(t *testing.T) {
+	workDir := t.TempDir()
+	exePath := filepath.Join(workDir, "HexAramAssistant.exe")
+	origBytes, _ := makeFakePE("v2.2.0", 2048)
+	if err := os.WriteFile(exePath, origBytes, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Case 1: SHA-256 mismatch
+	goodBytes, goodSHA := makeFakePE("v2.3.0", 2048)
+	corruptBytes, _ := makeFakePE("v2.3.0-corrupt", 2048)
+
+	mode := "corrupt_sha"
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/release":
+			w.Header().Set("Content-Type", "application/json")
+			switch mode {
+			case "corrupt_sha":
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"ok": true,
+					"desktop": map[string]any{
+						"available":   true,
+						"version":     "2.3.0",
+						"size":        len(goodBytes),
+						"sha256":      goodSHA,
+						"downloadUrl": srv.URL + "/downloads/HexAramAssistant.exe",
+					},
+				})
+			case "html_502":
+				htmlBody := bytes.Repeat([]byte("<html>502 Bad Gateway</html>"), 100)
+				sum := sha256.Sum256(htmlBody)
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"ok": true,
+					"desktop": map[string]any{
+						"available":   true,
+						"version":     "2.3.0",
+						"size":        len(htmlBody),
+						"sha256":      hex.EncodeToString(sum[:]),
+						"downloadUrl": srv.URL + "/downloads/html",
+					},
+				})
+			case "untrusted_host":
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"ok": true,
+					"desktop": map[string]any{
+						"available":   true,
+						"version":     "2.3.0",
+						"size":        len(goodBytes),
+						"sha256":      goodSHA,
+						"downloadUrl": "https://evil.attacker.example/HexAramAssistant.exe",
+					},
+				})
+			case "untrusted_redirect":
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"ok": true,
+					"desktop": map[string]any{
+						"available":   true,
+						"version":     "2.3.0",
+						"size":        len(goodBytes),
+						"sha256":      goodSHA,
+						"downloadUrl": srv.URL + "/downloads/redir",
+					},
+				})
+			}
+		case "/downloads/HexAramAssistant.exe":
+			_, _ = w.Write(corruptBytes)
+		case "/downloads/html":
+			_, _ = w.Write(bytes.Repeat([]byte("<html>502 Bad Gateway</html>"), 100))
+		case "/downloads/redir":
+			http.Redirect(w, r, "https://evil.attacker.example/payload.exe", http.StatusFound)
+		}
+	}))
+	defer srv.Close()
+
+	newMgr := func() *Manager {
+		return New(Options{
+			CurrentVersion:  "2.2.0",
+			ExePath:         exePath,
+			DataDir:         t.TempDir(),
+			CustomServerURL: srv.URL,
+			MinBinarySize:   512,
+		})
+	}
+
+	// 1. Corrupt SHA-256 rejected
+	m1 := newMgr()
+	if snap := m1.CheckNow(context.Background()); !snap.UpdateAvailable {
+		t.Fatalf("expected update available, got %+v", snap)
+	}
+	if _, err := m1.ApplySync(context.Background(), false); err == nil || !strings.Contains(err.Error(), "SHA-256") {
+		t.Fatalf("expected SHA-256 verification error, got %v", err)
+	}
+	if cur, _ := os.ReadFile(exePath); !bytes.Equal(cur, origBytes) {
+		t.Fatal("original executable was modified after SHA-256 failure")
+	}
+
+	// 2. Non-PE HTML content rejected even when SHA-256 matches
+	mode = "html_502"
+	m2 := newMgr()
+	m2.CheckNow(context.Background())
+	if _, err := m2.ApplySync(context.Background(), false); err == nil || !strings.Contains(err.Error(), "MZ") {
+		t.Fatalf("expected MZ PE header error, got %v", err)
+	}
+
+	// 3. Untrusted third-party download URL rejected during check
+	mode = "untrusted_host"
+	m3 := newMgr()
+	if snap := m3.CheckNow(context.Background()); snap.UpdateAvailable || snap.Phase != PhaseError {
+		t.Fatalf("expected untrusted host to fail check, got %+v", snap)
+	}
+
+	// 4. Untrusted redirect blocked during download
+	mode = "untrusted_redirect"
+	m4 := newMgr()
+	m4.CheckNow(context.Background())
+	if _, err := m4.ApplySync(context.Background(), false); err == nil || !strings.Contains(err.Error(), "不受信任") {
+		t.Fatalf("expected untrusted redirect rejection, got %v", err)
+	}
+}
+
+func TestFallbackMirrorSwapChineseSpacePathAndSafeCleanup(t *testing.T) {
+	// Include Chinese characters, spaces, and parentheses in the executable path!
+	cnDir := filepath.Join(t.TempDir(), "海克斯 测试 (桌面 助手)")
+	if err := os.MkdirAll(cnDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	exePath := filepath.Join(cnDir, "HexAramAssistant.exe")
+	unrelatedFile := filepath.Join(cnDir, "用户笔记.txt")
+	dataDir := filepath.Join(t.TempDir(), "数据 目录")
+
+	origBytes, _ := makeFakePE("v2.2.0", 2048)
+	newBytes, newSHA := makeFakePE("v2.3.0", 4096)
+	if err := os.WriteFile(exePath, origBytes, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(unrelatedFile, []byte("keep me"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var primaryHits, mirrorHits atomic.Int32
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/release":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok": true,
+				"desktop": map[string]any{
+					"available":   true,
+					"version":     "2.3.0",
+					"size":        len(newBytes),
+					"sha256":      newSHA,
+					"highlights":  "支持更快的更新通道",
+					"notes":       []string{"新增自动更新", "修复路径兼容"},
+					"downloadUrl": srv.URL + "/downloads/primary.exe",
+					"mirrors":     []string{srv.URL + "/downloads/mirror.exe"},
+				},
+			})
+		case "/downloads/primary.exe":
+			primaryHits.Add(1)
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write([]byte("upstream down"))
+		case "/downloads/mirror.exe":
+			mirrorHits.Add(1)
+			_, _ = w.Write(newBytes)
+		}
+	}))
+	defer srv.Close()
+
+	var relaunchedPath string
+	var shutdownCalled bool
+	mgr := New(Options{
+		CurrentVersion:  "2.2.0",
+		ExePath:         exePath,
+		DataDir:         dataDir,
+		CustomServerURL: srv.URL,
+		AutoCheck:       true,
+		MinBinarySize:   512,
+		OnRelaunch: func(p string, reopen bool) error {
+			relaunchedPath = p
+			return nil
+		},
+		OnShutdown: func() {
+			shutdownCalled = true
+		},
+	})
+
+	checkSnap := mgr.CheckNow(context.Background())
+	if !checkSnap.UpdateAvailable || checkSnap.LatestVersion != "2.3.0" {
+		t.Fatalf("unexpected check snapshot: %+v", checkSnap)
+	}
+
+	applySnap, err := mgr.ApplySync(context.Background(), false)
+	if err != nil {
+		t.Fatalf("ApplySync failed: %v", err)
+	}
+	if applySnap.Phase != PhaseRestarting || relaunchedPath != exePath || !shutdownCalled {
+		t.Fatalf("unexpected apply outcome: phase=%s relaunch=%q shutdown=%v", applySnap.Phase, relaunchedPath, shutdownCalled)
+	}
+	if primaryHits.Load() != 1 || mirrorHits.Load() != 1 {
+		t.Fatalf("expected 1 primary + 1 mirror hit, got %d / %d", primaryHits.Load(), mirrorHits.Load())
+	}
+
+	// Verify new binary bytes on disk
+	gotBytes, err := os.ReadFile(exePath)
+	if err != nil || !bytes.Equal(gotBytes, newBytes) {
+		t.Fatalf("replaced binary mismatch (err=%v len=%d want=%d)", err, len(gotBytes), len(newBytes))
+	}
+
+	// Simulate next startup of v2.3.0: loads post-update marker & cleans up .old backup safely
+	nextMgr := New(Options{
+		CurrentVersion:  "2.3.0",
+		ExePath:         exePath,
+		DataDir:         dataDir,
+		CustomServerURL: srv.URL,
+		MinBinarySize:   512,
+	})
+	nextSnap := nextMgr.Snapshot()
+	if nextSnap.JustUpdatedFrom != "2.2.0" || len(nextSnap.JustUpdatedNotes) != 2 {
+		t.Fatalf("expected post-update confirmation from 2.2.0, got %+v", nextSnap)
+	}
+	if rem := CleanupOldBinaries(exePath, dataDir); rem != 0 {
+		t.Fatalf("expected 0 remaining old backups, got %d", rem)
+	}
+	if _, err := os.Stat(exePath + ".old"); !os.IsNotExist(err) {
+		t.Fatalf("expected .old backup removed, got err=%v", err)
+	}
+	if content, err := os.ReadFile(unrelatedFile); err != nil || string(content) != "keep me" {
+		t.Fatalf("unrelated user file must never be touched: err=%v content=%q", err, string(content))
+	}
+
+	// Acknowledging post-update banner clears marker cleanly
+	acked := nextMgr.AckJustUpdated()
+	if acked.JustUpdatedFrom != "" || LoadAppliedMarker(dataDir) != nil {
+		t.Fatalf("expected marker cleared after AckJustUpdated, got %+v", acked)
+	}
+}
+
+func TestRollbackOnRelaunchFailure(t *testing.T) {
+	dir := t.TempDir()
+	dataDir := t.TempDir()
+	exePath := filepath.Join(dir, "HexAramAssistant.exe")
+	origBytes, _ := makeFakePE("v2.2.0", 2048)
+	newBytes, newSHA := makeFakePE("v2.3.0", 3072)
+	if err := os.WriteFile(exePath, origBytes, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/release" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok": true,
+				"desktop": map[string]any{
+					"available":   true,
+					"version":     "2.3.0",
+					"size":        len(newBytes),
+					"sha256":      newSHA,
+					"downloadUrl": srv.URL + "/downloads/HexAramAssistant.exe",
+				},
+			})
+			return
+		}
+		_, _ = w.Write(newBytes)
+	}))
+	defer srv.Close()
+
+	shutdownCalled := false
+	mgr := New(Options{
+		CurrentVersion:  "2.2.0",
+		ExePath:         exePath,
+		DataDir:         dataDir,
+		CustomServerURL: srv.URL,
+		MinBinarySize:   512,
+		OnRelaunch: func(string, bool) error {
+			return errors.New("simulated AV block on CreateProcess")
+		},
+		OnShutdown: func() {
+			shutdownCalled = true
+		},
+	})
+
+	mgr.CheckNow(context.Background())
+	snap, err := mgr.ApplySync(context.Background(), false)
+	if err == nil || snap.Phase != PhaseError || shutdownCalled {
+		t.Fatalf("expected error + rollback without shutdown, got err=%v phase=%s shutdown=%v", err, snap.Phase, shutdownCalled)
+	}
+	if cur, _ := os.ReadFile(exePath); !bytes.Equal(cur, origBytes) {
+		t.Fatal("executable was NOT rolled back to original bytes after relaunch failure")
+	}
+	if LoadAppliedMarker(dataDir) != nil {
+		t.Fatal("applied marker must be cleared on rollback")
+	}
+}
+
+func TestAutoInstallDefersInGameAndTriggersWhenIdle(t *testing.T) {
+	dir := t.TempDir()
+	dataDir := t.TempDir()
+	exePath := filepath.Join(dir, "HexAramAssistant.exe")
+	origBytes, _ := makeFakePE("v2.2.0", 2048)
+	newBytes, newSHA := makeFakePE("v2.3.0", 3072)
+	if err := os.WriteFile(exePath, origBytes, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/release" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok": true,
+				"desktop": map[string]any{
+					"available":   true,
+					"version":     "2.3.0",
+					"size":        len(newBytes),
+					"sha256":      newSHA,
+					"downloadUrl": srv.URL + "/downloads/HexAramAssistant.exe",
+				},
+			})
+			return
+		}
+		_, _ = w.Write(newBytes)
+	}))
+	defer srv.Close()
+
+	var isIdle atomic.Bool
+	relaunchDone := make(chan struct{}, 1)
+	mgr := New(Options{
+		CurrentVersion:  "2.2.0",
+		ExePath:         exePath,
+		DataDir:         dataDir,
+		CustomServerURL: srv.URL,
+		AutoCheck:       true,
+		AutoInstall:     true,
+		MinBinarySize:   512,
+		CanAutoInstall:  func() bool { return isIdle.Load() },
+		OnRelaunch: func(string, bool) error {
+			relaunchDone <- struct{}{}
+			return nil
+		},
+	})
+
+	mgr.CheckNow(context.Background())
+
+	// While in-game (not idle), TryAutoInstallIfIdle MUST defer and leave binary untouched
+	mgr.TryAutoInstallIfIdle()
+	if snap := mgr.Snapshot(); snap.Phase != PhaseDeferred {
+		t.Fatalf("expected deferred phase while in-game, got %q", snap.Phase)
+	}
+	if cur, _ := os.ReadFile(exePath); !bytes.Equal(cur, origBytes) {
+		t.Fatal("binary should not be replaced while in-game")
+	}
+
+	// Once match ends (idle), TryAutoInstallIfIdle automatically updates!
+	isIdle.Store(true)
+	mgr.TryAutoInstallIfIdle()
+	select {
+	case <-relaunchDone:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("timed out waiting for idle auto-install; state=%+v", mgr.Snapshot())
+	}
+	if cur, _ := os.ReadFile(exePath); !bytes.Equal(cur, newBytes) {
+		t.Fatal("expected binary updated once idle")
+	}
+}

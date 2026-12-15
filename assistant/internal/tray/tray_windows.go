@@ -38,30 +38,36 @@ var (
 
 const (
 	nimAdd    = 0x00000000
+	nimModify = 0x00000001
 	nimDelete = 0x00000002
 
 	nifMessage = 0x00000001
 	nifIcon    = 0x00000002
 	nifTip     = 0x00000004
+	nifInfo    = 0x00000010
+
+	niifInfo = 0x00000001
 
 	idiApplication = 32512
 
-	wmNull      = 0x0000
-	wmDestroy   = 0x0002
-	wmCommand   = 0x0111
-	wmLButtonUp = 0x0202
-	wmRButtonUp = 0x0205
-	wmTrayEvent = 0x8020
-	wmTrayQuit  = 0x8021
+	wmNull              = 0x0000
+	wmDestroy           = 0x0002
+	wmCommand           = 0x0111
+	wmLButtonUp         = 0x0202
+	wmRButtonUp         = 0x0205
+	ninBalloonUserClick = 0x0405
+	wmTrayEvent         = 0x8020
+	wmTrayQuit          = 0x8021
 
-	mfString      = 0x00000000
-	mfSeparator   = 0x00000800
+	mfString       = 0x00000000
+	mfSeparator    = 0x00000800
 	tpmBottomAlign = 0x0020
 	tpmLeftAlign   = 0x0000
 
-	cmdOpenUI    = 1001
-	cmdToggleHUD = 1002
-	cmdQuit      = 1003
+	cmdOpenUI      = 1001
+	cmdToggleHUD   = 1002
+	cmdQuit        = 1003
+	cmdCheckUpdate = 1004
 )
 
 type point struct {
@@ -110,9 +116,10 @@ type notifyIconDataW struct {
 }
 
 type Callbacks struct {
-	OnOpenUI    func()
-	OnToggleHUD func()
-	OnQuit      func()
+	OnOpenUI      func()
+	OnToggleHUD   func()
+	OnCheckUpdate func()
+	OnQuit        func()
 }
 
 type Tray struct {
@@ -236,6 +243,41 @@ func (t *Tray) runLoop() {
 	}
 }
 
+func copyUTF16Bounded(dst []uint16, s string) {
+	if len(dst) == 0 {
+		return
+	}
+	for i := range dst {
+		dst[i] = 0
+	}
+	u16 := syscall.StringToUTF16(s)
+	maxChars := len(dst) - 1
+	if len(u16) > maxChars {
+		copy(dst[:maxChars], u16[:maxChars])
+		dst[maxChars] = 0
+		return
+	}
+	copy(dst, u16)
+}
+
+// ShowBalloon displays a native Windows taskbar notification toast above the tray icon.
+func (t *Tray) ShowBalloon(title, message string) {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	nid := t.nid
+	t.mu.Unlock()
+	if nid.HWnd == 0 {
+		return
+	}
+	nid.UFlags = nifInfo
+	nid.DwInfoFlags = niifInfo
+	copyUTF16Bounded(nid.SzInfoTitle[:], title)
+	copyUTF16Bounded(nid.SzInfo[:], message)
+	_, _, _ = procShellNotifyIconW.Call(nimModify, uintptr(unsafe.Pointer(&nid)))
+}
+
 func (t *Tray) readdTrayIcon() {
 	t.mu.Lock()
 	nid := t.nid
@@ -266,7 +308,7 @@ func trayWndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 		return 0
 	case wmTrayEvent:
 		switch lParam {
-		case wmLButtonUp:
+		case wmLButtonUp, ninBalloonUserClick:
 			if tr != nil && tr.cb.OnOpenUI != nil {
 				go tr.cb.OnOpenUI()
 			}
@@ -286,6 +328,10 @@ func trayWndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 			case cmdToggleHUD:
 				if tr.cb.OnToggleHUD != nil {
 					go tr.cb.OnToggleHUD()
+				}
+			case cmdCheckUpdate:
+				if tr.cb.OnCheckUpdate != nil {
+					go tr.cb.OnCheckUpdate()
 				}
 			case cmdQuit:
 				if tr.cb.OnQuit != nil {
@@ -312,10 +358,12 @@ func showContextMenu(hwnd uintptr) {
 
 	lblOpen, _ := syscall.UTF16PtrFromString("打开控制台")
 	lblHud, _ := syscall.UTF16PtrFromString("开启 / 隐藏 置顶悬浮窗 (HUD)")
+	lblUpdate, _ := syscall.UTF16PtrFromString("检查更新")
 	lblQuit, _ := syscall.UTF16PtrFromString("退出海克斯助手")
 
 	_, _, _ = procAppendMenuW.Call(menu, mfString, cmdOpenUI, uintptr(unsafe.Pointer(lblOpen)))
 	_, _, _ = procAppendMenuW.Call(menu, mfString, cmdToggleHUD, uintptr(unsafe.Pointer(lblHud)))
+	_, _, _ = procAppendMenuW.Call(menu, mfString, cmdCheckUpdate, uintptr(unsafe.Pointer(lblUpdate)))
 	_, _, _ = procAppendMenuW.Call(menu, mfSeparator, 0, 0)
 	_, _, _ = procAppendMenuW.Call(menu, mfString, cmdQuit, uintptr(unsafe.Pointer(lblQuit)))
 

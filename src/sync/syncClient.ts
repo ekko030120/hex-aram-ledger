@@ -5,6 +5,7 @@ import {
   JoinSeatResult,
   LobbyTablesResponse,
   MatchIngestPayload,
+  ReleaseManifest,
   RemoteRoomSnapshot,
   SyncConflictInfo,
   SyncNetworkInfo,
@@ -168,6 +169,23 @@ export async function fetchDownloadsManifest(
     return Array.isArray(data.files) ? data.files : [];
   } catch {
     return [];
+  }
+}
+
+export async function fetchReleaseManifest(
+  baseUrl: string = ''
+): Promise<ReleaseManifest | null> {
+  try {
+    const res = await fetch(apiUrl(baseUrl, '/api/release'), {
+      method: 'GET',
+      cache: 'no-store',
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as ReleaseManifest;
+    if (!data || typeof data !== 'object' || !data.desktop) return null;
+    return data;
+  } catch {
+    return null;
   }
 }
 

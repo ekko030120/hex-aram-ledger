@@ -3,13 +3,13 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-d97757.svg)](LICENSE)
 [![Release](https://img.shields.io/badge/Release-v2.0.0-5bb98c.svg)](https://github.com/ekko030120/hex-aram-ledger/releases/tag/v2.0.0)
 [![Live Web](https://img.shields.io/badge/在线牧场账本-hd.thewzy.com-d8b56c.svg)](https://hd.thewzy.com)
-[![Windows](https://img.shields.io/badge/Windows_10/11_64位-8.06_MB_免安装-3b82f6.svg)](https://hd.thewzy.com/downloads/HexAramAssistant.exe)
+[![Windows](https://img.shields.io/badge/Windows_10/11_64位-8.37_MB_免安装-3b82f6.svg)](https://hd.thewzy.com/downloads/HexAramAssistant.exe)
 [![Bilibili](https://img.shields.io/badge/B站实机演示-BV1QzUFzxEwN-fb7299.svg)](https://www.bilibili.com/video/BV1QzUFzxEwN)
 
 专为《英雄联盟》**极地大乱斗 / 海克斯大乱斗（ARAM）**熟人开黑打造的开源免费一体化工具：
 
-- **网页端「海克斯牧场账本」**（[https://hd.thewzy.com](https://hd.thewzy.com) · 适配手机 / 平板 / 电脑 / 微信浏览器）：完整支持 **鸡 / 羊 / 牛 / 馒头** 牧场单位、**5 位数伤害算牛牛 & `21111` 神龙炸弹**、**跨局把挂大比分**、**中途下桌提前结清**、**Bitmask DP 全局最少次转账**与**公网多桌扫码实时联机**。
-- **Windows 端「三标签自动抓伤害助手」**（`HexAramAssistant.exe` · 仅 `8.06 MB` 纯 Go 零依赖单文件免安装）：**`对局 / 结算 / 总榜`** 一目了然，支持大厅自动同步、**自定义主播/好友昵称**、**`2+2+1` 单人双倍**、**`2+2` 场外独立把挂（几比几透明计算）**、**个人赛直接按个人排行（4 人开黑一键排除路人）**、严格 **`>2/3` 系数投票**、**同刻度双层伤害占比条**、**暗/浅双主题**、**游戏内原生置顶 HUD** 与 **WeGame 免管理员自动抓伤害**，自动适配各种屏幕分辨率/DPI/代理环境，也可一键推送至云端牧场账本。
+- **网页端「海克斯牧场账本」**（[https://hd.thewzy.com](https://hd.thewzy.com) · 适配手机 / 平板 / 电脑 / 微信浏览器）：完整支持 **鸡 / 羊 / 牛 / 馒头** 牧场单位、**5 位数伤害算牛牛 & `21111` 神龙炸弹**、**跨局把挂大比分**、**中途下桌提前结清**、**Bitmask DP 全局最少次转账**、**公网多桌扫码实时联机**与**网页/桌面新版本自动提醒**。
+- **Windows 端「三标签自动抓伤害助手」**（`HexAramAssistant.exe` · `v2.2.0` · 仅 `8.37 MB` 纯 Go 零依赖单文件免安装）：**`对局 / 结算 / 总榜`** 一目了然，支持大厅自动同步、**自定义主播/好友昵称**、**`2+2+1` 单人双倍**、**`2+2` 场外独立把挂（几比几透明计算）**、**个人赛直接按个人排行（4 人开黑一键排除路人）**、严格 **`>2/3` 系数投票**、**同刻度双层伤害占比条**、**暗/浅双主题**、**游戏内原生置顶 HUD**、**WeGame 免管理员自动抓伤害**与**内置自动检查更新 & 一键热替换重启**，自动适配各种屏幕分辨率/DPI/代理环境，也可一键推送至云端牧场账本。
 
 > **安全与开源声明**：Windows 助手严格仅调用 Riot 官方本机只读接口（LCU + `127.0.0.1:2999`），**零内存读取、零游戏修改、零注入**，仅静态依赖系统 `kernel32.dll`（无需安装 Python / Node / .NET / WebView2），全部源码基于 MIT 协议公开可审计。
 
@@ -28,13 +28,14 @@
 | 入口 / 下载线路 | 地址 | 说明 |
 | :--- | :--- | :--- |
 | **在线牧场账本（公网多桌联机）** | [https://hd.thewzy.com](https://hd.thewzy.com) | 电脑 / 手机 / 微信打开即用，扫码建桌实时 SSE 同步 |
-| **Windows 助手官网直连（推荐）** | [HexAramAssistant.exe](https://hd.thewzy.com/downloads/HexAramAssistant.exe) | 华为云高速直连（最新构建）· **`8.23 MB`**（`8,634,880` bytes）· 免安装双击即用 · [SHA-256 校验](https://hd.thewzy.com/downloads/HexAramAssistant.exe.sha256) |
+| **Windows 助手官网直连（推荐 · v2.2.0）** | [HexAramAssistant.exe](https://hd.thewzy.com/downloads/HexAramAssistant.exe) | 华为云高速直连（最新构建 v2.2.0 · 内置自动更新）· **`8.37 MB`**（`8,777,216` bytes）· 免安装双击即用 · [SHA-256 校验](https://hd.thewzy.com/downloads/HexAramAssistant.exe.sha256) |
 | **GitHub 加速镜像 1（ghfast）** | [ghfast.top/…/v2.0.0/HexAramAssistant.exe](https://ghfast.top/https://github.com/ekko030120/hex-aram-ledger/releases/download/v2.0.0/HexAramAssistant.exe) | 国内高速加速下载通道 |
 | **GitHub 加速镜像 2（gh-proxy）** | [gh-proxy.com/…/v2.0.0/HexAramAssistant.exe](https://gh-proxy.com/https://github.com/ekko030120/hex-aram-ledger/releases/download/v2.0.0/HexAramAssistant.exe) | 备用国内加速通道 |
 | **GitHub 官方 Release** | [v2.0.0 Release 页面](https://github.com/ekko030120/hex-aram-ledger/releases/tag/v2.0.0) | 原始归档与版本更新日志 |
 
-- **官网直连最新构建 SHA-256**：`80f6c6f42587e26d2075bb3b3ffa44c7611ebbc2ee8d459398a4d18c27f048d6`
+- **官网直连最新构建（v2.2.0）SHA-256**：`407587c001b6dc6661782908532df9d416cf933b072863c9aff5990f8a826d7a`
 - **PowerShell 校验命令**：`Get-FileHash .\HexAramAssistant.exe -Algorithm SHA256`
+- **旧版升级提示**：早期下载过 `v2.0.0` / `v2.1.x` 的用户请从上方「官网直连」重新下载覆盖运行一次（原有配置与战绩保存在系统数据目录中，不会丢失）；升级至 `v2.2.0` 后，以后每次发布新版本都会在桌面助手弹窗提醒并支持一键热更新（也支持勾选「空闲时自动更新」）。
 
 ---
 
@@ -121,6 +122,7 @@
    - **三禁海克斯自动检出**：赛后自动检出 `1025 俯冲轰炸`、`1310 小丑学院`、`2032 鲨鱼诱饵` 并高亮提示。
    - **WeGame 免管理员自动发现**：多路无子进程探测（`NtQueryInformationProcess` + `lockfile` 扫描 + `LeagueClientUx` 日志兜底），普通权限直连 WeGame 国服客户端；遇极端高权限隔离也可一键 UAC 重启恢复。
    - **一键直连云端牧场账本**：绑定 [https://hd.thewzy.com](https://hd.thewzy.com) 房号后赛后自动上报伤害，不绑定也可 100% 离线单机运行。
+   - **内置自动检查与一键热更新（v2.2.0+）**：启动及后台定时检测新版本，发现新版自动弹窗（最小化到托盘时同步弹出系统托盘通知），点击「立即一键更新并重启」即可自动下载、严格校验 SHA-256 与 PE 文件头、原地原子替换并无缝重启（任意中文/空格路径兼容，失败自动回滚，并自动清理 `.old` 备份）；也可在弹窗或管理抽屉开启「空闲时自动更新」，对局/选人/投票中自动延后绝不打断游戏。
 
 ---
 
@@ -188,6 +190,14 @@
 
 - **桌面助手**：在 **「对局」** 页顶部点 **「⚔️ 把挂 / 挂包」** 或任意玩家行末的 **「挂」**，即可选择 **持续把挂**（每局自动结算并累计今晚比分）或 **单局挂包**（只算下一局，打完自动停用），自由设置几比几伤害比；在 **「结算」** 页顶部可直接一键切换本局结算方式（`2+2+1` / `2+2` / `个人赛` / `十人自定义`）并重算总榜，也可点 **「导入近期战绩」** 从当前登录账号的近期大乱斗记录里挑选任意局导入。
 - **网页牧场账本**：在 **「记一局」** 玩家表下方常驻 **「⚔️ 把挂 / 挂包」** 按钮，点开即可添加跨局 **持续把挂** 或本局 **单局挂包 1v1 / 1v4 围剿包**。
+</details>
+
+<details>
+<summary><strong>8. 桌面助手和网页端怎么自动更新？以前下过旧版怎么办？</strong></summary>
+
+- **以前下载过 `v2.0.0` / `v2.1.x` 旧版**：旧版程序尚未内置更新器，请前往 **[https://hd.thewzy.com](https://hd.thewzy.com)** 或点击上方「官网直连」重新下载 `HexAramAssistant.exe`（`v2.2.0`）覆盖原文件运行一次（配置与今晚记录保存在 `%LOCALAPPDATA%\HexAramAssistant`，覆盖完全不丢数据）；此外，如果房间里连入了旧版桌面助手，网页端也会自动弹窗提醒升级。
+- **使用 `v2.2.0` 及以上版本**：启动后自动检查新版本并在桌面弹窗，点击 **「立即一键更新并重启」** 即可自动完成下载、SHA-256 完整性校验、原地热替换与重启（无需手动再下文件）；也可以勾选 **「空闲时自动更新」**，以后非对局空闲时自动升级到最新版。
+- **网页端**：服务发布新版本后，已打开的电脑/手机网页顶部会自动出现「网页端已发布新版本，点击刷新」提示条，一键刷新即可生效。
 </details>
 
 ---

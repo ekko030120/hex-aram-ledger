@@ -15,7 +15,12 @@ import {
   HouseRuleProfile,
   Room,
 } from '../engine/types';
-import { DownloadArtifactInfo, SyncConnectionStatus, SyncRole } from '../sync/types';
+import {
+  DesktopReleaseInfo,
+  DownloadArtifactInfo,
+  SyncConnectionStatus,
+  SyncRole,
+} from '../sync/types';
 
 export type AppTabKey =
   | 'lobby'
@@ -48,6 +53,7 @@ interface HeaderBarProps {
   isViewingSyncedRoom?: boolean;
   onOpenLiveSync?: () => void;
   downloadArtifacts?: DownloadArtifactInfo[];
+  desktopRelease?: DesktopReleaseInfo | null;
 }
 
 const CORE_TABS: Array<{ key: AppTabKey; label: string; icon: React.ReactNode }> = [
@@ -79,15 +85,20 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   isViewingSyncedRoom = true,
   onOpenLiveSync,
   downloadArtifacts = [],
+  desktopRelease = null,
 }) => {
   const desktopExe = downloadArtifacts.find((f) =>
     f.filename.toLowerCase().endsWith('.exe')
   );
-  const desktopExeHref = desktopExe
+  const desktopVersion = desktopRelease?.version || desktopExe?.version || '';
+  const desktopExeHref = desktopRelease?.available && desktopRelease.downloadUrl
+    ? desktopRelease.downloadUrl
+    : desktopExe
     ? `${desktopExe.url}${desktopExe.sha256 ? `?v=${desktopExe.sha256.slice(0, 12)}` : ''}`
     : '/downloads/HexAramAssistant.exe';
-  const desktopExeSizeMb = desktopExe
-    ? `${(desktopExe.size / (1024 * 1024)).toFixed(1)}MB`
+  const desktopSizeBytes = desktopRelease?.size || desktopExe?.size || 0;
+  const desktopExeSizeMb = desktopSizeBytes > 0
+    ? `${(desktopSizeBytes / (1024 * 1024)).toFixed(1)}MB`
     : null;
   const [showNewRoom, setShowNewRoom] = useState(false);
   const [newRoomName, setNewRoomName] = useState('');
@@ -213,18 +224,22 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
               download={desktopExe?.filename || 'HexAramAssistant.exe'}
               className="hidden sm:inline-flex items-center gap-1.5 px-2.5 min-h-[32px] rounded-lg text-xs font-semibold border border-[#d8b56c]/40 bg-[#d8b56c]/14 text-[#f5e3b3] hover:bg-[#d8b56c]/24 transition-colors"
               title={
-                desktopExe
-                  ? `下载 Windows 桌面助手 (${desktopExeSizeMb} · SHA-256: ${desktopExe.sha256.slice(0, 12)})`
+                desktopExe || desktopRelease?.available
+                  ? `下载 Windows 桌面助手${desktopVersion ? ` v${desktopVersion}` : ''} (${desktopExeSizeMb || '免安装'} · 内置自动更新)`
                   : '下载 Windows 桌面助手 (HexAramAssistant.exe)'
               }
             >
               <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               <span>Windows 桌面版</span>
-              {desktopExeSizeMb && (
+              {desktopVersion ? (
+                <span className="hidden md:inline text-[11px] opacity-90 tabular-nums">
+                  v{desktopVersion}
+                </span>
+              ) : desktopExeSizeMb ? (
                 <span className="hidden md:inline text-[11px] opacity-85 tabular-nums">
                   {desktopExeSizeMb}
                 </span>
-              )}
+              ) : null}
             </a>
 
             {onOpenLiveSync && (

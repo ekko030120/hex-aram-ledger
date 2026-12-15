@@ -14,6 +14,10 @@ import { LedgerSettlementTab } from './components/LedgerSettlementTab';
 import { LiveSyncModal } from './components/LiveSyncModal';
 import { CreateCloudTableRequest, LobbyTab } from './components/LobbyTab';
 import { RecordRoundTab } from './components/RecordRoundTab';
+import {
+  ReleaseNotesModal,
+  UpdateNoticeBanner,
+} from './components/UpdateNoticeBanner';
 import { AVATAR_COLORS, createFreshRoom } from './engine/demoData';
 import { createRoomFromHouseRuleProfile } from './engine/houseRules';
 import { RuleDocItem } from './engine/rulesData';
@@ -21,6 +25,10 @@ import { METRIC_META_MAP } from './engine/scoring';
 import { computeRoomLedger } from './engine/settlement';
 import { Room, RuleSnapshot, SettlementPayment, VoidScope } from './engine/types';
 import { useLedgerStore } from './store/useLedgerStore';
+import {
+  loadDismissedDesktopVersion,
+  saveDismissedDesktopVersion,
+} from './sync/releaseUtils';
 import {
   buildInviteMessage,
   buildShareOriginCandidates,
@@ -74,6 +82,10 @@ export function App() {
     tone: 'success' | 'error';
   } | null>(null);
   const [liveSyncOpen, setLiveSyncOpen] = useState(false);
+  const [releaseNotesOpen, setReleaseNotesOpen] = useState(false);
+  const [dismissedDesktopVersion, setDismissedDesktopVersion] = useState<string>(() =>
+    loadDismissedDesktopVersion()
+  );
 
   // Inline PIN verification state for PIN-protected rooms
   const [inlinePinDraft, setInlinePinDraft] = useState('');
@@ -621,12 +633,28 @@ export function App() {
         isViewingSyncedRoom={isViewingSyncedRoom}
         onOpenLiveSync={() => setLiveSyncOpen(true)}
         downloadArtifacts={liveSync.downloadArtifacts}
+        desktopRelease={liveSync.releaseInfo?.desktop ?? null}
       />
 
       <main
         id="main-content"
         className="flex-1 max-w-5xl w-full mx-auto px-3.5 sm:px-5 py-4 sm:py-5"
       >
+        <UpdateNoticeBanner
+          webUpdateAvailable={liveSync.webUpdateAvailable}
+          desktopRelease={liveSync.releaseInfo?.desktop ?? null}
+          downloadArtifacts={liveSync.downloadArtifacts}
+          serverBaseUrl={liveSync.serverBaseUrl}
+          assistantClient={liveSync.assistantClient}
+          isViewingSyncedRoom={isViewingSyncedRoom}
+          dismissedDesktopVersion={dismissedDesktopVersion}
+          onDismissDesktopVersion={(ver) => {
+            saveDismissedDesktopVersion(ver);
+            setDismissedDesktopVersion(ver);
+          }}
+          onOpenReleaseNotes={() => setReleaseNotesOpen(true)}
+          onNotify={(msg) => showToast(msg)}
+        />
         {liveSync.status === 'connecting' && !liveSync.session && (
           <div
             role="status"
@@ -911,6 +939,8 @@ export function App() {
             }}
             onOpenLiveSyncModal={() => setLiveSyncOpen(true)}
             downloadArtifacts={liveSync.downloadArtifacts}
+            desktopRelease={liveSync.releaseInfo?.desktop ?? null}
+            onOpenReleaseNotes={() => setReleaseNotesOpen(true)}
           />
         )}
 
@@ -1191,6 +1221,15 @@ export function App() {
         onSwitchSessionRole={liveSync.switchSessionRole}
         onUpdateTableMeta={liveSync.updateTableMeta}
         onDeleteRoom={liveSync.deleteCurrentRoom}
+      />
+
+      <ReleaseNotesModal
+        open={releaseNotesOpen}
+        onClose={() => setReleaseNotesOpen(false)}
+        desktopRelease={liveSync.releaseInfo?.desktop ?? null}
+        downloadArtifacts={liveSync.downloadArtifacts}
+        serverBaseUrl={liveSync.serverBaseUrl}
+        onNotify={(msg) => showToast(msg)}
       />
 
       <footer className="border-t border-white/[0.06] py-3.5 px-4 mt-8">

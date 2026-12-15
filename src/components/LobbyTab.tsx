@@ -36,6 +36,7 @@ import {
   normalizeBaseUrl,
 } from '../sync/syncClient';
 import {
+  DesktopReleaseInfo,
   DownloadArtifactInfo,
   LobbyStats,
   LobbyTableSummary,
@@ -93,6 +94,8 @@ interface LobbyTabProps {
   onGoToTable: (tab: 'record' | 'ledger') => void;
   onOpenLiveSyncModal: () => void;
   downloadArtifacts?: DownloadArtifactInfo[];
+  desktopRelease?: DesktopReleaseInfo | null;
+  onOpenReleaseNotes?: () => void;
 }
 
 function formatRelativeTime(iso: string): string {
@@ -131,16 +134,24 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
   onGoToTable,
   onOpenLiveSyncModal,
   downloadArtifacts = [],
+  desktopRelease = null,
+  onOpenReleaseNotes,
 }) => {
   const desktopExe = downloadArtifacts.find((f) =>
     f.filename.toLowerCase().endsWith('.exe')
   );
-  const desktopExeHref = desktopExe
-    ? `${desktopExe.url}${desktopExe.sha256 ? `?v=${desktopExe.sha256.slice(0, 12)}` : ''}`
-    : '/downloads/HexAramAssistant.exe';
-  const desktopExeSizeMb = desktopExe
-    ? `${(desktopExe.size / (1024 * 1024)).toFixed(2)} MB`
-    : '~7.8 MB';
+  const desktopVersion = desktopRelease?.version || desktopExe?.version || '';
+  const desktopSha256 = desktopRelease?.sha256 || desktopExe?.sha256 || '';
+  const desktopExeHref =
+    desktopRelease?.available && desktopRelease.downloadUrl
+      ? desktopRelease.downloadUrl
+      : desktopExe
+      ? `${desktopExe.url}${desktopExe.sha256 ? `?v=${desktopExe.sha256.slice(0, 12)}` : ''}`
+      : '/downloads/HexAramAssistant.exe';
+  const desktopSizeBytes = desktopRelease?.size || desktopExe?.size || 0;
+  const desktopExeSizeMb = desktopSizeBytes > 0
+    ? `${(desktopSizeBytes / (1024 * 1024)).toFixed(2)} MB`
+    : '~8.3 MB';
   const defaultTemplateKey =
     houseRuleProfiles.length > 0
       ? `profile:${defaultHouseRuleProfileId || houseRuleProfiles[0].id}`
@@ -374,30 +385,48 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
             <span className="text-sm font-semibold text-[#f5efe0]">
               Windows 桌面端 · 海克斯大乱斗伤害局助手
             </span>
+            {desktopVersion && (
+              <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/12 text-emerald-300 border border-emerald-400/30 tabular-nums">
+                v{desktopVersion} · 自动更新
+              </span>
+            )}
             <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#d8b56c]/15 text-[#f2dfb0] border border-[#d8b56c]/35 tabular-nums">
               单文件免安装 · {desktopExeSizeMb}
             </span>
-            {desktopExe?.sha256 && (
+            {desktopSha256 && (
               <span
                 className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-white/[0.05] text-zinc-400 border border-white/[0.08]"
-                title={`SHA-256: ${desktopExe.sha256}`}
+                title={`SHA-256: ${desktopSha256}`}
               >
-                SHA-256 {desktopExe.sha256.slice(0, 12)}…
+                SHA-256 {desktopSha256.slice(0, 12)}…
               </span>
             )}
           </div>
           <p className="text-xs text-zinc-400">
-            自动读取本机 LOL 大厅与赛后精准伤害 · 2+2+1 / 个人赛 / 十人自定义 · 系数 &gt;2/3 投票 · 双层伤害对比 · 游戏内置顶 HUD
+            自动读取本机 LOL 大厅与赛后精准伤害 · 2+2+1 / 个人赛 / 十人自定义 · 系数 &gt;2/3 投票 · 游戏内置顶 HUD · 内置新版本自动提醒与一键热更新
           </p>
         </div>
-        <a
-          href={desktopExeHref}
-          download={desktopExe?.filename || 'HexAramAssistant.exe'}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl btn-gold text-xs font-semibold shrink-0"
-        >
-          <Download className="w-4 h-4" aria-hidden="true" />
-          <span>下载 HexAramAssistant.exe</span>
-        </a>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {onOpenReleaseNotes && (
+            <button
+              type="button"
+              onClick={onOpenReleaseNotes}
+              className="px-3 py-2 rounded-xl btn-ghost text-zinc-200 text-xs font-medium cursor-pointer"
+            >
+              更新日志
+            </button>
+          )}
+          <a
+            href={desktopExeHref}
+            download={desktopRelease?.filename || desktopExe?.filename || 'HexAramAssistant.exe'}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl btn-gold text-xs font-semibold shrink-0"
+          >
+            <Download className="w-4 h-4" aria-hidden="true" />
+            <span>
+              下载 HexAramAssistant.exe{desktopVersion ? ` (v${desktopVersion})` : ''}
+            </span>
+          </a>
+        </div>
       </section>
 
       {feedbackError && (

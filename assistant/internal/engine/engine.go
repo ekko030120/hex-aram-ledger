@@ -19,17 +19,22 @@ import (
 	"hex-aram-assistant/internal/liveclient"
 	"hex-aram-assistant/internal/protocol"
 	"hex-aram-assistant/internal/registry"
+	"hex-aram-assistant/internal/updater"
 )
 
-const AppVersion = "2.1.0"
+// AppVersion is the semantic version of this binary (overridable via -ldflags -X).
+var AppVersion = "2.2.0"
 
 // SavedConfig persists non-sensitive assistant settings under %LOCALAPPDATA%\HexAramAssistant.
 type SavedConfig struct {
-	ServerURL       string `json:"serverUrl"`
-	RoomCode        string `json:"roomCode"`
-	Pin             string `json:"pin,omitempty"`
-	IncludeAllTeams bool   `json:"includeAllTeams,omitempty"`
-	AutoOpenHUD     bool   `json:"autoOpenHud,omitempty"`
+	ServerURL            string `json:"serverUrl"`
+	RoomCode             string `json:"roomCode"`
+	Pin                  string `json:"pin,omitempty"`
+	IncludeAllTeams      bool   `json:"includeAllTeams,omitempty"`
+	AutoOpenHUD          bool   `json:"autoOpenHud,omitempty"`
+	AutoCheckUpdate      *bool  `json:"autoCheckUpdate,omitempty"`
+	AutoInstallUpdate    bool   `json:"autoInstallUpdate,omitempty"`
+	SkippedUpdateVersion string `json:"skippedUpdateVersion,omitempty"`
 }
 
 // LogEntry records an assistant status event for display in the local UI.
@@ -42,6 +47,7 @@ type LogEntry struct {
 // Snapshot is returned by GET /api/status to power the local Obsidian & Gold control panel.
 type Snapshot struct {
 	Version            string                      `json:"version"`
+	PID                int                         `json:"pid"`
 	ServerURL          string                      `json:"serverUrl"`
 	RoomCode           string                      `json:"roomCode"`
 	RoomName           string                      `json:"roomName"`
@@ -76,6 +82,8 @@ type Snapshot struct {
 	SetupSync string         `json:"setupSync,omitempty"`
 	// ModeNotice explains that the running game / current lobby is not ARAM and is ignored.
 	ModeNotice string `json:"modeNotice,omitempty"`
+	// Update exposes current version check / self-update progress and preferences.
+	Update updater.UpdateSnapshot `json:"update"`
 }
 
 // LocalSummoner is the account currently logged into the League client on this PC.
@@ -188,6 +196,10 @@ type Engine struct {
 	statusSeq uint64
 	setup     setupSyncState
 
+	upd               *updater.Manager
+	dataDir           string
+	disableAutoUpdate bool
+
 	// Tunable retry/cache intervals (defaults set in New, overridable in tests)
 	negCacheTTL        time.Duration
 	eogRetryDelay      time.Duration
@@ -199,14 +211,17 @@ type Engine struct {
 }
 
 type Options struct {
-	ConfigDir     string
-	CloudClient   *cloud.Client
-	LiveClient    *liveclient.Client
-	HUDController *hud.Controller
-	DiscoverOpts  lcu.DiscoverOptions
-	InitialServer string
-	InitialRoom   string
-	InitialPin    string
+	ConfigDir         string
+	CloudClient       *cloud.Client
+	LiveClient        *liveclient.Client
+	HUDController     *hud.Controller
+	DiscoverOpts      lcu.DiscoverOptions
+	InitialServer     string
+	InitialRoom       string
+	InitialPin        string
+	UpdateServerURL   string
+	DisableAutoUpdate bool
+	MinUpdateSize     int64
 }
 
 func DefaultDataDir() string {
@@ -240,7 +255,15 @@ func New(opts Options) *Engine {
 			cfg.Pin = strings.TrimSpace(loaded.Pin)
 			cfg.IncludeAllTeams = loaded.IncludeAllTeams
 			cfg.AutoOpenHUD = loaded.AutoOpenHUD
+			cfg.AutoCheckUpdate = loaded.AutoCheckUpdate
+			cfg.AutoInstallUpdate = loaded.AutoInstallUpdate
+			cfg.SkippedUpdateVersion = strings.TrimSpace(loaded.SkippedUpdateVersion)
 		}
+	}
+
+	autoCheck := true
+	if cfg.AutoCheckUpdate != nil {
+		autoCheck = *cfg.AutoCheckUpdate
 	}
 
 	if strings.TrimSpace(opts.InitialServer) != "" {
@@ -257,6 +280,7 @@ func New(opts Options) *Engine {
 	if cc == nil {
 		cc = cloud.NewClient()
 	}
+	cc.SetAppVersion(AppVersion)
 	lc := opts.LiveClient
 	if lc == nil {
 		lc = liveclient.NewClient("")
@@ -271,6 +295,8 @@ func New(opts Options) *Engine {
 	e := &Engine{
 		cfg:                  cfg,
 		configPath:           cfgPath,
+		dataDir:              cfgDir,
+		disableAutoUpdate:    opts.DisableAutoUpdate,
 		damage:               damage.NewEngine(filepath.Join(cfgDir, "damage_session.json")),
 		cloudClient:          cc,
 		liveClient:           lc,
@@ -295,9 +321,56 @@ func New(opts Options) *Engine {
 		mhRetryDelay:         2 * time.Second,
 		backfillRetryDelay:   350 * time.Millisecond,
 	}
+	e.upd = updater.New(updater.Options{
+		CurrentVersion:  AppVersion,
+		DataDir:         cfgDir,
+		CustomServerURL: opts.UpdateServerURL,
+		AutoCheck:       autoCheck,
+		AutoInstall:     cfg.AutoInstallUpdate,
+		SkippedVersion:  cfg.SkippedUpdateVersion,
+		MinBinarySize:   opts.MinUpdateSize,
+		OnChange:        e.notifyUI,
+		OnLog:           e.addLog,
+		OnPrefsChanged: func(ac, ai bool, skipped string) {
+			e.mu.Lock()
+			v := ac
+			e.cfg.AutoCheckUpdate = &v
+			e.cfg.AutoInstallUpdate = ai
+			e.cfg.SkippedUpdateVersion = skipped
+			e.saveConfigLocked()
+			e.mu.Unlock()
+		},
+		CanAutoInstall: e.IsSafeToAutoInstall,
+	})
 	e.addLog("info", "海克斯大乱斗桌面助手已启动（严格只读官方本地接口，零内存读取、零游戏修改）")
 	go e.runDamageFanout()
 	return e
+}
+
+// Updater returns the built-in self-update manager.
+func (e *Engine) Updater() *updater.Manager {
+	return e.upd
+}
+
+// IsSafeToAutoInstall reports whether it is safe to auto-restart for an update (not in match / champ select / active vote / demo).
+func (e *Engine) IsSafeToAutoInstall() bool {
+	ds := e.damage.Snapshot()
+	if ds.IsDemo || ds.ActiveVote != nil {
+		return false
+	}
+	e.mu.RLock()
+	phase := e.phase
+	liveActive := e.liveActive
+	e.mu.RUnlock()
+	if liveActive {
+		return false
+	}
+	switch phase {
+	case "", "None", "Lobby", "EndOfGame":
+		return true
+	default:
+		return false
+	}
 }
 
 // Damage returns the authoritative damage-match rules engine.
@@ -480,6 +553,7 @@ func (e *Engine) Snapshot() Snapshot {
 	logsCopy := append([]LogEntry(nil), e.logs...)
 	return Snapshot{
 		Version:            AppVersion,
+		PID:                os.Getpid(),
 		ServerURL:          e.cfg.ServerURL,
 		RoomCode:           e.cfg.RoomCode,
 		RoomName:           e.roomName,
@@ -510,6 +584,7 @@ func (e *Engine) Snapshot() Snapshot {
 		Summoner:           summoner,
 		SetupSync:          setupSyncLabel(setupView, e.cfg.RoomCode, e.cloudStatus == "connected"),
 		ModeNotice:         e.modeNoticeLocked(),
+		Update:             e.upd.Snapshot(),
 	}
 }
 
@@ -999,6 +1074,13 @@ func (e *Engine) RunDemoSimulation(ctx context.Context, fast bool) (*cloud.Match
 
 // Run starts background LCU discovery, WebSocket listener, and live-game telemetry loops.
 func (e *Engine) Run(ctx context.Context) {
+	// Clean up any leftover .old backup files from a recent self-update
+	updater.CleanupOldBinariesAsync(updater.ResolveExecutablePath(), e.dataDir)
+
+	if !e.disableAutoUpdate {
+		go e.runUpdateLoop(ctx)
+	}
+
 	// Initial room verify if saved
 	e.mu.RLock()
 	initCode := e.cfg.RoomCode
@@ -1071,6 +1153,43 @@ func (e *Engine) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-time.After(2 * time.Second):
+		}
+	}
+}
+
+func (e *Engine) runUpdateLoop(ctx context.Context) {
+	// Wait briefly so initial UI paint and LCU discovery stay instant.
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(2 * time.Second):
+	}
+
+	doCheck := func() {
+		if !e.upd.Snapshot().AutoCheck {
+			return
+		}
+		cCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		e.upd.CheckNow(cCtx)
+		e.upd.TryAutoInstallIfIdle()
+	}
+
+	doCheck()
+
+	checkTicker := time.NewTicker(4 * time.Hour)
+	defer checkTicker.Stop()
+	idleTicker := time.NewTicker(15 * time.Second)
+	defer idleTicker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-checkTicker.C:
+			doCheck()
+		case <-idleTicker.C:
+			e.upd.TryAutoInstallIfIdle()
 		}
 	}
 }

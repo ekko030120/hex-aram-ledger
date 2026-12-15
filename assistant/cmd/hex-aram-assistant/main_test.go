@@ -353,3 +353,85 @@ func TestRoundRecomputeAndSingleRoundPackageHookHTTPAPI(t *testing.T) {
 		t.Fatalf("recompute into solo failed: mode=%s round=%+v", snap.Mode, snap.ActiveRound)
 	}
 }
+
+func TestUpdateHTTPAPIsAndCSRFProtection(t *testing.T) {
+	fakeSHA := strings.Repeat("a", 64)
+	var releaseSrv *httptest.Server
+	releaseSrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/release" {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok": true,
+				"desktop": map[string]any{
+					"available":   true,
+					"version":     "9.9.9",
+					"size":        102400,
+					"sha256":      fakeSHA,
+					"highlights":  "测试新版本",
+					"notes":       []string{"测试自动更新条目"},
+					"downloadUrl": releaseSrv.URL + "/downloads/HexAramAssistant.exe",
+				},
+			})
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer releaseSrv.Close()
+
+	eng := engine.New(engine.Options{
+		ConfigDir:         t.TempDir(),
+		UpdateServerURL:   releaseSrv.URL,
+		DisableAutoUpdate: true,
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	handler := buildHandler(ctx, eng, 24680, cancel)
+
+	// 1. Cross-origin CSRF POST to /api/update/apply MUST be blocked with 403
+	csrfReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:24680/api/update/apply", strings.NewReader(`{}`))
+	csrfReq.Host = "127.0.0.1:24680"
+	csrfReq.Header.Set("Origin", "https://evil.example")
+	csrfRec := httptest.NewRecorder()
+	handler.ServeHTTP(csrfRec, csrfReq)
+	if csrfRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for cross-origin /api/update/apply, got %d", csrfRec.Code)
+	}
+
+	// 2. Same-origin POST /api/update/check discovers v9.9.9 cleanly
+	chkReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:24680/api/update/check", strings.NewReader(`{}`))
+	chkReq.Host = "127.0.0.1:24680"
+	chkReq.Header.Set("Origin", "http://127.0.0.1:24680")
+	chkRec := httptest.NewRecorder()
+	handler.ServeHTTP(chkRec, chkReq)
+	if chkRec.Code != http.StatusOK {
+		t.Fatalf("POST /api/update/check failed: %d %s", chkRec.Code, chkRec.Body.String())
+	}
+	var uSnap struct {
+		UpdateAvailable bool   `json:"updateAvailable"`
+		LatestVersion   string `json:"latestVersion"`
+		Phase           string `json:"phase"`
+	}
+	if err := json.Unmarshal(chkRec.Body.Bytes(), &uSnap); err != nil {
+		t.Fatal(err)
+	}
+	if !uSnap.UpdateAvailable || uSnap.LatestVersion != "9.9.9" || uSnap.Phase != "available" {
+		t.Fatalf("unexpected update check response: %+v", uSnap)
+	}
+
+	// 3. POST /api/update/prefs updates autoCheck/autoInstall/skippedVersion and persists in /api/status
+	prefReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:24680/api/update/prefs", strings.NewReader(`{"autoCheck":false,"autoInstall":true,"skippedVersion":"9.9.9"}`))
+	prefReq.Host = "127.0.0.1:24680"
+	prefReq.Header.Set("Origin", "http://127.0.0.1:24680")
+	prefRec := httptest.NewRecorder()
+	handler.ServeHTTP(prefRec, prefReq)
+	if prefRec.Code != http.StatusOK {
+		t.Fatalf("POST /api/update/prefs failed: %d %s", prefRec.Code, prefRec.Body.String())
+	}
+	stReq := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:24680/api/status", nil)
+	stReq.Host = "127.0.0.1:24680"
+	stRec := httptest.NewRecorder()
+	handler.ServeHTTP(stRec, stReq)
+	if !strings.Contains(stRec.Body.String(), `"skippedVersion":"9.9.9"`) || !strings.Contains(stRec.Body.String(), `"autoInstall":true`) {
+		t.Fatalf("expected updated prefs reflected in /api/status, got: %s", stRec.Body.String())
+	}
+}

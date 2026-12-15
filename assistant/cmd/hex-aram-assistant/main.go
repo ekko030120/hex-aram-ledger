@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -29,6 +30,7 @@ import (
 	"hex-aram-assistant/internal/registry"
 	"hex-aram-assistant/internal/tray"
 	"hex-aram-assistant/internal/ui"
+	"hex-aram-assistant/internal/updater"
 )
 
 type runtimeMeta struct {
@@ -242,11 +244,18 @@ func buildUIQuery(light bool, tab int, backdropMode int) string {
 }
 
 func buildHandler(ctx context.Context, eng *engine.Engine, actualPort int, cancel context.CancelFunc) http.Handler {
+	return buildHandlerWithUIHook(ctx, eng, actualPort, cancel, nil)
+}
+
+func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort int, cancel context.CancelFunc, onUIConnect func()) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
 			http.NotFound(w, r)
 			return
+		}
+		if onUIConnect != nil {
+			onUIConnect()
 		}
 		data, _ := ui.Files.ReadFile("index.html")
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -269,11 +278,17 @@ func buildHandler(ctx context.Context, eng *engine.Engine, actualPort int, cance
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "app": "HexAramAssistant", "pid": os.Getpid(), "version": engine.AppVersion})
 	})
 	mux.HandleFunc("/api/status", func(w http.ResponseWriter, r *http.Request) {
+		if onUIConnect != nil {
+			onUIConnect()
+		}
 		writeJSON(w, http.StatusOK, eng.Snapshot())
 	})
 	// Server-sent change notifications: every click, lobby update or client status change wakes all
 	// open windows at once, so they never show a stale mode / grouping.
 	mux.HandleFunc("/api/events", func(w http.ResponseWriter, r *http.Request) {
+		if onUIConnect != nil {
+			onUIConnect()
+		}
 		flusher, ok := w.(http.Flusher)
 		if !ok {
 			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "streaming unsupported"})
@@ -966,6 +981,67 @@ func buildHandler(ctx context.Context, eng *engine.Engine, actualPort int, cance
 		}()
 	})
 
+	// --- Built-in Self-Update APIs (protected by local host + same-origin CSRF guard) ---
+	mux.HandleFunc("/api/update/status", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		writeJSON(w, http.StatusOK, eng.Updater().Snapshot())
+	})
+	mux.HandleFunc("/api/update/check", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		uCtx, uCancel := context.WithTimeout(ctx, 15*time.Second)
+		defer uCancel()
+		snap := eng.Updater().CheckNow(uCtx)
+		writeJSON(w, http.StatusOK, snap)
+	})
+	mux.HandleFunc("/api/update/apply", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		var body struct {
+			ReopenWindow bool `json:"reopenWindow"`
+		}
+		if r.Body != nil {
+			_ = json.NewDecoder(io.LimitReader(r.Body, 8<<10)).Decode(&body)
+		}
+		snap, err := eng.Updater().StartApply(body.ReopenWindow)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "update": snap})
+			return
+		}
+		writeJSON(w, http.StatusOK, snap)
+	})
+	mux.HandleFunc("/api/update/prefs", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		var body struct {
+			AutoCheck      *bool   `json:"autoCheck"`
+			AutoInstall    *bool   `json:"autoInstall"`
+			SkippedVersion *string `json:"skippedVersion"`
+			AckJustUpdated bool    `json:"ackJustUpdated"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无效的请求体"})
+			return
+		}
+		snap := eng.Updater().SetPrefs(body.AutoCheck, body.AutoInstall, body.SkippedVersion)
+		if body.AckJustUpdated {
+			snap = eng.Updater().AckJustUpdated()
+		}
+		if body.AutoInstall != nil && *body.AutoInstall {
+			go eng.Updater().TryAutoInstallIfIdle()
+		}
+		writeJSON(w, http.StatusOK, snap)
+	})
+
 	return withLocalSecurityGuard(mux, actualPort)
 }
 
@@ -986,7 +1062,10 @@ func main() {
 		flagDemoPush     = flag.Bool("demo-push", false, "Run end-to-end cloud demo push and exit")
 		flagHeadless     = flag.Bool("headless", false, "Run without launching UI window or HUD")
 		flagHUD          = flag.Bool("hud", false, "Show native always-on-top HUD overlay on startup")
-		flagRelaunch     = flag.Bool("relaunch", false, "Internal flag: skip single-instance handoff when relaunching elevated")
+		flagRelaunch     = flag.Bool("relaunch", false, "Internal flag: skip single-instance handoff when relaunching elevated or updated")
+		flagWaitUIRec    = flag.Bool("wait-ui-reconnect", false, "Internal flag: wait briefly for an existing UI window to reload before opening a new window")
+		flagUpdateURL    = flag.String("update-url", "", "Advanced: override update server origin (origin-pinned)")
+		flagNoAutoUpdate = flag.Bool("no-auto-update", false, "Disable automatic background update checks")
 		flagRegProto     = flag.Bool("register-protocol", false, "Register hexaram:// protocol in HKCU and exit")
 		flagPort         = flag.Int("port", 24680, "Preferred local control panel loopback port")
 		flagDataDir      = flag.String("data-dir", "", "Advanced: keep settings and tonight's session in this folder instead of %LOCALAPPDATA%\\HexAramAssistant")
@@ -1088,12 +1167,15 @@ func main() {
 		defer hudCtrl.Close()
 	}
 
+	disableAutoUpd := *flagNoAutoUpdate || isDemoLaunch || (*flagHeadless && strings.TrimSpace(*flagUpdateURL) == "")
 	eng := engine.New(engine.Options{
-		HUDController: hudCtrl,
-		ConfigDir:     strings.TrimSpace(*flagDataDir),
-		InitialServer: initServer,
-		InitialRoom:   initRoom,
-		InitialPin:    initPin,
+		HUDController:     hudCtrl,
+		ConfigDir:         strings.TrimSpace(*flagDataDir),
+		InitialServer:     initServer,
+		InitialRoom:       initRoom,
+		InitialPin:        initPin,
+		UpdateServerURL:   strings.TrimSpace(*flagUpdateURL),
+		DisableAutoUpdate: disableAutoUpd,
 	})
 	if protoOK {
 		eng.SetProtocolRegistered(true)
@@ -1115,14 +1197,12 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	go eng.Run(ctx)
-
 	// Bind local control HTTP server strictly on 127.0.0.1
 	var ln net.Listener
 	var err error
 	maxBindTries := 1
 	if *flagRelaunch {
-		maxBindTries = 25
+		maxBindTries = 60
 	}
 	for i := 0; i < maxBindTries; i++ {
 		ln, err = net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", *flagPort))
@@ -1149,22 +1229,106 @@ func main() {
 		defer removeRuntimeMetaIfOwned()
 	}
 
-	srv := &http.Server{Handler: buildHandler(ctx, eng, actualPort, cancel)}
+	var uiConnected atomic.Bool
+	srv := &http.Server{Handler: buildHandlerWithUIHook(ctx, eng, actualPort, cancel, func() {
+		uiConnected.Store(true)
+	})}
 	go func() {
 		_ = srv.Serve(ln)
 	}()
 
 	uiURL := fmt.Sprintf("http://127.0.0.1:%d/%s", actualPort, querySuffix)
 	fmt.Printf("HexAramAssistant v%s running at %s\n", engine.AppVersion, uiURL)
+
+	var tr *tray.Tray
 	if !*flagHeadless {
-		tr := tray.Start(tray.Callbacks{
+		tr = tray.Start(tray.Callbacks{
 			OnOpenUI:    func() { openAppWindow(uiURL) },
 			OnToggleHUD: func() { eng.ToggleHUD() },
-			OnQuit:      func() { cancel() },
+			OnCheckUpdate: func() {
+				go func() {
+					cCtx, cCancel := context.WithTimeout(ctx, 15*time.Second)
+					defer cCancel()
+					snap := eng.Updater().CheckNow(cCtx)
+					if snap.UpdateAvailable && tr != nil {
+						tr.ShowBalloon(
+							fmt.Sprintf("发现海克斯助手新版本 v%s", snap.LatestVersion),
+							"点击此通知打开窗口一键更新，配置与今晚战绩零丢失。",
+						)
+					}
+					openAppWindow(uiURL)
+				}()
+			},
+			OnQuit: func() { cancel() },
 		})
 		defer tr.Close()
-		openAppWindow(uiURL)
+		if *flagWaitUIRec {
+			go func() {
+				deadline := time.Now().Add(2500 * time.Millisecond)
+				for time.Now().Before(deadline) {
+					if uiConnected.Load() {
+						return
+					}
+					select {
+					case <-ctx.Done():
+						return
+					case <-time.After(100 * time.Millisecond):
+					}
+				}
+				if !uiConnected.Load() && ctx.Err() == nil {
+					openAppWindow(uiURL)
+				}
+			}()
+		} else {
+			openAppWindow(uiURL)
+		}
 	}
+
+	// Wire updater lifecycle hooks now that actualPort and tray are ready, then start background loops.
+	eng.Updater().SetLifecycleHooks(
+		func(newExePath string, reopenWindow bool) error {
+			snap := eng.Snapshot()
+			args := []string{"--relaunch", "--port", strconv.Itoa(actualPort)}
+			if !reopenWindow && !*flagHeadless {
+				args = append(args, "--wait-ui-reconnect")
+			}
+			if *flagHeadless {
+				args = append(args, "--headless")
+			}
+			if strings.TrimSpace(*flagDataDir) != "" {
+				args = append(args, "--data-dir", strings.TrimSpace(*flagDataDir))
+			}
+			if strings.TrimSpace(*flagUpdateURL) != "" {
+				args = append(args, "--update-url", strings.TrimSpace(*flagUpdateURL))
+			}
+			if *flagNoAutoUpdate {
+				args = append(args, "--no-auto-update")
+			}
+			if snap.ServerURL != "" {
+				args = append(args, "--server", snap.ServerURL)
+			}
+			if snap.RoomCode != "" {
+				args = append(args, "--room", snap.RoomCode)
+			}
+			if snap.HUDVisible {
+				args = append(args, "--hud")
+			}
+			return updater.LaunchNewInstance(newExePath, args)
+		},
+		func() { cancel() },
+		func(snap updater.UpdateSnapshot) {
+			if tr != nil && snap.UpdateAvailable && snap.LatestVersion != "" {
+				msg := snap.Highlights
+				if msg == "" {
+					msg = "点击此通知打开控制台，一键自动更新并重启。"
+				}
+				tr.ShowBalloon(fmt.Sprintf("海克斯助手新版本 v%s 已发布", snap.LatestVersion), msg)
+			}
+		},
+		nil,
+	)
+
+	go eng.Run(ctx)
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)

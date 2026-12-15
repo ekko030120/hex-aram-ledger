@@ -343,6 +343,100 @@
     }
     .demo-strip.show { display: flex; }
 
+    .update-strip {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px 12px;
+      padding: 10px 16px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, var(--accent-soft), var(--bg-elevated));
+      border: 1px solid var(--accent-border);
+      color: var(--text);
+      font-size: 12.5px;
+    }
+    .update-strip.show { display: flex; }
+    .updated-strip {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px 12px;
+      padding: 10px 16px;
+      border-radius: 12px;
+      background: var(--ok-soft);
+      border: 1px solid var(--ok-border);
+      color: var(--text);
+      font-size: 12.5px;
+    }
+    .updated-strip.show { display: flex; }
+    .update-ver-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-size: 12.5px;
+    }
+    .update-ver-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      background: var(--bg-recess);
+      border: 1px solid var(--border-strong);
+      color: var(--text-sec);
+    }
+    .update-ver-pill.next {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: var(--accent);
+    }
+    .update-notes-list {
+      margin: 0;
+      padding-left: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      font-size: 12.5px;
+      color: var(--text-sec);
+      max-height: 200px;
+      overflow-y: auto;
+    }
+    .update-progress-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 10px 12px;
+      border-radius: 11px;
+      background: var(--bg-recess);
+      border: 1px solid var(--border);
+    }
+    .update-progress-track {
+      height: 8px;
+      border-radius: 999px;
+      background: var(--bar-track);
+      overflow: hidden;
+    }
+    .update-progress-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--accent), var(--ok));
+      transition: width 0.18s ease;
+    }
+    .update-opt-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--text-sec);
+      cursor: pointer;
+    }
+
     .quick-start {
       display: none;
       flex-direction: column;
@@ -1747,6 +1841,9 @@
       </nav>
 
       <div class="top-actions">
+        <button type="button" class="icon-btn" id="topUpdateBtn" onclick="openUpdateModal()" style="display:none;border-color:var(--accent-border);background:var(--accent-soft);color:var(--accent);" title="查看新版本并一键更新">
+          <span id="topUpdateBtnText">⬆ 更新</span>
+        </button>
         <button type="button" class="icon-btn icon-only" id="themeBtn" onclick="toggleTheme()" title="切换暗色 / 暖羊皮纸浅色主题" aria-label="切换主题">
           <span id="themeIcon">☀️</span>
         </button>
@@ -1759,6 +1856,20 @@
 
     <!-- Main Container -->
     <main class="main-wrap" id="mainWrap">
+      <!-- Post-Update Confirmation Strip -->
+      <div class="updated-strip" id="justUpdatedStrip" role="status">
+        <div id="justUpdatedText"></div>
+        <div class="btn-row">
+          <button type="button" class="btn btn-sm" onclick="ackJustUpdated()">知道了</button>
+        </div>
+      </div>
+
+      <!-- Compact In-Window Update Available / Progress Strip -->
+      <div class="update-strip" id="updateStrip" role="status">
+        <div id="updateStripText" style="min-width:0;flex:1;"></div>
+        <div class="btn-row" id="updateStripActions"></div>
+      </div>
+
       <!-- Optional WeGame UAC Prompt Strip -->
       <div class="uac-strip" id="uacStrip">
         <div>
@@ -2033,11 +2144,34 @@
         </div>
       </div>
 
-      <!-- 6. Diagnostics & WeGame Elevation -->
+      <!-- 6. Version & Auto-Update -->
+      <div class="side-sec">
+        <div class="side-sec-title">
+          <span>版本与自动更新</span>
+          <span class="sub-tag" id="sideUpdateStatusTag">检测中</span>
+        </div>
+        <div style="font-size:12px;color:var(--text-sec);" id="sideUpdateSummary">
+          当前版本 v2.2.0 · 支持内置校验与一键热更新
+        </div>
+        <div class="btn-row">
+          <button type="button" class="btn btn-sm" id="sideCheckUpdateBtn" onclick="checkForUpdates(true)">检查更新</button>
+          <button type="button" class="btn btn-primary btn-sm" id="sideApplyUpdateBtn" onclick="openUpdateModal()" style="display:none;">立即更新</button>
+        </div>
+        <label class="update-opt-row" style="padding-top:4px;border-top:1px dashed var(--border);">
+          <span>启动时自动检查新版本</span>
+          <input type="checkbox" id="autoCheckUpdateChk" checked onchange="saveUpdatePrefs({ autoCheck: this.checked })" style="width:auto;accent-color:var(--accent);cursor:pointer;" />
+        </label>
+        <label class="update-opt-row">
+          <span>发现新版后空闲时自动更新（对局中延后）</span>
+          <input type="checkbox" id="autoInstallUpdateChk" onchange="saveUpdatePrefs({ autoInstall: this.checked })" style="width:auto;accent-color:var(--accent);cursor:pointer;" />
+        </label>
+      </div>
+
+      <!-- 7. Diagnostics & WeGame Elevation -->
       <div class="side-sec">
         <div class="side-sec-title">
           <span>客户端连接诊断</span>
-          <span class="sub-tag" id="verTag">v2.1.0</span>
+          <span class="sub-tag" id="verTag">v2.2.0</span>
         </div>
         <div class="diag-row"><span>本机客户端 (LCU)</span><strong id="diagLcu">检测中</strong></div>
         <div class="diag-row"><span>WebSocket 实时流</span><strong id="diagWs">待机</strong></div>
@@ -2104,6 +2238,17 @@
     </div>
   </div>
 
+  <!-- Desktop Auto-Update Popup Modal -->
+  <div class="modal-wrap" id="updateModal" onclick="if (event.target === this) closeUpdateModal()">
+    <div class="modal-box" style="max-width:520px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+        <strong style="font-size:15.5px;" id="updateModalTitle">发现海克斯助手新版本</strong>
+        <button type="button" class="btn btn-sm" id="updateModalCloseBtn" onclick="closeUpdateModal()">稍后提醒</button>
+      </div>
+      <div id="updateModalBody" style="display:flex;flex-direction:column;gap:11px;"></div>
+    </div>
+  </div>
+
   <div class="toast" id="toast"></div>
 
   <script>
@@ -2131,6 +2276,11 @@
       autoSwitchSettle: true,
       elevating: false,
       renamingPlayerId: null,
+      updateModalOpen: false,
+      updateModalAutoShownVer: '',
+      bootPid: 0,
+      bootVersion: '',
+      restartPollTimer: null,
       manualSettleMode: '2+2+1',
       hookFormOpen: false,
       editingHookId: null,
@@ -2385,6 +2535,7 @@
 
     function renderAll(isPoll = false) {
       renderTopStatus();
+      renderUpdateUI();
       renderStartHelpers();
       renderTabMatch(isPoll);
       renderFactorDrawer();
@@ -2556,7 +2707,7 @@
         }
       }
 
-      if (sys?.hudVisible) showManageDot = true;
+      if (sys?.hudVisible || sys?.update?.updateAvailable) showManageDot = true;
       dot.style.display = showManageDot ? 'block' : 'none';
 
       const validRounds = dmg?.leaderboard?.validRounds || 0;
@@ -3696,7 +3847,7 @@
     function renderSideDiagnostics() {
       const sys = state.sys;
       if (!sys) return;
-      document.getElementById('verTag').textContent = 'v' + (sys.version || '2.1.0');
+      document.getElementById('verTag').textContent = 'v' + (sys.version || '2.2.0');
       const meEl = document.getElementById('diagSummoner');
       if (meEl) {
         meEl.textContent = sys.summoner?.name
@@ -4545,6 +4696,346 @@
       }
     }
 
+    // --- Built-in Self-Update UI & Lifecycle ---
+    function fmtMB(bytes) {
+      const b = Number(bytes) || 0;
+      if (b <= 0) return '';
+      return (b / (1024 * 1024)).toFixed(2) + ' MB';
+    }
+
+    function openUpdateModal() {
+      state.updateModalOpen = true;
+      document.getElementById('updateModal').classList.add('open');
+      renderUpdateUI();
+    }
+
+    function closeUpdateModal() {
+      const phase = state.sys?.update?.phase || '';
+      if (phase === 'applying' || phase === 'restarting') return;
+      state.updateModalOpen = false;
+      document.getElementById('updateModal').classList.remove('open');
+    }
+
+    function startRestartReconnectPoll(targetVer) {
+      if (state.restartPollTimer) return;
+      const started = Date.now();
+      state.restartPollTimer = setInterval(async () => {
+        try {
+          const res = await fetch('/api/ping', { cache: 'no-store' });
+          if (res.ok) {
+            const p = await res.json().catch(() => null);
+            if (p && p.ok && p.app === 'HexAramAssistant') {
+              const pidChanged = state.bootPid > 0 && p.pid && p.pid !== state.bootPid;
+              const verChanged = state.bootVersion && p.version && p.version !== state.bootVersion;
+              if (pidChanged || verChanged || (targetVer && p.version === targetVer)) {
+                clearInterval(state.restartPollTimer);
+                state.restartPollTimer = null;
+                window.location.reload();
+                return;
+              }
+            }
+          }
+        } catch {}
+        if (Date.now() - started > 18000) {
+          clearInterval(state.restartPollTimer);
+          state.restartPollTimer = null;
+          showToast('新版本已在独立窗口启动，可安全关闭此旧窗口');
+        }
+      }, 350);
+    }
+
+    function renderUpdateUI() {
+      const sys = state.sys;
+      const u = sys?.update;
+      if (!sys || !u) return;
+
+      if (!state.bootPid && sys.pid) state.bootPid = sys.pid;
+      if (!state.bootVersion && sys.version) state.bootVersion = sys.version;
+
+      const phase = u.phase || 'idle';
+      const busy = phase === 'downloading' || phase === 'verifying' || phase === 'applying' || phase === 'restarting';
+
+      if (phase === 'restarting') {
+        startRestartReconnectPoll(u.latestVersion || '');
+      }
+
+      // 1. Post-update success strip
+      const justStrip = document.getElementById('justUpdatedStrip');
+      if (justStrip) {
+        const showJust = Boolean(u.justUpdatedFrom);
+        justStrip.classList.toggle('show', showJust);
+        if (showJust) {
+          const firstNote = (u.justUpdatedNotes && u.justUpdatedNotes.length > 0) ? ` · ${u.justUpdatedNotes[0]}` : '';
+          setHTML(
+            document.getElementById('justUpdatedText'),
+            `<strong>🎉 已自动更新至 v${esc(u.currentVersion || sys.version)}</strong><span style="color:var(--text-sec);margin-left:6px;">原版本 v${esc(u.justUpdatedFrom)}${esc(firstNote)}</span>`
+          );
+        }
+      }
+
+      // 2. Topbar compact update button
+      const topBtn = document.getElementById('topUpdateBtn');
+      const topBtnTxt = document.getElementById('topUpdateBtnText');
+      if (topBtn && topBtnTxt) {
+        if (u.updateAvailable && u.latestVersion) {
+          topBtn.style.display = 'inline-flex';
+          topBtnTxt.textContent = busy
+            ? (phase === 'restarting' ? '重启中…' : `更新中 ${u.percent || 0}%`)
+            : `⬆ 更新 v${u.latestVersion}`;
+        } else {
+          topBtn.style.display = 'none';
+        }
+      }
+
+      // 3. Non-blocking top strip (shown whenever update available or actively updating)
+      const strip = document.getElementById('updateStrip');
+      if (strip) {
+        const showStrip = Boolean(u.updateAvailable && u.latestVersion) || busy;
+        strip.classList.toggle('show', showStrip);
+        if (showStrip) {
+          let stripMsg = '';
+          let stripActs = '';
+          if (phase === 'downloading') {
+            const prog = u.totalBytes > 0 ? `${fmtMB(u.downloadedBytes)} / ${fmtMB(u.totalBytes)}` : fmtMB(u.downloadedBytes);
+            stripMsg = `<strong>正在下载新版本 v${esc(u.latestVersion)}（${u.percent || 0}%）</strong><span style="color:var(--text-sec);margin-left:6px;">${esc(prog)}</span>`;
+            stripActs = `<button type="button" class="btn btn-sm" onclick="openUpdateModal()">查看进度</button>`;
+          } else if (phase === 'verifying') {
+            stripMsg = `<strong>正在校验 v${esc(u.latestVersion)} SHA-256 完整性…</strong>`;
+            stripActs = `<button type="button" class="btn btn-sm" onclick="openUpdateModal()">查看详情</button>`;
+          } else if (phase === 'applying' || phase === 'restarting') {
+            stripMsg = `<strong>v${esc(u.latestVersion)} 校验通过，正在原地热替换并无缝重启…</strong><span style="color:var(--text-sec);margin-left:6px;">页面将在 1~2 秒后自动刷新</span>`;
+          } else if (phase === 'deferred') {
+            stripMsg = `<strong>发现新版本 v${esc(u.latestVersion)}</strong><span style="color:var(--text-sec);margin-left:6px;">当前对局进行中，将在本局结束后自动更新（也可手动点此立即更新）</span>`;
+            stripActs = `<button type="button" class="btn btn-primary btn-sm" onclick="openUpdateModal()">查看 / 立即更新</button>`;
+          } else if (phase === 'error' && u.error) {
+            stripMsg = `<strong>更新至 v${esc(u.latestVersion)} 未完成</strong><span style="color:var(--danger);margin-left:6px;">${esc(u.error)}</span>`;
+            stripActs = `<button type="button" class="btn btn-primary btn-sm" onclick="openUpdateModal()">重试 / 手动下载</button>`;
+          } else {
+            const hl = u.highlights ? ` · ${u.highlights}` : '';
+            stripMsg = `<strong>发现新版本 v${esc(u.latestVersion)}</strong><span style="color:var(--text-sec);margin-left:6px;">当前 v${esc(u.currentVersion)}${esc(hl)}</span>`;
+            stripActs = `<button type="button" class="btn btn-primary btn-sm" onclick="openUpdateModal()">一键更新</button>`;
+          }
+          setHTML(document.getElementById('updateStripText'), stripMsg);
+          setHTML(document.getElementById('updateStripActions'), stripActs);
+        }
+      }
+
+      // 4. Management drawer update section
+      const sideTag = document.getElementById('sideUpdateStatusTag');
+      const sideSum = document.getElementById('sideUpdateSummary');
+      const sideCheckBtn = document.getElementById('sideCheckUpdateBtn');
+      const sideApplyBtn = document.getElementById('sideApplyUpdateBtn');
+      const autoChk = document.getElementById('autoCheckUpdateChk');
+      const autoInstChk = document.getElementById('autoInstallUpdateChk');
+      if (autoChk) autoChk.checked = u.autoCheck !== false;
+      if (autoInstChk) autoInstChk.checked = Boolean(u.autoInstall);
+      if (sideTag) {
+        if (phase === 'checking') {
+          sideTag.textContent = '检查中…';
+          sideTag.style.color = 'var(--accent)';
+        } else if (busy) {
+          sideTag.textContent = phase === 'restarting' ? '重启中…' : `更新中 ${u.percent || 0}%`;
+          sideTag.style.color = 'var(--accent)';
+        } else if (u.updateAvailable && u.latestVersion) {
+          sideTag.textContent = `可更新至 v${u.latestVersion}`;
+          sideTag.style.color = 'var(--accent)';
+        } else if (phase === 'up_to_date') {
+          sideTag.textContent = '已是最新';
+          sideTag.style.color = 'var(--ok)';
+        } else if (phase === 'error') {
+          sideTag.textContent = '检查失败';
+          sideTag.style.color = 'var(--danger)';
+        } else {
+          sideTag.textContent = '待检测';
+          sideTag.style.color = 'var(--text-muted)';
+        }
+      }
+      if (sideSum) {
+        const curV = u.currentVersion || sys.version || '2.2.0';
+        const checked = u.checkedAt ? ` · 上次检查 ${u.checkedAt}` : '';
+        if (u.updateAvailable && u.latestVersion) {
+          sideSum.textContent = `当前 v${curV} → 最新 v${u.latestVersion}${u.downloadSize ? ' (' + fmtMB(u.downloadSize) + ')' : ''}${checked}`;
+        } else if (phase === 'error' && u.error) {
+          sideSum.textContent = `当前 v${curV} · ${u.error}`;
+        } else {
+          sideSum.textContent = `当前 v${curV}${checked} · 支持 SHA-256 校验原地热更新`;
+        }
+      }
+      if (sideCheckBtn) {
+        sideCheckBtn.disabled = phase === 'checking' || busy;
+        sideCheckBtn.textContent = phase === 'checking' ? '检查中…' : '检查更新';
+      }
+      if (sideApplyBtn) {
+        sideApplyBtn.style.display = (u.updateAvailable && u.latestVersion) ? 'inline-flex' : 'none';
+        sideApplyBtn.textContent = busy ? '查看更新进度' : `一键更新 v${u.latestVersion || ''}`;
+      }
+
+      // 5. Auto-open desktop popup once per newly discovered (non-skipped) version
+      if (
+        u.updateAvailable &&
+        u.latestVersion &&
+        u.skippedVersion !== u.latestVersion &&
+        state.updateModalAutoShownVer !== u.latestVersion &&
+        !state.damage?.isDemo
+      ) {
+        state.updateModalAutoShownVer = u.latestVersion;
+        state.updateModalOpen = true;
+        document.getElementById('updateModal').classList.add('open');
+      }
+
+      // 6. Render modal body when open
+      if (state.updateModalOpen) {
+        const titleEl = document.getElementById('updateModalTitle');
+        const closeBtn = document.getElementById('updateModalCloseBtn');
+        if (titleEl) {
+          titleEl.textContent = u.updateAvailable && u.latestVersion
+            ? `发现新版本 v${u.latestVersion}`
+            : '版本与更新状态';
+        }
+        if (closeBtn) {
+          closeBtn.style.display = (phase === 'applying' || phase === 'restarting') ? 'none' : 'inline-flex';
+          closeBtn.textContent = u.updateAvailable ? '稍后提醒' : '关闭';
+        }
+
+        const inMatch = ['ChampSelect', 'GameStart', 'InProgress', 'Reconnect', 'WaitingForStats', 'PreEndOfGame'].includes(sys.phase || '') || Boolean(sys.liveTelemetry?.active);
+        const manualUrl = u.downloadUrl || 'https://hd.thewzy.com/downloads/HexAramAssistant.exe';
+        let bodyHtml = '';
+
+        if (u.updateAvailable && u.latestVersion) {
+          bodyHtml += `
+            <div class="update-ver-row">
+              <span class="update-ver-pill">当前 v${esc(u.currentVersion)}</span>
+              <span style="color:var(--text-muted);">→</span>
+              <span class="update-ver-pill next">最新 v${esc(u.latestVersion)}</span>
+              ${u.downloadSize ? `<span class="sub-tag">${esc(fmtMB(u.downloadSize))}</span>` : ''}
+              ${u.source === 'github' ? `<span class="sub-tag">GitHub 镜像源</span>` : `<span class="sub-tag">官网高速直连</span>`}
+            </div>
+          `;
+          if (u.highlights) {
+            bodyHtml += `<div style="font-size:13px;font-weight:600;color:var(--text);">${esc(u.highlights)}</div>`;
+          }
+          if (u.notes && u.notes.length > 0) {
+            bodyHtml += `<ul class="update-notes-list">${u.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>`;
+          }
+          if (inMatch && !busy) {
+            bodyHtml += `<div style="padding:8px 10px;border-radius:10px;background:var(--warn-soft);border:1px solid var(--warn-border);font-size:12px;">检测到当前正在选人或对局中，建议本局结算后再点击更新（配置与今晚战绩会自动保留）。</div>`;
+          }
+          if (!u.canSelfUpdate && u.selfUpdateHint) {
+            bodyHtml += `<div style="padding:8px 10px;border-radius:10px;background:var(--warn-soft);border:1px solid var(--warn-border);font-size:12px;">${esc(u.selfUpdateHint)}</div>`;
+          }
+          if (busy) {
+            const label = phase === 'downloading'
+              ? `正在下载更新包… ${u.percent || 0}%${u.totalBytes > 0 ? ' (' + fmtMB(u.downloadedBytes) + ' / ' + fmtMB(u.totalBytes) + ')' : ''}`
+              : phase === 'verifying'
+              ? '正在校验 SHA-256 完整性与文件签名…'
+              : phase === 'applying'
+              ? '校验通过，正在原地热替换程序文件…'
+              : '新版本已启动，窗口将在 1~2 秒内自动刷新…';
+            bodyHtml += `
+              <div class="update-progress-wrap">
+                <div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;font-weight:600;">
+                  <span>${esc(label)}</span>
+                  <span style="font-variant-numeric:tabular-nums;">${u.percent || 0}%</span>
+                </div>
+                <div class="update-progress-track">
+                  <div class="update-progress-fill" style="width:${Math.max(4, Math.min(100, u.percent || 0))}%;"></div>
+                </div>
+              </div>
+            `;
+          }
+          if (phase === 'error' && u.error) {
+            bodyHtml += `<div style="padding:8px 10px;border-radius:10px;background:var(--danger-soft);border:1px solid rgba(224,108,117,0.4);color:var(--danger);font-size:12px;">更新失败：${esc(u.error)}</div>`;
+          }
+          if (!busy) {
+            bodyHtml += `
+              <label class="update-opt-row" style="padding:8px 10px;border-radius:10px;background:var(--bg-recess);border:1px solid var(--border);">
+                <span>以后有新版本时，在空闲状态自动完成更新</span>
+                <input type="checkbox" ${u.autoInstall ? 'checked' : ''} onchange="saveUpdatePrefs({ autoInstall: this.checked })" style="width:auto;accent-color:var(--accent);cursor:pointer;" />
+              </label>
+              <div class="btn-row" style="justify-content:space-between;margin-top:2px;">
+                <div class="btn-row">
+                  <button type="button" class="btn btn-sm" onclick="skipCurrentUpdate()">跳过此版本</button>
+                  <a class="btn btn-sm" href="${esc(manualUrl)}" target="_blank" rel="noopener" style="text-decoration:none;">手动下载</a>
+                </div>
+                <button type="button" class="btn btn-primary" ${u.canSelfUpdate ? '' : 'disabled'} onclick="applyUpdateNow()">立即一键更新并重启</button>
+              </div>
+            `;
+          }
+        } else {
+          bodyHtml = `
+            <div style="font-size:13px;color:var(--text);">
+              当前版本 <strong>v${esc(u.currentVersion || sys.version)}</strong> ${phase === 'error' ? '（检查更新失败）' : '已是最新版本'}。
+            </div>
+            ${phase === 'error' && u.error ? `<div style="font-size:12px;color:var(--danger);">${esc(u.error)}</div>` : ''}
+            <div class="btn-row" style="justify-content:flex-end;">
+              <button type="button" class="btn btn-sm" onclick="checkForUpdates(true)">重新检查</button>
+              <button type="button" class="btn btn-primary btn-sm" onclick="closeUpdateModal()">知道了</button>
+            </div>
+          `;
+        }
+        setHTML(document.getElementById('updateModalBody'), bodyHtml);
+      }
+    }
+
+    async function checkForUpdates(openOnAvail = true) {
+      try {
+        const res = await postJSON('/api/update/check', {});
+        await refreshData({ force: true, damage: false });
+        if (res.updateAvailable && res.latestVersion) {
+          if (openOnAvail) openUpdateModal();
+          showToast(`发现新版本 v${res.latestVersion}，可一键更新`);
+        } else if (res.phase === 'error') {
+          showToast('检查更新失败：' + (res.error || '网络异常'));
+        } else {
+          showToast(`当前 v${res.currentVersion || state.sys?.version || '2.2.0'} 已是最新版本`);
+        }
+      } catch (e) {
+        showToast('检查更新失败：' + e.message);
+      }
+    }
+
+    async function applyUpdateNow() {
+      try {
+        await postJSON('/api/update/apply', { reopenWindow: false });
+        await refreshData({ force: true, damage: false });
+      } catch (e) {
+        showToast(e.message || '启动更新失败');
+        await refreshData({ force: true, damage: false });
+      }
+    }
+
+    async function saveUpdatePrefs(patch) {
+      try {
+        await postJSON('/api/update/prefs', patch);
+        await refreshData({ force: true, damage: false });
+        if (patch.autoInstall === true) {
+          showToast('已开启：发现新版本后将在空闲时自动更新');
+        } else if (patch.autoInstall === false) {
+          showToast('已关闭自动安装，新版本将仅弹窗提醒');
+        }
+      } catch (e) {
+        showToast(e.message);
+      }
+    }
+
+    async function skipCurrentUpdate() {
+      const ver = state.sys?.update?.latestVersion || '';
+      if (!ver) {
+        closeUpdateModal();
+        return;
+      }
+      await saveUpdatePrefs({ skippedVersion: ver });
+      closeUpdateModal();
+      showToast(`已暂时跳过 v${ver} 弹窗提醒，下个版本发布时会自动提示`);
+    }
+
+    async function ackJustUpdated() {
+      try {
+        await postJSON('/api/update/prefs', { ackJustUpdated: true });
+        await refreshData({ force: true, damage: false });
+      } catch {}
+    }
+
     async function quitApp() {
       try {
         await postJSON('/api/quit', {});
@@ -4672,6 +5163,8 @@
       if (ev.key !== 'Escape') return;
       if (state.renamingPlayerId) {
         cancelRenamePlayer();
+      } else if (document.getElementById('updateModal').classList.contains('open')) {
+        closeUpdateModal();
       } else if (document.getElementById('recentMatchesModal').classList.contains('open')) {
         closeRecentMatchesModal();
       } else if (document.getElementById('settleModal').classList.contains('open')) {

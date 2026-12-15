@@ -14,14 +14,15 @@
 
 和朋友五黑打英雄联盟【极地大乱斗 / 海克斯大乱斗】牧场局，以前每打完一把都要手动分组、算鸡羊牛、手搓 5 位数伤害算牛牛、记跨局把挂、散场还要互转十几笔……干脆写了一套**开源免费、开箱即用**的双端一体化神器！
 
-### 在线入口与一键下载（Windows 10/11 64 位 · 单文件免安装 · 8.23 MB）
+### 在线入口与一键下载（Windows 10/11 64 位 · 单文件免安装 · v2.2.0 · 8.37 MB）
 - **在线牧场账本（公网多桌扫码联机）**：https://hd.thewzy.com
-- **Windows 桌面助手官网直连（推荐）**：https://hd.thewzy.com/downloads/HexAramAssistant.exe
+- **Windows 桌面助手官网直连（推荐 · 内置自动更新）**：https://hd.thewzy.com/downloads/HexAramAssistant.exe
 - **SHA-256 校验文件**：https://hd.thewzy.com/downloads/HexAramAssistant.exe.sha256
 - **GitHub 开源仓库**：https://github.com/ekko030120/hex-aram-ledger
 - **GitHub 加速镜像 1（ghfast）**：https://ghfast.top/https://github.com/ekko030120/hex-aram-ledger/releases/download/v2.0.0/HexAramAssistant.exe
 - **GitHub 加速镜像 2（gh-proxy）**：https://gh-proxy.com/https://github.com/ekko030120/hex-aram-ledger/releases/download/v2.0.0/HexAramAssistant.exe
-- **v2.0.0 SHA-256**：`80f6c6f42587e26d2075bb3b3ffa44c7611ebbc2ee8d459398a4d18c27f048d6`
+- **最新构建（v2.2.0）SHA-256**：`407587c001b6dc6661782908532df9d416cf933b072863c9aff5990f8a826d7a`
+- **旧版用户提醒**：以前下载过早期旧版的同学，请从官网直连重新下载覆盖一次 `v2.2.0`；升级一次之后，以后每次发新版本都会桌面自动弹窗一键热更新！
 
 ### 核心亮点
 
@@ -32,7 +33,8 @@
 - **中途下桌结清 & Bitmask DP 全局最少次转账**：有人提前撤退一键结清离场，局末采用精确状态压缩动态规划算出全局最少转账笔数，支持一键复制微信战报 & 生成高清战报图
 - **公网多桌联机**：建桌生成 6 位房号与二维码，手机 / 异地队友扫码免安装实时 SSE 同步
 
-#### 2. Windows 极简三标签桌面助手（`HexAramAssistant.exe` · ~8.0 MB）
+#### 2. Windows 极简三标签桌面助手（`HexAramAssistant.exe` · v2.2.0 · 8.37 MB）
+- **内置自动检查与一键热更新**：启动自动检测新版本并弹窗提醒，一键下载 + SHA-256 校验原地热替换重启（可选「空闲时自动更新」，对局中自动延后），一次下载永久省心
 - **三标签极简布局（对局 / 结算 / 总榜）**：打开 3 秒看懂，大厅自动同步，支持自定义主播/好友昵称、4 人个人赛一键排除路人直接按个人排行，以及 **2+2+1（C 组单人双倍）** / **2+2 场外独立把挂（几比几透明计算）** / **十人自定义 5v5**
 - **公平透明系数投票**：`1.00× ~ 5.00×` 整数百分位精确运算，底部无遮挡抽屉发起投票，严格 `>2/3` 赞成生效，当事非房主自动回避，赞成上限不足提前否决
 - **赛后秒抓精准伤害**：**同刻度双层横条**直观对比「原始伤害占比」vs「系数 / 单人双倍后最终计分」，自动识别 3 分钟重开（Remake）作废并保留个人系数
@@ -62,7 +64,7 @@
 
 > 置顶指路 👇
 > 🌐 在线牧场账本（鸡羊牛 / 伤害算牛牛 / 把挂 / 最少转账）：https://hd.thewzy.com
-> 💻 Windows 免安装助手直连下载（8.0 MB）：https://hd.thewzy.com/downloads/HexAramAssistant.exe
+> 💻 Windows 免安装助手直连下载（v2.2.0 · 8.37 MB · 支持自动更新）：https://hd.thewzy.com/downloads/HexAramAssistant.exe
 > 🚀 GitHub 加速镜像 1：https://ghfast.top/https://github.com/ekko030120/hex-aram-ledger/releases/download/v2.0.0/HexAramAssistant.exe
 > 🚀 GitHub 加速镜像 2：https://gh-proxy.com/https://github.com/ekko030120/hex-aram-ledger/releases/download/v2.0.0/HexAramAssistant.exe
 > ⭐ GitHub 源码仓库（MIT 开源）：https://github.com/ekko030120/hex-aram-ledger

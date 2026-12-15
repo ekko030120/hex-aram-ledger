@@ -145,6 +145,49 @@ export interface DownloadArtifactInfo {
   sha256: string;
   updatedAt: string;
   url: string;
+  version?: string;
+  highlights?: string;
+  notes?: string[];
+  publishedAt?: string;
+}
+
+export interface WebReleaseInfo {
+  buildId: string | null;
+  updatedAt: string | null;
+}
+
+export interface DesktopReleaseInfo {
+  available: boolean;
+  version: string;
+  filename: string;
+  size: number;
+  sha256: string;
+  publishedAt: string;
+  updatedAt: string;
+  url: string;
+  downloadUrl: string;
+  sha256Url?: string;
+  highlights?: string;
+  notes: string[];
+  releasePageUrl?: string;
+  mirrors?: string[];
+  minAutoUpdateVersion?: string;
+}
+
+export interface ReleaseManifest {
+  ok: boolean;
+  serverTime: string;
+  web: WebReleaseInfo;
+  desktop: DesktopReleaseInfo;
+}
+
+export interface AssistantClientInfo {
+  version: string;
+  isLegacy: boolean;
+  outdated: boolean;
+  latestVersion: string;
+  senderName?: string;
+  seenAt: string;
 }
 
 export interface MatchIngestPayload {
@@ -181,6 +224,7 @@ export interface RemoteRoomSnapshot {
   pendingIngests: MatchIngestPayload[];
   liveTelemetry?: LiveTelemetryPayload | null;
   assistantSetup?: AssistantSetupPayload | null;
+  assistantClient?: AssistantClientInfo | null;
 }
 
 export interface LobbyTableSummary {

@@ -9,6 +9,7 @@ import {
   fetchDownloadsManifest,
   fetchLobbyTables,
   fetchNetworkInfo,
+  fetchReleaseManifest,
   fetchRemoteRoom,
   joinRemoteSeat,
   normalizeBaseUrl,
@@ -18,13 +19,15 @@ import {
   verifyRoomPin,
 } from './syncClient';
 import {
+  AssistantClientInfo,
+  AssistantSetupPayload,
   DownloadArtifactInfo,
   LiveTelemetryPayload,
-  AssistantSetupPayload,
   LobbyStats,
   LobbyTableSummary,
   MatchIngestPayload,
   RecentCloudTable,
+  ReleaseManifest,
   RemoteRoomSnapshot,
   SyncConflictInfo,
   SyncConnectionStatus,
@@ -224,11 +227,16 @@ export function useLiveRoomSync({
   const [liveTelemetry, setLiveTelemetry] = useState<LiveTelemetryPayload | null>(null);
   // Mode / groups the host currently picked in the desktop assistant (EXE), mirrored live.
   const [assistantSetup, setAssistantSetup] = useState<AssistantSetupPayload | null>(null);
+  const [assistantClient, setAssistantClient] = useState<AssistantClientInfo | null>(null);
   const [downloadArtifacts, setDownloadArtifacts] = useState<DownloadArtifactInfo[]>([]);
+  const [releaseInfo, setReleaseInfo] = useState<ReleaseManifest | null>(null);
+  const [webUpdateAvailable, setWebUpdateAvailable] = useState<boolean>(false);
   const [conflict, setConflict] = useState<SyncConflictInfo | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
 
   // Refs for echo suppression, conflict protection & serialized pushing
+  const initialWebBuildIdRef = useRef<string | null>(null);
+  const lastReleaseCheckAtRef = useRef<number>(0);
   const sessionRef = useRef<LiveSyncSessionInfo | null>(null);
   const statusRef = useRef<SyncConnectionStatus>('offline');
   const activeRoomRef = useRef<Room>(activeRoom);
@@ -330,6 +338,32 @@ export function useLiveRoomSync({
     [serverBaseUrl]
   );
 
+  const applyReleaseManifest = useCallback((manifest: ReleaseManifest | null) => {
+    if (!manifest) return;
+    setReleaseInfo(manifest);
+    const bid = manifest.web?.buildId ?? null;
+    if (bid) {
+      if (initialWebBuildIdRef.current === null) {
+        initialWebBuildIdRef.current = bid;
+      } else if (initialWebBuildIdRef.current !== bid) {
+        setWebUpdateAvailable(true);
+      }
+    }
+  }, []);
+
+  const refreshReleaseInfo = useCallback(
+    async (customBase?: string) => {
+      const base = normalizeBaseUrl(
+        customBase !== undefined ? customBase : serverBaseUrl
+      );
+      lastReleaseCheckAtRef.current = Date.now();
+      const manifest = await fetchReleaseManifest(base);
+      applyReleaseManifest(manifest);
+      return manifest;
+    },
+    [applyReleaseManifest, serverBaseUrl]
+  );
+
   const probeServer = useCallback(
     async (customBase?: string) => {
       const base = normalizeBaseUrl(
@@ -339,20 +373,23 @@ export function useLiveRoomSync({
       if (res.online) {
         setServerOnline(true);
         setServerHealth(res.health);
-        const [net, downloads] = await Promise.all([
+        const [net, downloads, release] = await Promise.all([
           fetchNetworkInfo(base),
           fetchDownloadsManifest(base),
+          fetchReleaseManifest(base),
           refreshLobby({ baseUrl: base }),
         ]);
+        lastReleaseCheckAtRef.current = Date.now();
         setNetworkInfo(net);
         setDownloadArtifacts(downloads);
+        applyReleaseManifest(release);
         return true;
       }
       setServerOnline(false);
       setServerHealth(null);
       return false;
     },
-    [refreshLobby, serverBaseUrl]
+    [applyReleaseManifest, refreshLobby, serverBaseUrl]
   );
 
   const clearPendingPushes = useCallback(() => {
@@ -380,6 +417,7 @@ export function useLiveRoomSync({
     setPendingIngests([]);
     setLiveTelemetry(null);
     setAssistantSetup(null);
+    setAssistantClient(null);
     setConflict(null);
     setErrorMessage(null);
     syncBrowserUrlWithSession(null);
@@ -436,6 +474,7 @@ export function useLiveRoomSync({
           setPendingIngests(snap.pendingIngests || []);
           setLiveTelemetry(snap.liveTelemetry ?? null);
           setAssistantSetup(snap.assistantSetup?.active ? snap.assistantSetup : null);
+          setAssistantClient(snap.assistantClient ?? null);
           setLastSyncedAt(snap.updatedAt);
 
           const isInitialSnapshot = !hasReceivedInitialSnapshotRef.current;
@@ -617,6 +656,17 @@ export function useLiveRoomSync({
         }
       });
 
+      es.addEventListener('assistant_client', (ev) => {
+        try {
+          const data = JSON.parse((ev as MessageEvent).data) as {
+            client: AssistantClientInfo | null;
+          };
+          setAssistantClient(data.client ?? null);
+        } catch {
+          // ignore
+        }
+      });
+
       es.addEventListener('match_ingested', (ev) => {
         try {
           const data = JSON.parse((ev as MessageEvent).data) as {
@@ -719,15 +769,18 @@ export function useLiveRoomSync({
       }
       setServerBaseUrl(base);
       setServerOnline(true);
-      const [net, downloads] = await Promise.all([
+      const [net, downloads, release] = await Promise.all([
         fetchNetworkInfo(base),
         fetchDownloadsManifest(base),
+        fetchReleaseManifest(base),
       ]);
       if (mySeq !== opSeqRef.current) {
         return { ok: false as const, error: '操作已被新请求取代。' };
       }
+      lastReleaseCheckAtRef.current = Date.now();
       setNetworkInfo(net);
       setDownloadArtifacts(downloads);
+      applyReleaseManifest(release);
 
       if (res.snapshot.hostToken) {
         saveHostToken(res.snapshot.roomCode, res.snapshot.hostToken);
@@ -755,6 +808,7 @@ export function useLiveRoomSync({
       setPendingIngests(res.snapshot.pendingIngests);
       setLiveTelemetry(res.snapshot.liveTelemetry ?? null);
       setAssistantSetup(res.snapshot.assistantSetup?.active ? res.snapshot.assistantSetup : null);
+      setAssistantClient(res.snapshot.assistantClient ?? null);
       setLastSyncedAt(res.snapshot.updatedAt);
       setConflict(null);
       setErrorMessage(null);
@@ -773,6 +827,7 @@ export function useLiveRoomSync({
       return { ok: true as const, roomCode: nextSess.roomCode };
     },
     [
+      applyReleaseManifest,
       clearPendingPushes,
       openSseStream,
       recordRecentTable,
@@ -828,15 +883,18 @@ export function useLiveRoomSync({
       }
       setServerBaseUrl(base);
       setServerOnline(true);
-      const [net, downloads] = await Promise.all([
+      const [net, downloads, release] = await Promise.all([
         fetchNetworkInfo(base),
         fetchDownloadsManifest(base),
+        fetchReleaseManifest(base),
       ]);
       if (mySeq !== opSeqRef.current) {
         return { ok: false as const, error: '操作已被新请求取代。' };
       }
+      lastReleaseCheckAtRef.current = Date.now();
       setNetworkInfo(net);
       setDownloadArtifacts(downloads);
+      applyReleaseManifest(release);
 
       lastSyncedRoomJsonRef.current = JSON.stringify(res.snapshot.room);
       activeRoomRef.current = res.snapshot.room;
@@ -865,6 +923,7 @@ export function useLiveRoomSync({
       setPendingIngests(res.snapshot.pendingIngests);
       setLiveTelemetry(res.snapshot.liveTelemetry ?? null);
       setAssistantSetup(res.snapshot.assistantSetup?.active ? res.snapshot.assistantSetup : null);
+      setAssistantClient(res.snapshot.assistantClient ?? null);
       setLastSyncedAt(res.snapshot.updatedAt);
       setConflict(null);
       setErrorMessage(null);
@@ -903,6 +962,7 @@ export function useLiveRoomSync({
       };
     },
     [
+      applyReleaseManifest,
       clearPendingPushes,
       openSseStream,
       recordRecentTable,
@@ -1322,6 +1382,9 @@ export function useLiveRoomSync({
     const onVisibilityChange = () => {
       if (document.visibilityState !== 'visible') return;
       const curSess = sessionRef.current;
+      if (Date.now() - lastReleaseCheckAtRef.current >= 60_000) {
+        void refreshReleaseInfo(curSess?.serverBaseUrl);
+      }
       if (!curSess || statusRef.current === 'conflict') return;
 
       // Re-open SSE stream if mobile OS / reverse proxy dropped it while backgrounded
@@ -1348,6 +1411,7 @@ export function useLiveRoomSync({
         setPendingIngests(res.snapshot.pendingIngests);
         setLiveTelemetry(res.snapshot.liveTelemetry ?? null);
         setAssistantSetup(res.snapshot.assistantSetup?.active ? res.snapshot.assistantSetup : null);
+        setAssistantClient(res.snapshot.assistantClient ?? null);
         setLastSyncedAt(res.snapshot.updatedAt);
 
         const incomingJson = JSON.stringify(res.snapshot.room);
@@ -1412,7 +1476,17 @@ export function useLiveRoomSync({
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => document.removeEventListener('visibilitychange', onVisibilityChange);
-  }, [disconnect, openSseStream, setStatusSynced, updateSessionRefAndState]);
+  }, [disconnect, openSseStream, refreshReleaseInfo, setStatusSynced, updateSessionRefAndState]);
+
+  // Periodically check for newly deployed web builds & desktop releases (every 5 minutes)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void refreshReleaseInfo(sessionRef.current?.serverBaseUrl);
+    }, 5 * 60_000);
+    return () => clearInterval(timer);
+  }, [refreshReleaseInfo]);
 
   // Auto-expire stale live telemetry on the client if the desktop assistant drops mid-game
   useEffect(() => {
@@ -1486,7 +1560,11 @@ export function useLiveRoomSync({
     pendingIngests,
     liveTelemetry,
     assistantSetup,
+    assistantClient,
     downloadArtifacts,
+    releaseInfo,
+    webUpdateAvailable,
+    refreshReleaseInfo,
     conflict,
     lastSyncedAt,
     isActiveRoomSynced,

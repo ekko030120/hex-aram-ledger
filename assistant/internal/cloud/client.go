@@ -15,7 +15,7 @@ import (
 	"hex-aram-assistant/internal/protocol"
 )
 
-const userAgent = "HexAramAssistant/1.0 (OfficialReadOnly)"
+const defaultUserAgent = "HexAramAssistant/2.2.0 (OfficialReadOnly)"
 
 // HTTPError represents a non-2xx response from the cloud sync server.
 type HTTPError struct {
@@ -80,6 +80,7 @@ type MatchIngestPayload struct {
 	AssistantModeLabel string   `json:"assistantModeLabel,omitempty"` // 2+2+1 / 2+2 / 个人赛 / 十人自定义
 	WinnerLabels       []string `json:"winnerLabels,omitempty"`
 	ForceRepush        bool     `json:"forceRepush,omitempty"` // explicit user re-push / manual pull updates an existing cloud ingest
+	AssistantVersion   string   `json:"assistantVersion,omitempty"`
 }
 
 // AssistantSetupPlayer describes one roster member exactly as the desktop assistant currently groups them.
@@ -119,9 +120,10 @@ type AssistantSetupPayload struct {
 	RosterSource string                 `json:"rosterSource,omitempty"`
 	Players      []AssistantSetupPlayer `json:"players"`
 	Hooks        []AssistantSetupHook   `json:"hooks,omitempty"`
-	Rev          uint64                 `json:"rev"`
-	SenderName   string                 `json:"senderName,omitempty"`
-	UpdatedAt    string                 `json:"updatedAt,omitempty"`
+	Rev              uint64                 `json:"rev"`
+	SenderName       string                 `json:"senderName,omitempty"`
+	UpdatedAt        string                 `json:"updatedAt,omitempty"`
+	AssistantVersion string                 `json:"assistantVersion,omitempty"`
 }
 
 // LiveTelemetryPlayer mirrors /api/rooms/:code/live-telemetry player schema.
@@ -165,6 +167,7 @@ type LiveTelemetryPayload struct {
 	ActivePlayerName string                `json:"activePlayerName,omitempty"`
 	SenderName       string                `json:"senderName,omitempty"`
 	UpdatedAt        string                `json:"updatedAt,omitempty"`
+	AssistantVersion string                `json:"assistantVersion,omitempty"`
 	Players          []LiveTelemetryPlayer `json:"players"`
 	RecentEvents     []LiveTelemetryEvent  `json:"recentEvents"`
 }
@@ -192,6 +195,22 @@ type Client struct {
 	remoteHTTP   *http.Client
 	directHTTP   *http.Client
 	loopbackHTTP *http.Client
+	appVersion   string
+}
+
+// SetAppVersion stamps outgoing cloud sync headers with the running assistant's semantic version.
+func (c *Client) SetAppVersion(v string) {
+	if c == nil {
+		return
+	}
+	c.appVersion = strings.TrimSpace(v)
+}
+
+func (c *Client) effectiveUserAgent() string {
+	if c != nil && c.appVersion != "" {
+		return fmt.Sprintf("HexAramAssistant/%s (OfficialReadOnly)", c.appVersion)
+	}
+	return defaultUserAgent
 }
 
 // NewClient constructs a cloud sync HTTP client.
@@ -246,7 +265,10 @@ func (c *Client) doRequest(ctx context.Context, serverURL, method, endpoint stri
 			req.Header.Set("Content-Type", "application/json; charset=utf-8")
 		}
 		req.Header.Set("Accept", "application/json")
-		req.Header.Set("User-Agent", userAgent)
+		req.Header.Set("User-Agent", c.effectiveUserAgent())
+		if c != nil && c.appVersion != "" {
+			req.Header.Set("X-Assistant-Version", c.appVersion)
+		}
 		if strings.TrimSpace(pin) != "" {
 			req.Header.Set("X-Room-Pin", strings.TrimSpace(pin))
 		}
@@ -337,6 +359,9 @@ func (c *Client) PushLiveTelemetry(
 		return fmt.Errorf("无效房间码: %q", roomCode)
 	}
 
+	if c != nil && c.appVersion != "" && payload.AssistantVersion == "" {
+		payload.AssistantVersion = c.appVersion
+	}
 	bodyBytes, err := json.Marshal(payload)
 	if err != nil {
 		return err
@@ -365,6 +390,9 @@ func (c *Client) PushAssistantSetup(
 	code := protocol.NormalizeRoomCode(roomCode)
 	if !protocol.IsValidRoomCode(code) {
 		return fmt.Errorf("无效房间码: %q", roomCode)
+	}
+	if c != nil && c.appVersion != "" && payload.AssistantVersion == "" {
+		payload.AssistantVersion = c.appVersion
 	}
 	bodyBytes, err := json.Marshal(payload)
 	if err != nil {
@@ -395,6 +423,9 @@ func (c *Client) PushMatchIngest(
 		return nil, fmt.Errorf("无效房间码: %q", roomCode)
 	}
 
+	if c != nil && c.appVersion != "" && payload.AssistantVersion == "" {
+		payload.AssistantVersion = c.appVersion
+	}
 	bodyBytes, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
