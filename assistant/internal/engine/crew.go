@@ -2,7 +2,9 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -90,7 +92,9 @@ type crewState struct {
 	activeSessionParty   *lcu.SessionPartySnapshot
 
 	friendsByPUUID    map[string]lcu.FriendInfo
+	friendsByFullID   map[string]lcu.FriendInfo
 	friendsByNormName map[string]lcu.FriendInfo
+	friendsByNormList map[string][]lcu.FriendInfo
 	friendsCount      int
 	friendsFetchedAt  time.Time
 
@@ -120,12 +124,44 @@ func (c *crewState) initLocked() {
 	if c.friendsByPUUID == nil {
 		c.friendsByPUUID = make(map[string]lcu.FriendInfo)
 	}
+	if c.friendsByFullID == nil {
+		c.friendsByFullID = make(map[string]lcu.FriendInfo)
+	}
 	if c.friendsByNormName == nil {
 		c.friendsByNormName = make(map[string]lcu.FriendInfo)
+	}
+	if c.friendsByNormList == nil {
+		c.friendsByNormList = make(map[string][]lcu.FriendInfo)
 	}
 	if c.coplayByGameID == nil {
 		c.coplayByGameID = make(map[string]*lcu.MatchCoplayRecord)
 	}
+}
+
+func fullCrewIDKey(gameName, tagLine string) string {
+	s := strings.ToLower(stripStrangerTag(gameName))
+	if idx := strings.Index(s, "#"); idx > 0 && idx+1 < len(s) {
+		gn := strings.TrimSpace(s[:idx])
+		tl := strings.TrimSpace(s[idx+1:])
+		if gn != "" && tl != "" {
+			return gn + "#" + tl
+		}
+	}
+	gn := normCrewName(gameName)
+	tl := strings.ToLower(strings.TrimSpace(tagLine))
+	if gn != "" && tl != "" {
+		return gn + "#" + tl
+	}
+	return ""
+}
+
+func extractCrewTagLine(raw string) string {
+	s := stripStrangerTag(raw)
+	idx := strings.Index(s, "#")
+	if idx <= 0 || idx+1 >= len(s) {
+		return ""
+	}
+	return strings.TrimSpace(s[idx+1:])
 }
 
 func stripStrangerTag(name string) string {
@@ -187,7 +223,9 @@ func (e *Engine) resetCrewState() {
 	e.crew.sessionPartyOrder = nil
 	e.crew.activeSessionParty = nil
 	e.crew.friendsByPUUID = make(map[string]lcu.FriendInfo)
+	e.crew.friendsByFullID = make(map[string]lcu.FriendInfo)
 	e.crew.friendsByNormName = make(map[string]lcu.FriendInfo)
+	e.crew.friendsByNormList = make(map[string][]lcu.FriendInfo)
 	e.crew.friendsCount = 0
 	e.crew.friendsFetchedAt = time.Time{}
 	e.crew.coplayByGameID = make(map[string]*lcu.MatchCoplayRecord)
@@ -362,17 +400,26 @@ func (e *Engine) refreshFriendsIfStale(ctx context.Context, client *lcu.Client) 
 		return
 	}
 	byPUUID := make(map[string]lcu.FriendInfo, len(friends))
+	byFullID := make(map[string]lcu.FriendInfo, len(friends))
 	byNorm := make(map[string]lcu.FriendInfo, len(friends))
+	byNormList := make(map[string][]lcu.FriendInfo, len(friends))
 	for _, fr := range friends {
 		if fr.PUUID != "" {
 			byPUUID[fr.PUUID] = fr
 		}
+		if fid := fullCrewIDKey(fr.GameName, fr.TagLine); fid != "" {
+			byFullID[fid] = fr
+		}
 		if nk := normCrewName(fr.GameName); nk != "" {
 			byNorm[nk] = fr
+			byNormList[nk] = append(byNormList[nk], fr)
 		}
 		if nk := normCrewName(fr.Name); nk != "" {
 			if _, ok := byNorm[nk]; !ok {
 				byNorm[nk] = fr
+			}
+			if normCrewName(fr.GameName) != nk {
+				byNormList[nk] = append(byNormList[nk], fr)
 			}
 		}
 	}
@@ -382,23 +429,42 @@ func (e *Engine) refreshFriendsIfStale(ctx context.Context, client *lcu.Client) 
 		return
 	}
 	e.crew.friendsByPUUID = byPUUID
+	e.crew.friendsByFullID = byFullID
 	e.crew.friendsByNormName = byNorm
+	e.crew.friendsByNormList = byNormList
 	e.crew.friendsCount = len(friends)
 	e.crew.friendsFetchedAt = time.Now()
 	e.crew.mu.Unlock()
 }
 
+const (
+	maxCoplayWindow         = 40
+	maxCoplayCache          = 80
+	coplayPriorityBatchSize = 20
+)
+
 // warmCoplayCache starts (or joins) a low-concurrency (concurrency=2) background fetch of ONLY
-// the currently logged-in account's recent 20 match details (`games/{gameId}`) plus L3 friends.
-// Background fetching runs on a detached lifecycle context (cancelled on account switch/reset)
-// so returning from an HTTP handler after maxWait never aborts the background 20-game warmup.
+// the currently logged-in account's recent match details (`games/{gameId}`, up to 40 games) plus L3 friends,
+// updating recentGameOrder to the supplied ordered list (priority first 20, progressive tail for 21..40).
 func (e *Engine) warmCoplayCache(ctx context.Context, client *lcu.Client, gameIDs []string, maxWait time.Duration) {
+	e.warmCoplayCacheWithOptions(ctx, client, gameIDs, maxWait, true)
+}
+
+// warmCoplayRecordsOnly fetches missing `coplayByGameID` records and stale L3 friends WITHOUT
+// overwriting `e.crew.recentGameOrder`. Used by ImportTable so importing a 1–2 game table never
+// collapses the full 20–40 game L4 co-play window.
+func (e *Engine) warmCoplayRecordsOnly(ctx context.Context, client *lcu.Client, gameIDs []string, maxWait time.Duration) {
+	e.warmCoplayCacheWithOptions(ctx, client, gameIDs, maxWait, false)
+}
+
+func (e *Engine) warmCoplayCacheWithOptions(ctx context.Context, client *lcu.Client, gameIDs []string, maxWait time.Duration, updateWindowOrder bool) {
 	if client == nil {
 		return
 	}
 	e.mu.RLock()
 	localPUUID := e.localPUUID
 	localSID := e.localSummonerID
+	tailDelay := e.coplayTailDelay
 	e.mu.RUnlock()
 
 	trimmedIDs := make([]string, 0, len(gameIDs))
@@ -410,7 +476,7 @@ func (e *Engine) warmCoplayCache(ctx context.Context, client *lcu.Client, gameID
 		}
 		seen[gid] = true
 		trimmedIDs = append(trimmedIDs, gid)
-		if len(trimmedIDs) >= 20 {
+		if len(trimmedIDs) >= maxCoplayWindow {
 			break
 		}
 	}
@@ -418,9 +484,9 @@ func (e *Engine) warmCoplayCache(ctx context.Context, client *lcu.Client, gameID
 	e.crew.mu.Lock()
 	e.crew.initLocked()
 	gen := e.crew.generation
-	if len(trimmedIDs) > 0 {
+	if updateWindowOrder && len(trimmedIDs) > 0 {
 		e.crew.recentGameOrder = append([]string(nil), trimmedIDs...)
-	} else {
+	} else if len(trimmedIDs) == 0 {
 		trimmedIDs = append([]string(nil), e.crew.recentGameOrder...)
 	}
 	missing := make([]string, 0, len(trimmedIDs))
@@ -459,7 +525,7 @@ func (e *Engine) warmCoplayCache(ctx context.Context, client *lcu.Client, gameID
 		}
 		return
 	}
-	bgCtx, bgCancel := context.WithTimeout(context.Background(), 45*time.Second)
+	bgCtx, bgCancel := context.WithTimeout(context.Background(), 75*time.Second)
 	e.crew.warming = true
 	doneCh := make(chan struct{})
 	e.crew.warmDoneCh = doneCh
@@ -485,16 +551,33 @@ func (e *Engine) warmCoplayCache(ctx context.Context, client *lcu.Client, gameID
 		e.refreshFriendsIfStale(bgCtx, client)
 
 		const maxConcurrency = 2
-		fetchBatch := func(batch []string) {
+		fetchBatch := func(batch []string, stepDelay time.Duration) {
 			if len(batch) == 0 || bgCtx.Err() != nil {
 				return
 			}
-			// L4: low-concurrency (concurrency=2) fetch of own recent 20 games/{gameId} ONLY
+			// L4: low-concurrency (concurrency=2) fetch of own recent games/{gameId} ONLY.
+			// Track consecutive 503/429 responses so CN server rate-limiting backs off cleanly.
 			sem := make(chan struct{}, maxConcurrency)
 			var wg sync.WaitGroup
+			var errMu sync.Mutex
+			consecRateErr := 0
+			abortedByRate := false
 			for _, gid := range batch {
 				if bgCtx.Err() != nil {
 					break
+				}
+				errMu.Lock()
+				stop := abortedByRate
+				errMu.Unlock()
+				if stop {
+					break
+				}
+				if stepDelay > 0 {
+					select {
+					case <-bgCtx.Done():
+						break
+					case <-time.After(stepDelay):
+					}
 				}
 				wg.Add(1)
 				sem <- struct{}{}
@@ -508,9 +591,24 @@ func (e *Engine) warmCoplayCache(ctx context.Context, client *lcu.Client, gameID
 					var detail map[string]any
 					err := client.GetJSON(qCtx, "/lol-match-history/v1/games/"+targetGID, &detail)
 					cancel()
-					if err != nil || len(detail) == 0 {
+					if err != nil {
+						var httpErr *lcu.HTTPError
+						if errors.As(err, &httpErr) && (httpErr.StatusCode == 503 || httpErr.StatusCode == 429) {
+							errMu.Lock()
+							consecRateErr++
+							if consecRateErr >= 3 {
+								abortedByRate = true
+							}
+							errMu.Unlock()
+						}
 						return
 					}
+					if len(detail) == 0 {
+						return
+					}
+					errMu.Lock()
+					consecRateErr = 0
+					errMu.Unlock()
 					rec := lcu.ExtractCoplayFromMatchDetail(detail, localPUUID, localSID)
 					if rec == nil {
 						return
@@ -521,7 +619,14 @@ func (e *Engine) warmCoplayCache(ctx context.Context, client *lcu.Client, gameID
 			wg.Wait()
 		}
 
-		fetchBatch(missing)
+		// Prioritize newest 20 games first, publish UI refresh, then progressively warm remaining tail games.
+		if len(missing) <= coplayPriorityBatchSize {
+			fetchBatch(missing, 0)
+		} else {
+			fetchBatch(missing[:coplayPriorityBatchSize], 0)
+			e.notifyUI()
+			fetchBatch(missing[coplayPriorityBatchSize:], tailDelay)
+		}
 
 		// Drain any additional missing gameIDs queued while the first batch was in flight.
 		for bgCtx.Err() == nil {
@@ -541,7 +646,7 @@ func (e *Engine) warmCoplayCache(ctx context.Context, client *lcu.Client, gameID
 			if len(nextBatch) == 0 {
 				break
 			}
-			fetchBatch(nextBatch)
+			fetchBatch(nextBatch, tailDelay)
 		}
 	}()
 
@@ -579,7 +684,7 @@ func (e *Engine) storeCoplayRecordLocked(rec *lcu.MatchCoplayRecord) {
 	e.crew.initLocked()
 	if _, exists := e.crew.coplayByGameID[rec.GameID]; !exists {
 		e.crew.coplayCacheOrd = append(e.crew.coplayCacheOrd, rec.GameID)
-		if len(e.crew.coplayCacheOrd) > 40 {
+		if len(e.crew.coplayCacheOrd) > maxCoplayCache {
 			evict := e.crew.coplayCacheOrd[0]
 			e.crew.coplayCacheOrd = e.crew.coplayCacheOrd[1:]
 			delete(e.crew.coplayByGameID, evict)
@@ -641,6 +746,185 @@ func (e *Engine) SetAutoRecordSolo(enabled bool) {
 	e.notifyUI()
 }
 
+// selectCoplayWindow extracts a bounded local window (size <= maxLen) from an ordered list
+// of recent game IDs (newest -> oldest), centered around targetGID when present so both recent
+// games (0..19) and older games (20..39, e.g. 22-31 game marathons) get accurate 20-game L4 stats
+// without doubling the false-positive collision horizon.
+func selectCoplayWindow(ids []string, targetGID string, maxLen int) []string {
+	if maxLen <= 0 || len(ids) <= maxLen {
+		return ids
+	}
+	if targetGID != "" {
+		for idx, gid := range ids {
+			if gid == targetGID {
+				start := idx - maxLen/2
+				if start < 0 {
+					start = 0
+				}
+				end := start + maxLen
+				if end > len(ids) {
+					end = len(ids)
+					start = end - maxLen
+					if start < 0 {
+						start = 0
+					}
+				}
+				return ids[start:end]
+			}
+		}
+	}
+	return ids[:maxLen]
+}
+
+func coplayMemberIdentityKey(cm lcu.CoplayMember) string {
+	if pu := lcu.CleanPUUID(cm.PUUID); pu != "" {
+		return "puuid:" + pu
+	}
+	if cm.NormName != "" {
+		return "name:" + cm.NormName
+	}
+	return ""
+}
+
+// isExemptLockstepRemake reports whether a standard (non-custom) 5-man multiplayer remake should
+// be exempted from the default "skip remakes in L4 ally frequency" rule.
+// Exemption requires ALL of:
+//  1. 4/4 exact teammate lockstep with an immediately adjacent non-remake standard game (within 30m), AND
+//  2. 0 enemy overlap with that adjacent game (completely fresh enemy lobby, never a high-ELO 7/10 requeue collision).
+func isExemptLockstepRemake(rec *lcu.MatchCoplayRecord, windowRecs []*lcu.MatchCoplayRecord) bool {
+	if rec == nil || !rec.IsRemake || rec.IsCustom || len(rec.CoPlayers) != 4 {
+		return false
+	}
+	allySet := make(map[string]bool, 4)
+	for _, cm := range rec.CoPlayers {
+		if k := coplayMemberIdentityKey(cm); k != "" {
+			allySet[k] = true
+		}
+	}
+	if len(allySet) != 4 {
+		return false
+	}
+	enemySet := make(map[string]bool, len(rec.EnemyCoPlayers))
+	for _, em := range rec.EnemyCoPlayers {
+		if k := coplayMemberIdentityKey(em); k != "" {
+			enemySet[k] = true
+		}
+	}
+
+	// Order non-custom games chronologically (oldest -> newest) so we inspect immediate neighbors.
+	ordered := make([]*lcu.MatchCoplayRecord, 0, len(windowRecs))
+	for _, r := range windowRecs {
+		if r == nil || r.IsCustom || (r.IsRemake && r.HumanCount < 2) {
+			continue
+		}
+		ordered = append(ordered, r)
+	}
+	hasTimestamps := rec.CreatedAtMs > 0
+	if hasTimestamps {
+		sort.SliceStable(ordered, func(i, j int) bool {
+			if ordered[i].CreatedAtMs != ordered[j].CreatedAtMs {
+				return ordered[i].CreatedAtMs < ordered[j].CreatedAtMs
+			}
+			return ordered[i].GameID < ordered[j].GameID
+		})
+	}
+	recIdx := -1
+	for i, r := range ordered {
+		if r.GameID == rec.GameID {
+			recIdx = i
+			break
+		}
+	}
+	if recIdx < 0 {
+		return false
+	}
+
+	// Find immediate preceding and following non-remake standard games
+	var neighbors []*lcu.MatchCoplayRecord
+	for i := recIdx - 1; i >= 0; i-- {
+		if !ordered[i].IsRemake {
+			neighbors = append(neighbors, ordered[i])
+			break
+		}
+	}
+	for i := recIdx + 1; i < len(ordered); i++ {
+		if !ordered[i].IsRemake {
+			neighbors = append(neighbors, ordered[i])
+			break
+		}
+	}
+
+	const maxLockstepGapMs = int64(30 * 60 * 1000)
+	for _, adj := range neighbors {
+		if adj == nil || adj.IsRemake || adj.IsCustom || len(adj.CoPlayers) != 4 {
+			continue
+		}
+		if rec.CreatedAtMs > 0 && adj.CreatedAtMs > 0 {
+			var gapMs int64
+			if adj.CreatedAtMs >= rec.CreatedAtMs {
+				recDur := rec.DurationSec
+				if recDur <= 0 {
+					recDur = 240
+				}
+				gapMs = adj.CreatedAtMs - (rec.CreatedAtMs + int64(recDur)*1000)
+			} else {
+				adjDur := adj.DurationSec
+				if adjDur <= 0 {
+					adjDur = 900
+				}
+				gapMs = rec.CreatedAtMs - (adj.CreatedAtMs + int64(adjDur)*1000)
+			}
+			if gapMs < 0 {
+				gapMs = 0
+			}
+			if gapMs > maxLockstepGapMs {
+				continue
+			}
+		}
+
+		adjAllies := make(map[string]bool, 4)
+		for _, cm := range adj.CoPlayers {
+			if k := coplayMemberIdentityKey(cm); k != "" {
+				adjAllies[k] = true
+			}
+		}
+		if len(adjAllies) != 4 {
+			continue
+		}
+		allMatch := true
+		for k := range allySet {
+			if !adjAllies[k] {
+				allMatch = false
+				break
+			}
+		}
+		if !allMatch {
+			continue
+		}
+
+		// Require 0 enemy overlap (prevents 7/10 high-ELO remake instant-requeue collision)
+		enemyOverlap := false
+		for _, em := range adj.EnemyCoPlayers {
+			if k := coplayMemberIdentityKey(em); k != "" && enemySet[k] {
+				enemyOverlap = true
+				break
+			}
+		}
+		if !enemyOverlap {
+			for k := range adjAllies {
+				if enemySet[k] {
+					enemyOverlap = true
+					break
+				}
+			}
+		}
+		if !enemyOverlap {
+			return true
+		}
+	}
+	return false
+}
+
 // evaluateMatchCrew runs the four-level (L1 -> L2 -> L3 -> L4) crew identification algorithm.
 func (e *Engine) evaluateMatchCrew(
 	ctx context.Context,
@@ -651,16 +935,39 @@ func (e *Engine) evaluateMatchCrew(
 	players []cloud.MatchIngestPlayer,
 	isLivePostGame bool,
 ) CrewEvaluation {
+	return e.evaluateMatchCrewWithRemake(ctx, client, gameID, createdAtMs, isCustom, false, players, isLivePostGame)
+}
+
+func (e *Engine) evaluateMatchCrewWithRemake(
+	ctx context.Context,
+	client *lcu.Client,
+	gameID string,
+	createdAtMs int64,
+	isCustom bool,
+	isRemake bool,
+	players []cloud.MatchIngestPlayer,
+	isLivePostGame bool,
+) CrewEvaluation {
 	e.mu.RLock()
 	localPUUID := lcu.CleanPUUID(e.localPUUID)
-	localName := normCrewName(e.localGameName)
+	localRawName := strings.TrimSpace(e.localGameName)
+	localName := normCrewName(localRawName)
+	localTagLine := strings.TrimSpace(e.localTagLine)
 	e.mu.RUnlock()
 
 	isSelf := func(puuid, name string) bool {
-		if localPUUID != "" && lcu.CleanPUUID(puuid) == localPUUID {
-			return true
+		cp := lcu.CleanPUUID(puuid)
+		// When BOTH sides carry non-empty PUUIDs, strictly compare PUUID so a duplicate-name
+		// stranger (e.g. 眼泪成诗#96365 vs 眼泪成诗#45213) is NEVER mistaken for self.
+		if localPUUID != "" && cp != "" {
+			return cp == localPUUID
 		}
 		if localName != "" && normCrewName(name) == localName {
+			if localTagLine != "" {
+				if tag := extractCrewTagLine(name); tag != "" && !strings.EqualFold(tag, localTagLine) {
+					return false
+				}
+			}
 			return true
 		}
 		return false
@@ -893,15 +1200,21 @@ func (e *Engine) evaluateMatchCrew(
 		minTs int64
 		maxTs int64
 	}
-	coplayStats := make(map[string]*coplayAgg)
-	recordCoplayHit := func(key, gid string, ts int64) {
+	coplayByPUUID := make(map[string]*coplayAgg)
+	coplayByNameOnly := make(map[string]*coplayAgg)
+	coplayByAnyName := make(map[string]*coplayAgg)
+	enemyByPUUID := make(map[string]map[string]bool)
+	enemyByNameOnly := make(map[string]map[string]bool)
+	enemyByAnyName := make(map[string]map[string]bool)
+
+	recordAggHit := func(m map[string]*coplayAgg, key, gid string, ts int64) {
 		if key == "" || gid == "" {
 			return
 		}
-		agg, ok := coplayStats[key]
+		agg, ok := m[key]
 		if !ok {
 			agg = &coplayAgg{games: make(map[string]bool)}
-			coplayStats[key] = agg
+			m[key] = agg
 		}
 		agg.games[gid] = true
 		if ts > 0 {
@@ -912,6 +1225,15 @@ func (e *Engine) evaluateMatchCrew(
 				agg.maxTs = ts
 			}
 		}
+	}
+	recordEnemyHit := func(m map[string]map[string]bool, key, gid string) {
+		if key == "" || gid == "" {
+			return
+		}
+		if m[key] == nil {
+			m[key] = make(map[string]bool)
+		}
+		m[key][gid] = true
 	}
 
 	e.crew.mu.Lock()
@@ -924,40 +1246,69 @@ func (e *Engine) evaluateMatchCrew(
 	for k, v := range e.crew.friendsByNormName {
 		friendsByNorm[k] = v
 	}
-	// Gather up to 20 recent cached coplay records
 	windowIDs := e.crew.recentGameOrder
 	if len(windowIDs) == 0 {
 		windowIDs = e.crew.coplayCacheOrd
 	}
+	selectedIDs := selectCoplayWindow(windowIDs, gameID, 20)
+	windowRecs := make([]*lcu.MatchCoplayRecord, 0, len(selectedIDs))
 	seenTargetInWindow := false
-	for i, gid := range windowIDs {
-		if i >= 20 {
-			break
-		}
+	for _, gid := range selectedIDs {
 		if gid == gameID && gameID != "" {
 			seenTargetInWindow = true
 		}
-		rec, ok := e.crew.coplayByGameID[gid]
-		if !ok || rec == nil || (rec.IsRemake && rec.HumanCount < 2) {
-			continue
-		}
-		for _, cm := range rec.CoPlayers {
-			if cm.PUUID != "" {
-				recordCoplayHit("puuid:"+cm.PUUID, rec.GameID, rec.CreatedAtMs)
-			}
-			if cm.NormName != "" {
-				recordCoplayHit("name:"+cm.NormName, rec.GameID, rec.CreatedAtMs)
+		if rec, ok := e.crew.coplayByGameID[gid]; ok && rec != nil {
+			windowRecs = append(windowRecs, rec)
+			if gid == gameID && rec.IsRemake {
+				isRemake = true
 			}
 		}
 	}
 	e.crew.mu.Unlock()
 
-	// Include target match itself in the 20-game co-play counts if not yet cached in recentGameOrder
+	for _, rec := range windowRecs {
+		if rec.IsRemake && rec.HumanCount < 2 {
+			continue
+		}
+		// Standard non-custom opponents provide negative same-pool collision evidence (including standard remakes).
+		if !rec.IsCustom {
+			for _, em := range rec.EnemyCoPlayers {
+				epu := lcu.CleanPUUID(em.PUUID)
+				if epu != "" {
+					recordEnemyHit(enemyByPUUID, epu, rec.GameID)
+				} else if em.NormName != "" {
+					recordEnemyHit(enemyByNameOnly, em.NormName, rec.GameID)
+				}
+				if em.NormName != "" {
+					recordEnemyHit(enemyByAnyName, em.NormName, rec.GameID)
+				}
+			}
+		}
+		// Align L4 remake accounting with live path: skip remakes by default; exempt ONLY 4/4 lockstep
+		// 5-man remakes with 0 enemy overlap against an immediately adjacent real game.
+		if rec.IsRemake && !isExemptLockstepRemake(rec, windowRecs) {
+			continue
+		}
+		for _, cm := range rec.CoPlayers {
+			cpu := lcu.CleanPUUID(cm.PUUID)
+			if cpu != "" {
+				recordAggHit(coplayByPUUID, cpu, rec.GameID, rec.CreatedAtMs)
+			} else if cm.NormName != "" {
+				recordAggHit(coplayByNameOnly, cm.NormName, rec.GameID, rec.CreatedAtMs)
+			}
+			if cm.NormName != "" {
+				recordAggHit(coplayByAnyName, cm.NormName, rec.GameID, rec.CreatedAtMs)
+			}
+		}
+	}
+
+	// Include target match itself in the 20-game co-play counts if not yet cached in window
+	// (non-exempt remakes never self-inflate L4 ally counts).
 	targetGID := gameID
 	if targetGID == "" {
 		targetGID = "__current_match__"
 	}
-	if !seenTargetInWindow {
+	if !seenTargetInWindow && !isRemake {
 		targetTs := createdAtMs
 		if targetTs <= 0 && isLivePostGame {
 			targetTs = time.Now().UnixMilli()
@@ -966,26 +1317,81 @@ func (e *Engine) evaluateMatchCrew(
 			if isSelf(p.PUUID, p.SummonerName) {
 				continue
 			}
-			if pu := lcu.CleanPUUID(p.PUUID); pu != "" {
-				recordCoplayHit("puuid:"+pu, targetGID, targetTs)
+			pu := lcu.CleanPUUID(p.PUUID)
+			nk := normCrewName(p.SummonerName)
+			if pu != "" {
+				recordAggHit(coplayByPUUID, pu, targetGID, targetTs)
+			} else if nk != "" {
+				recordAggHit(coplayByNameOnly, nk, targetGID, targetTs)
 			}
-			if nk := normCrewName(p.SummonerName); nk != "" {
-				recordCoplayHit("name:"+nk, targetGID, targetTs)
+			if nk != "" {
+				recordAggHit(coplayByAnyName, nk, targetGID, targetTs)
 			}
 		}
 	}
 
+	mergeAggs := func(a, b *coplayAgg) *coplayAgg {
+		if a == nil {
+			return b
+		}
+		if b == nil {
+			return a
+		}
+		merged := &coplayAgg{
+			games: make(map[string]bool, len(a.games)+len(b.games)),
+			minTs: a.minTs,
+			maxTs: a.maxTs,
+		}
+		for gid := range a.games {
+			merged.games[gid] = true
+		}
+		for gid := range b.games {
+			merged.games[gid] = true
+		}
+		if b.minTs > 0 && (merged.minTs == 0 || b.minTs < merged.minTs) {
+			merged.minTs = b.minTs
+		}
+		if b.maxTs > merged.maxTs {
+			merged.maxTs = b.maxTs
+		}
+		return merged
+	}
 	lookupCoplayAgg := func(puuid, name string) *coplayAgg {
-		var agg *coplayAgg
-		if pu := lcu.CleanPUUID(puuid); pu != "" {
-			agg = coplayStats["puuid:"+pu]
+		pu := lcu.CleanPUUID(puuid)
+		nk := normCrewName(name)
+		if pu != "" {
+			return mergeAggs(coplayByPUUID[pu], coplayByNameOnly[nk])
 		}
-		if agg == nil {
-			if nk := normCrewName(name); nk != "" {
-				agg = coplayStats["name:"+nk]
+		if nk != "" {
+			return coplayByAnyName[nk]
+		}
+		return nil
+	}
+	lookupEnemyCount := func(puuid, name string) int {
+		pu := lcu.CleanPUUID(puuid)
+		nk := normCrewName(name)
+		if pu != "" {
+			a := enemyByPUUID[pu]
+			b := enemyByNameOnly[nk]
+			if len(b) == 0 {
+				return len(a)
 			}
+			if len(a) == 0 {
+				return len(b)
+			}
+			seen := make(map[string]bool, len(a)+len(b))
+			for g := range a {
+				seen[g] = true
+			}
+			for g := range b {
+				seen[g] = true
+			}
+			return len(seen)
 		}
-		return agg
+		if nk != "" {
+			return len(enemyByAnyName[nk])
+		}
+		return 0
 	}
 	aggCountAndSpan := func(agg *coplayAgg) (int, int64) {
 		if agg == nil {
@@ -1016,17 +1422,18 @@ func (e *Engine) evaluateMatchCrew(
 	const twoHoursMs = int64(2 * 60 * 60 * 1000)
 
 	type l4Cand struct {
-		pu  string
-		nk  string
-		dn  string
-		agg *coplayAgg
-		cnt int
-		spn int64
+		pu       string
+		nk       string
+		dn       string
+		agg      *coplayAgg
+		cnt      int
+		spn      int64
+		enemyCnt int
 	}
 	l4Candidates := make([]l4Cand, 0, len(players))
 
 	// First pass: resolve self, L3a (official friends), and L3b (local acquaintance book),
-	// keeping strictly non-friend/non-acquaintance players for L4 co-play & 3+ cluster analysis.
+	// keeping strictly non-friend/non-acquaintance players for L4 co-play & cluster analysis.
 	for _, p := range players {
 		pu := lcu.CleanPUUID(p.PUUID)
 		nk := normCrewName(p.SummonerName)
@@ -1050,7 +1457,9 @@ func (e *Engine) evaluateMatchCrew(
 		if !isFriendPUUID && nk != "" {
 			if fr, ok := friendsByNorm[nk]; ok {
 				if pu == "" || fr.PUUID == "" || fr.PUUID == pu {
-					isFriendName = true
+					if fr.TagLine == "" || extractCrewTagLine(p.SummonerName) == "" || strings.EqualFold(fr.TagLine, extractCrewTagLine(p.SummonerName)) {
+						isFriendName = true
+					}
 				}
 			}
 		}
@@ -1069,7 +1478,7 @@ func (e *Engine) evaluateMatchCrew(
 		}
 
 		// L3b: Local persistent acquaintance book (aliasMemory / factorMemory > 100 / knownCrew)
-		if isAcq, _ := e.damage.IsLocalAcquaintance(pu, dn); isAcq {
+		if isAcq, _ := e.damage.IsLocalAcquaintance(pu, p.SummonerName); isAcq {
 			acqCount++
 			if pu != "" {
 				crewPUUIDs[pu] = true
@@ -1085,43 +1494,66 @@ func (e *Engine) evaluateMatchCrew(
 
 		agg := lookupCoplayAgg(pu, p.SummonerName)
 		cnt, spanMs := aggCountAndSpan(agg)
+		enemyCnt := lookupEnemyCount(pu, p.SummonerName)
 		l4Candidates = append(l4Candidates, l4Cand{
-			pu:  pu,
-			nk:  nk,
-			dn:  dn,
-			agg: agg,
-			cnt: cnt,
-			spn: spanMs,
+			pu:       pu,
+			nk:       nk,
+			dn:       dn,
+			agg:      agg,
+			cnt:      cnt,
+			spn:      spanMs,
+			enemyCnt: enemyCnt,
 		})
 	}
 
-	// Second pass (L4): determine which non-friend candidates belong to a genuine 3+ cluster
-	// (at least 2 non-friend repeated teammates who also co-occurred together in a prior recent game).
-	priorGameRepeaters := make(map[string]int)
+	// Second pass (L4): strict lockstep cluster detection for pure cnt == 2 candidates.
+	// - NEVER triggers when the match already has a confirmed core teammate (L3 friend / acquaintance / cnt>=3 core),
+	//   preventing a 2-man or 3-man stranger premade filling the remaining team slots for 2 consecutive games
+	//   (e.g. 眼泪成诗#45213 + 一拍兩散 matching a 3-man stranger squad twice on 10-12) from hijacking/splitting the table.
+	// - NEVER counts candidates who also appeared as enemies in the window (enemyCnt > 0).
+	// - Requires >= 3 pure cnt == 2 teammates co-occurring in the same prior game (4+ person non-friend squad).
+	core3Count := 0
 	for _, c := range l4Candidates {
-		if c.cnt < 2 || c.agg == nil {
-			continue
+		if c.cnt >= 3 && c.enemyCnt < c.cnt {
+			core3Count++
 		}
-		for gid := range c.agg.games {
-			if gid != "" && gid != targetGID {
-				priorGameRepeaters[gid]++
+	}
+	hasConfirmedCore := (friendCount + acqCount + core3Count) > 0
+
+	pure2PriorGameCount := make(map[string]int)
+	if !hasConfirmedCore {
+		for _, c := range l4Candidates {
+			if c.cnt != 2 || c.enemyCnt > 0 || c.agg == nil {
+				continue
+			}
+			for gid := range c.agg.games {
+				if gid != "" && gid != targetGID {
+					pure2PriorGameCount[gid]++
+				}
 			}
 		}
 	}
 	inNonFriendCluster := func(c l4Cand) bool {
-		if c.cnt < 2 || c.agg == nil {
+		if hasConfirmedCore || c.cnt != 2 || c.enemyCnt > 0 || c.agg == nil {
 			return false
 		}
 		for gid := range c.agg.games {
-			if gid != "" && gid != targetGID && priorGameRepeaters[gid] >= 2 {
+			if gid != "" && gid != targetGID && pure2PriorGameCount[gid] >= 3 {
 				return true
 			}
 		}
 		return false
 	}
 
+	maxSusSpan := int64(0)
+	hasPoolConflictSus := false
 	for _, c := range l4Candidates {
-		if c.cnt >= 3 || (c.cnt == 2 && (inNonFriendCluster(c) || c.spn > twoHoursMs)) {
+		// Confirmed:
+		// - >= 3 co-play games in 20-game window (unless enemyCnt >= cnt, i.e. high-ELO 50/50 pool regular)
+		// - cnt == 2 with enemyCnt == 0 inside a strict 4+ person pure lockstep cluster
+		// Note: cnt == 2 with span > 2h (even enemyCnt == 0, e.g. high-ELO afternoon+evening pool collision)
+		// is downgraded to Suspected instead of auto-Confirming fake 1-game tables.
+		if (c.cnt >= 3 && c.enemyCnt < c.cnt) || (c.cnt == 2 && c.enemyCnt == 0 && inNonFriendCluster(c)) {
 			coplayConfirmedCount++
 			if c.pu != "" {
 				crewPUUIDs[c.pu] = true
@@ -1134,8 +1566,13 @@ func (e *Engine) evaluateMatchCrew(
 			}
 			continue
 		}
-		if c.cnt == 2 {
-			// Single non-friend met 2 games in a row within <= 2h -> suspected crew (non-blocking confirm!)
+		if (c.cnt == 2 && c.enemyCnt == 0) || (c.cnt >= 3 && c.enemyCnt >= c.cnt) {
+			if c.cnt >= 3 && c.enemyCnt >= c.cnt {
+				hasPoolConflictSus = true
+			}
+			if c.spn > maxSusSpan {
+				maxSusSpan = c.spn
+			}
 			if c.dn != "" {
 				suspectedNames = append(suspectedNames, c.dn)
 			}
@@ -1171,15 +1608,25 @@ func (e *Engine) evaluateMatchCrew(
 	}
 
 	if len(suspectedRefs) >= 1 {
+		badge := "疑似车友 (同队2场)"
+		spanNote := "2 小时内"
+		if maxSusSpan > twoHoursMs {
+			spanNote = "跨时段"
+		}
+		reason := fmt.Sprintf("与非好友 %s 在近 20 局内同队 2 场（%s），请确认是否为车友", strings.Join(suspectedNames, "、"), spanNote)
+		if hasPoolConflictSus {
+			badge = "疑似同池撞车"
+			reason = fmt.Sprintf("与非好友 %s 同队与对位次数相近（疑似高分段同池撞车），请确认是否为车友", strings.Join(suspectedNames, "、"))
+		}
 		return CrewEvaluation{
 			Kind:           CrewVerdictSuspected,
 			Source:         "L4_suspected",
-			BadgeLabel:     "疑似车友 (连同2场)",
+			BadgeLabel:     badge,
 			BadgeKind:      "suspected",
 			CrewSize:       1 + len(suspectedRefs),
 			SuspectedNames: suspectedNames,
 			SuspectedRefs:  suspectedRefs,
-			Reason:         fmt.Sprintf("与非好友 %s 在近 20 局内连同 2 场（2 小时内），请确认是否为车友", strings.Join(suspectedNames, "、")),
+			Reason:         reason,
 		}
 	}
 
@@ -1193,15 +1640,20 @@ func (e *Engine) evaluateMatchCrew(
 	}
 }
 
-// shouldSuppressCloudLiveTelemetry implements Recommendation #3:
-// When bound to a shared friend cloud room while playing a pure solo match (and AutoRecordSolo is off),
-// pause pushing LiveTelemetry to the cloud webpage so we don't disturb friends' shared room (still shown on local HUD!).
+// shouldSuppressCloudLiveTelemetry implements the solo-queue cloud live-telemetry guard:
+// When bound to a shared friend cloud room while playing a pure solo match (or during cold-start
+// before crew evidence is available) with AutoRecordSolo off, pause pushing LiveTelemetry to the
+// cloud webpage so friends' shared room is never disturbed (still rendered on local Win32 HUD!).
 func (e *Engine) shouldSuppressCloudLiveTelemetry(players []cloud.LiveTelemetryPlayer) (bool, string) {
 	e.mu.RLock()
 	autoSolo := e.cfg.AutoRecordSolo
+	roomCode := e.cfg.RoomCode
 	localPUUID := lcu.CleanPUUID(e.localPUUID)
-	localName := normCrewName(e.localGameName)
+	localRawName := strings.TrimSpace(e.localGameName)
+	localName := normCrewName(localRawName)
+	localTagLine := strings.TrimSpace(e.localTagLine)
 	lcuConn := e.lcuStatus == lcu.StatusConnected
+	floors := e.floors
 	e.mu.RUnlock()
 
 	if autoSolo {
@@ -1216,35 +1668,104 @@ func (e *Engine) shouldSuppressCloudLiveTelemetry(players []cloud.LiveTelemetryP
 	e.crew.mu.Lock()
 	handoff := cloneLobbyHandoff(e.crew.activeMatchLobby)
 	sessParty := e.crew.activeSessionParty
-	friendsByPUUID := e.crew.friendsByPUUID
-	friendsByNorm := e.crew.friendsByNormName
+	friendsByPUUID := make(map[string]lcu.FriendInfo, len(e.crew.friendsByPUUID))
+	for k, v := range e.crew.friendsByPUUID {
+		friendsByPUUID[k] = v
+	}
+	friendsByFullID := make(map[string]lcu.FriendInfo, len(e.crew.friendsByFullID))
+	for k, v := range e.crew.friendsByFullID {
+		friendsByFullID[k] = v
+	}
+	friendsByNormList := make(map[string][]lcu.FriendInfo, len(e.crew.friendsByNormList))
+	for k, list := range e.crew.friendsByNormList {
+		friendsByNormList[k] = append([]lcu.FriendInfo(nil), list...)
+	}
+	// Back-compat for unit tests that directly populate friendsByNormName without friendsByNormList
+	for k, fr := range e.crew.friendsByNormName {
+		if len(friendsByNormList[k]) == 0 {
+			friendsByNormList[k] = []lcu.FriendInfo{fr}
+		}
+		if fid := fullCrewIDKey(fr.GameName, fr.TagLine); fid != "" {
+			if _, exists := friendsByFullID[fid]; !exists {
+				friendsByFullID[fid] = fr
+			}
+		}
+	}
 	hasFriends := !e.crew.friendsFetchedAt.IsZero()
 	windowIDs := e.crew.recentGameOrder
 	if len(windowIDs) == 0 {
 		windowIDs = e.crew.coplayCacheOrd
 	}
-	coplayByName := make(map[string]int)
+	selectedIDs := selectCoplayWindow(windowIDs, curActiveGID, 20)
 	coplayByPUUID := make(map[string]int)
+	coplayByFullID := make(map[string]int)
+	// Per-normName count is tracked as the MAX count of any SINGLE PUUID (never summed across distinct PUUIDs!)
+	coplayPerNormPUUID := make(map[string]map[string]int)
 	coplayWindowCount := 0
-	for i, gid := range windowIDs {
-		if i >= 20 {
-			break
-		}
+	for _, gid := range selectedIDs {
 		rec := e.crew.coplayByGameID[gid]
-		if rec == nil {
+		if rec == nil || rec.IsRemake {
 			continue
 		}
 		coplayWindowCount++
 		for _, cm := range rec.CoPlayers {
-			if cm.PUUID != "" {
-				coplayByPUUID[cm.PUUID]++
+			cpu := lcu.CleanPUUID(cm.PUUID)
+			if cpu != "" {
+				coplayByPUUID[cpu]++
+			}
+			if fid := fullCrewIDKey(cm.DisplayName, cm.TagLine); fid != "" {
+				coplayByFullID[fid]++
 			}
 			if cm.NormName != "" {
-				coplayByName[cm.NormName]++
+				idKey := cpu
+				if idKey == "" {
+					idKey = "puuidless:" + cm.NormName
+				}
+				if coplayPerNormPUUID[cm.NormName] == nil {
+					coplayPerNormPUUID[cm.NormName] = make(map[string]int)
+				}
+				coplayPerNormPUUID[cm.NormName][idKey]++
 			}
 		}
 	}
 	e.crew.mu.Unlock()
+
+	coplayMaxSingleByNorm := func(nk string) int {
+		best := 0
+		for _, cnt := range coplayPerNormPUUID[nk] {
+			if cnt > best {
+				best = cnt
+			}
+		}
+		return best
+	}
+
+	isSelfLiveName := func(raw string) bool {
+		nk := normCrewName(raw)
+		if nk == "" || localName == "" || nk != localName {
+			return false
+		}
+		if localTagLine != "" {
+			if tag := extractCrewTagLine(raw); tag != "" && !strings.EqualFold(tag, localTagLine) {
+				return false
+			}
+		}
+		return true
+	}
+
+	isSelfTab0Player := func(p damage.Player) bool {
+		ppu := lcu.CleanPUUID(p.PUUID)
+		if localPUUID != "" && ppu != "" {
+			return ppu == localPUUID
+		}
+		if localName != "" && ((p.GameName != "" && normCrewName(p.GameName) == localName) || normCrewName(p.Name) == localName) {
+			if localTagLine != "" && p.TagLine != "" && !strings.EqualFold(p.TagLine, localTagLine) {
+				return false
+			}
+			return true
+		}
+		return false
+	}
 
 	// Drop stale L1 handoff if expired (>90m) or bound to a different game than the current active match
 	if handoff != nil {
@@ -1264,59 +1785,211 @@ func (e *Engine) shouldSuppressCloudLiveTelemetry(players []cloud.LiveTelemetryP
 		}
 	}
 
-	// If Tab 0 has a real >=2 player roster (either LCU multiplayer lobby or manual friends), allow push
+	// Tab 0 >=2 active roster allows cloud push ONLY if at least 1 non-self, non-excluded Tab 0
+	// teammate accurately overlaps with the current match's floors or LiveClient teammates!
+	var activeTab0Teammates []damage.Player
 	activeTab0 := 0
 	for _, p := range ds.Players {
-		if !p.Excluded {
-			activeTab0++
+		if p.Excluded {
+			continue
+		}
+		activeTab0++
+		if !isSelfTab0Player(p) {
+			activeTab0Teammates = append(activeTab0Teammates, p)
 		}
 	}
-	if !ds.Placeholder && activeTab0 >= 2 {
+	if !ds.Placeholder && activeTab0 >= 2 && len(activeTab0Teammates) > 0 {
+		// Check floors PUUIDs / full Riot IDs / names against non-self Tab 0 players first
+		if floors != nil {
+			for _, fe := range floors.Entries {
+				fpu := lcu.CleanPUUID(fe.PUUID)
+				if localPUUID != "" && fpu != "" && fpu == localPUUID {
+					continue
+				}
+				fFull := fullCrewIDKey(fe.SummonerName, fe.TagLine)
+				fNorm := normCrewName(fe.SummonerName)
+				for _, tp := range activeTab0Teammates {
+					tpu := lcu.CleanPUUID(tp.PUUID)
+					if fpu != "" && tpu != "" {
+						if fpu == tpu {
+							return false, ""
+						}
+						continue
+					}
+					if fFull != "" && tp.TagLine != "" {
+						if fullCrewIDKey(tp.GameName, tp.TagLine) == fFull || fullCrewIDKey(tp.Name, tp.TagLine) == fFull {
+							return false, ""
+						}
+						continue
+					}
+					if fNorm != "" && ((tp.GameName != "" && normCrewName(tp.GameName) == fNorm) || normCrewName(tp.Name) == fNorm) {
+						return false, ""
+					}
+				}
+			}
+		}
+		// Check LiveClient players against non-self Tab 0 players (full Riot ID strict when both sides carry tagLine)
+		for _, lp := range players {
+			if isSelfLiveName(lp.SummonerName) {
+				continue
+			}
+			lpFull := fullCrewIDKey(lp.SummonerName, "")
+			lpNorm := normCrewName(lp.SummonerName)
+			lpTag := extractCrewTagLine(lp.SummonerName)
+			for _, tp := range activeTab0Teammates {
+				if lpFull != "" && tp.TagLine != "" {
+					if fullCrewIDKey(tp.GameName, tp.TagLine) == lpFull || fullCrewIDKey(tp.Name, tp.TagLine) == lpFull {
+						return false, ""
+					}
+					continue
+				}
+				if lpTag != "" && tp.TagLine != "" && !strings.EqualFold(lpTag, tp.TagLine) {
+					continue
+				}
+				if lpNorm != "" && ((tp.GameName != "" && normCrewName(tp.GameName) == lpNorm) || normCrewName(tp.Name) == lpNorm) {
+					return false, ""
+				}
+			}
+		}
+	}
+
+	// L2 session party proof
+	if sessParty != nil && sessParty.HasPartyData && (len(sessParty.SamePartyPUUIDs) >= 2 || len(sessParty.SamePartyNames) >= 2) {
 		return false, ""
 	}
 
-	// Mid-game launch fallback (no L1 handoff, Tab 0 has <2 real players): check L2 / L3 / L4 overlap on live teammates
-	if lcuConn && localPUUID != "" && len(players) >= 2 && (hasFriends || coplayWindowCount > 0 || (sessParty != nil && sessParty.HasPartyData)) {
-		if sessParty != nil && sessParty.HasPartyData && (len(sessParty.SamePartyPUUIDs) >= 2 || len(sessParty.SamePartyNames) >= 2) {
-			return false, ""
+	// L3 / L4 check: inspect floors.Entries exact PUUID FIRST (highest fidelity against duplicate names!)
+	floorPUUIDByFull := make(map[string]string)
+	floorPUUIDByChamp := make(map[string]string)
+	floorPUUIDByFloor := make(map[int]string)
+	floorPUUIDByNorm := make(map[string]string)
+	floorNormCounts := make(map[string]int)
+	if floors != nil {
+		for _, fe := range floors.Entries {
+			if nk := normCrewName(fe.SummonerName); nk != "" {
+				floorNormCounts[nk]++
+			}
 		}
-		for _, lp := range players {
-			nk := normCrewName(lp.SummonerName)
-			if nk == "" || (localName != "" && nk == localName) {
+		for _, fe := range floors.Entries {
+			pu := lcu.CleanPUUID(fe.PUUID)
+			if pu == "" {
 				continue
 			}
-			if _, ok := friendsByNorm[nk]; ok {
+			if fe.Floor > 0 {
+				floorPUUIDByFloor[fe.Floor] = pu
+			}
+			if fid := fullCrewIDKey(fe.SummonerName, fe.TagLine); fid != "" {
+				floorPUUIDByFull[fid] = pu
+			}
+			if ck := strings.ToLower(strings.TrimSpace(fe.ChampionName)); ck != "" {
+				floorPUUIDByChamp[ck] = pu
+			}
+			if nk := normCrewName(fe.SummonerName); nk != "" && floorNormCounts[nk] == 1 {
+				floorPUUIDByNorm[nk] = pu
+			}
+			if localPUUID != "" && pu == localPUUID {
+				continue
+			}
+			if _, ok := friendsByPUUID[pu]; ok {
 				return false, ""
 			}
-			if coplayByName[nk] >= 2 {
+			if coplayByPUUID[pu] >= 2 {
 				return false, ""
 			}
-			if ok, _ := e.damage.IsLocalAcquaintance("", displayShortName(lp.SummonerName)); ok {
+			fullDisplay := fe.SummonerName
+			if fe.TagLine != "" && fullDisplay != "" && !strings.Contains(fullDisplay, "#") {
+				fullDisplay = fullDisplay + "#" + fe.TagLine
+			}
+			if ok, _ := e.damage.IsLocalAcquaintance(pu, fullDisplay); ok {
 				return false, ""
 			}
 		}
-		// Check floors PUUIDs against friends/acquaintances/L4 regulars
-		e.mu.RLock()
-		floors := e.floors
-		e.mu.RUnlock()
-		if floors != nil {
-			for _, fe := range floors.Entries {
-				pu := lcu.CleanPUUID(fe.PUUID)
-				if pu == "" || pu == localPUUID {
-					continue
-				}
-				if _, ok := friendsByPUUID[pu]; ok {
-					return false, ""
-				}
-				if coplayByPUUID[pu] >= 2 {
-					return false, ""
-				}
-				if ok, _ := e.damage.IsLocalAcquaintance(pu, fe.SummonerName); ok {
-					return false, ""
-				}
+	}
+
+	// LiveClient teammates check (full gameName#tagLine priority; skip bare-name fallback if floors already resolved an exact PUUID!)
+	matchFriendByLiveName := func(raw string) bool {
+		fid := fullCrewIDKey(raw, "")
+		if fid != "" {
+			if _, ok := friendsByFullID[fid]; ok {
+				return true
 			}
 		}
+		nk := normCrewName(raw)
+		if nk == "" {
+			return false
+		}
+		lpTag := extractCrewTagLine(raw)
+		for _, fr := range friendsByNormList[nk] {
+			if lpTag != "" && fr.TagLine != "" && !strings.EqualFold(lpTag, fr.TagLine) {
+				continue
+			}
+			return true
+		}
+		return false
+	}
+
+	if hasFriends || coplayWindowCount > 0 {
+		for _, lp := range players {
+			if isSelfLiveName(lp.SummonerName) {
+				continue
+			}
+			// If this LiveClient player already resolved to a known FloorEntry PUUID, step above was authoritative!
+			resolvedFloorPU := ""
+			if fid := fullCrewIDKey(lp.SummonerName, ""); fid != "" {
+				resolvedFloorPU = floorPUUIDByFull[fid]
+			}
+			if resolvedFloorPU == "" && lp.Floor > 0 {
+				resolvedFloorPU = floorPUUIDByFloor[lp.Floor]
+			}
+			if resolvedFloorPU == "" && lp.ChampionName != "" {
+				resolvedFloorPU = floorPUUIDByChamp[strings.ToLower(strings.TrimSpace(lp.ChampionName))]
+			}
+			if resolvedFloorPU == "" {
+				if nk := normCrewName(lp.SummonerName); nk != "" {
+					resolvedFloorPU = floorPUUIDByNorm[nk]
+				}
+			}
+			if resolvedFloorPU != "" {
+				continue
+			}
+
+			if matchFriendByLiveName(lp.SummonerName) {
+				return false, ""
+			}
+			if fid := fullCrewIDKey(lp.SummonerName, ""); fid != "" {
+				if coplayByFullID[fid] >= 2 {
+					return false, ""
+				}
+				// Only fall back to single-PUUID normName count if we have NO tagLine-indexed entries for this name
+				nk := normCrewName(lp.SummonerName)
+				hasOtherTagForName := false
+				for k := range coplayByFullID {
+					if strings.HasPrefix(k, nk+"#") && k != fid {
+						hasOtherTagForName = true
+						break
+					}
+				}
+				if !hasOtherTagForName && coplayMaxSingleByNorm(nk) >= 2 {
+					return false, ""
+				}
+			} else if nk := normCrewName(lp.SummonerName); nk != "" && coplayMaxSingleByNorm(nk) >= 2 {
+				return false, ""
+			}
+			if ok, _ := e.damage.IsLocalAcquaintance("", lp.SummonerName); ok {
+				return false, ""
+			}
+		}
+	}
+
+	if lcuConn && localPUUID != "" && (hasFriends || coplayWindowCount > 0 || (sessParty != nil && sessParty.HasPartyData)) {
 		return true, "单排路人局：仅本机 HUD 显示，已暂停推送云端房间"
+	}
+
+	// Cold-start Fail-Closed when bound to a shared cloud room with AutoRecordSolo=false:
+	// hold cloud push until LCU / friends / co-play / Tab 0 overlap confirms a crew match
+	// (prevents leaking the first frame of a solo match into friends' shared room!).
+	if protocol.IsValidRoomCode(roomCode) {
+		return true, "正在识别车队：暂仅本机 HUD 显示，确认车队后自动同步云端"
 	}
 
 	return false, ""

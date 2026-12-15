@@ -204,6 +204,9 @@ func clusterRecentMatchesIntoTables(
 		sharedAnchor, jacAnchor := jaccard(curTB.anchorKeys, currKeys)
 		prevSus := prev.Eval.Kind == CrewVerdictSuspected
 		currSus := curr.Eval.Kind == CrewVerdictSuspected
+		departedPrev := len(prevKeys) - sharedPrev
+		// Pure short-gap roster expansion (e.g. 2p -> 4p/5p within 30m with 0 departures) stays in one table.
+		isPureExpansion := !gapUnknown && gapMs < 30*60*1000 && departedPrev == 0 && sharedPrev >= 1 && len(currKeys) > len(prevKeys)
 
 		splitReason := ""
 		switch {
@@ -216,8 +219,6 @@ func clusterRecentMatchesIntoTables(
 			if !gapUnknown && gapMs >= 30*60*1000 {
 				splitReason = fmt.Sprintf("距上一桌间隔 %s · %s", formatTableGap(gapMs), splitReason)
 			}
-		case prevSus != currSus:
-			splitReason = "车队确认级别不同（已确认车队 ↔ 疑似车友）"
 		case !gapUnknown && gapMs >= tableSplitHardGapMs:
 			if jacPrev < 1.0 {
 				changedDesc := describeRosterDelta(prevKeys, currKeys, sharedPrev)
@@ -231,13 +232,15 @@ func clusterRecentMatchesIntoTables(
 			} else {
 				splitReason = "同玩队友完全更换（0 人重合），已换桌开黑"
 			}
+		case prevSus != currSus:
+			splitReason = "车队确认级别不同（已确认车队 ↔ 疑似车友）"
 		case !gapUnknown && gapMs >= tableSplitSoftGapMs && jacPrev < 1.0:
 			splitReason = fmt.Sprintf("距上一桌间隔 %s · %s", formatTableGap(gapMs), describeRosterDelta(prevKeys, currKeys, sharedPrev))
 		case !gapUnknown && damage.GameNightDate(time.UnixMilli(prevEndMs)) != damage.GameNightDate(time.UnixMilli(curr.CreatedAtMs)) && gapMs >= tableSplitSoftGapMs:
 			splitReason = fmt.Sprintf("跨游戏日重开新桌（间隔 %s）", formatTableGap(gapMs))
-		case jacPrev < tableMinPrevJaccard:
+		case jacPrev < tableMinPrevJaccard && !isPureExpansion:
 			splitReason = fmt.Sprintf("%s（队友重合度 %d%% < 45%%）", describeRosterDelta(prevKeys, currKeys, sharedPrev), int(jacPrev*100+0.5))
-		case jacAnchor < tableMinAnchorJaccard && sharedAnchor < minAnchorSharedRequired(len(curTB.anchorKeys)):
+		case jacAnchor < tableMinAnchorJaccard && sharedAnchor < minAnchorSharedRequired(len(curTB.anchorKeys)) && !isPureExpansion:
 			splitReason = fmt.Sprintf("连续换人已偏离初始阵容（与开桌阵容仅 %d 人重合）", sharedAnchor)
 		}
 
@@ -263,6 +266,11 @@ func clusterRecentMatchesIntoTables(
 
 		// Merge into current table
 		curTB.games = append(curTB.games, curr)
+		if isPureExpansion {
+			// Monotonic superset expansion (0 departures, short gap): lock the expanded squad as the new anchor
+			// so a subsequent 1-sub change on the full squad won't be misjudged against the initial 2-man subset.
+			curTB.anchorKeys = currKeys
+		}
 		if !gapUnknown {
 			curTB.gapsMin = append(curTB.gapsMin, int((gapMs+30000)/60000))
 		}
@@ -285,6 +293,7 @@ func clusterRecentMatchesIntoTables(
 
 		validCount := 0
 		remakeCount := 0
+		validMemberFreq := make(map[string]int, len(tb.memberFreq))
 		peakCrew := 1
 		importedCnt := 0
 		archivedCnt := 0
@@ -302,6 +311,11 @@ func clusterRecentMatchesIntoTables(
 				remakeCount++
 			} else {
 				validCount++
+				for _, cm := range g.CrewMembers {
+					if cm.PersonKey != "" {
+						validMemberFreq[cm.PersonKey]++
+					}
+				}
 			}
 			if g.Eval.CrewSize > peakCrew {
 				peakCrew = g.Eval.CrewSize
@@ -443,8 +457,16 @@ func clusterRecentMatchesIntoTables(
 			}
 		}
 
-		evidence := buildTableEvidenceLabel(kind, hasLobby, hasFriend, hasAcq, len(tb.games), len(subCrew) == 0)
-		mergeNote := buildTableMergeNote(len(tb.games), tb.gapsMin, len(subCrew))
+		allFullAttendance := len(allMates) > 0 && validCount > 0
+		for _, m := range allMates {
+			if validMemberFreq[m.key] != validCount || m.cnt != totalG {
+				allFullAttendance = false
+				break
+			}
+		}
+
+		evidence := buildTableEvidenceLabel(kind, hasLobby, hasFriend, hasAcq, validCount, allFullAttendance)
+		mergeNote := buildTableMergeNote(kind, validCount, remakeCount, tb.gapsMin, allFullAttendance, len(subCrew))
 
 		tables = append(tables, RecentTableSummary{
 			ID:            tableID,
@@ -525,15 +547,18 @@ func formatTableGap(gapMs int64) string {
 	return fmt.Sprintf("%d 小时 %d 分", hours, m)
 }
 
-func buildTableEvidenceLabel(kind string, hasLobby, hasFriend, hasAcq bool, games int, zeroSubs bool) string {
+func buildTableEvidenceLabel(kind string, hasLobby, hasFriend, hasAcq bool, validGames int, allFullAttendance bool) string {
 	switch kind {
 	case "custom":
-		if games >= 2 && zeroSubs {
-			return fmt.Sprintf("自定义内战 · %d 局全员重合", games)
+		if validGames >= 2 && allFullAttendance {
+			return fmt.Sprintf("自定义内战 · %d 局全员重合", validGames)
 		}
 		return "自定义内战房间"
 	case "suspected":
-		return "非好友连同 2 场（待确认）"
+		if validGames >= 2 {
+			return fmt.Sprintf("非好友连同 %d 场（待确认）", validGames)
+		}
+		return "疑似车友（单局偶遇 · 待确认）"
 	default:
 		parts := make([]string, 0, 2)
 		if hasLobby {
@@ -543,17 +568,20 @@ func buildTableEvidenceLabel(kind string, hasLobby, hasFriend, hasAcq bool, game
 		} else if hasAcq {
 			parts = append(parts, "熟人簿")
 		} else {
-			parts = append(parts, "近 20 局共现识别")
+			parts = append(parts, "近期共现识别")
 		}
-		if games >= 2 && zeroSubs {
-			parts = append(parts, fmt.Sprintf("%d 局零换人", games))
+		if validGames >= 2 && allFullAttendance {
+			parts = append(parts, fmt.Sprintf("%d 局零换人", validGames))
 		}
 		return strings.Join(parts, " · ")
 	}
 }
 
-func buildTableMergeNote(games int, gapsMin []int, subCount int) string {
-	if games <= 1 {
+func buildTableMergeNote(kind string, validGames, remakeGames int, gapsMin []int, allFullAttendance bool, subCount int) string {
+	if validGames <= 1 && remakeGames == 0 {
+		if kind == "suspected" {
+			return "单局疑似车友（待确认）"
+		}
 		return "单局开黑"
 	}
 	minGap, maxGap := 0, 0
@@ -573,14 +601,22 @@ func buildTableMergeNote(games int, gapsMin []int, subCount int) string {
 			gapTxt = fmt.Sprintf("局间间隔 %d–%d 分钟", minGap, maxGap)
 		}
 	}
+	gamesTxt := fmt.Sprintf("%d 局连排", validGames)
+	if remakeGames > 0 {
+		gamesTxt = fmt.Sprintf("有效 %d 局 + 重开 %d 局", validGames, remakeGames)
+	}
 	rosterTxt := "阵容 100% 相同"
-	if subCount > 0 {
-		rosterTxt = fmt.Sprintf("核心连排（含 %d 位中途替补）", subCount)
+	if !allFullAttendance {
+		if subCount > 0 {
+			rosterTxt = fmt.Sprintf("核心连排（含 %d 位中途替补）", subCount)
+		} else {
+			rosterTxt = "核心连排（中途增减员）"
+		}
 	}
 	if gapTxt != "" {
-		return fmt.Sprintf("%d 局连排 · %s · %s", games, rosterTxt, gapTxt)
+		return fmt.Sprintf("%s · %s · %s", gamesTxt, rosterTxt, gapTxt)
 	}
-	return fmt.Sprintf("%d 局连排 · %s", games, rosterTxt)
+	return fmt.Sprintf("%s · %s", gamesTxt, rosterTxt)
 }
 
 // ImportTable imports an entire detected table's games in chronological order (oldest -> newest).
@@ -641,8 +677,9 @@ func (e *Engine) ImportTable(ctx context.Context, gameIDs []string, archiveCurre
 		modeOverride = mode
 	}
 
-	// Ensure L3/L4 cache is warm before importing so crew-stranger stripping is accurate on every round.
-	e.warmCoplayCache(ctx, client, cleaned, 2500*time.Millisecond)
+	// Ensure L3/L4 cache is warm before importing so crew-stranger stripping is accurate on every round,
+	// WITHOUT overwriting recentGameOrder (so importing a 1–2 game table never collapses the full L4 window).
+	e.warmCoplayRecordsOnly(ctx, client, cleaned, 2500*time.Millisecond)
 
 	res := &ImportTableResult{}
 	existingNow := make(map[string]bool)

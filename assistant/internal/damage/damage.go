@@ -415,6 +415,7 @@ type Engine struct {
 	knownCrew              map[string]KnownCrewEntry // persistent local acquaintance book (multiplayer lobby / manual confirm / restored)
 	realStash              *realSessionStash         // preserves real tonight's session while previewing demo presets
 	lobbySig               string                    // who was in the client lobby the last time it was read (join / leave / team swap changes it)
+	lcuRosterUnconfirmed   bool                      // true when an LCU roster was loaded from disk and not yet freshly confirmed by live LCU
 	sessionDate             string                    // local YYYY-MM-DD when history was last recorded
 	lastRoundAt             string                    // HH:MM of last recorded round
 	overnightDismissedDate  string                    // YYYY-MM-DD when user chose "继续沿用"
@@ -463,6 +464,14 @@ func (e *Engine) Instance() string {
 func (e *Engine) nextIDLocked(prefix string) string {
 	e.seq++
 	return fmt.Sprintf("%s_%d_%d", prefix, time.Now().UnixNano(), e.seq)
+}
+
+// IsLCURosterUnconfirmed reports whether the current LCU roster came from disk on startup
+// and has not yet been confirmed by a live LCU lobby read in this process run.
+func (e *Engine) IsLCURosterUnconfirmed() bool {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.rosterSource == "lcu" && e.lcuRosterUnconfirmed
 }
 
 // Mode returns the currently active match mode (2+2+1, 2+2, solo, custom10).
@@ -638,14 +647,59 @@ func normName(name string) string {
 	return s
 }
 
-func playerKeys(p Player) []string {
-	keys := make([]string, 0, 5)
-	if p.PUUID != "" {
-		keys = append(keys, "puuid:"+p.PUUID)
+func extractTagLine(raw string) string {
+	s := strings.TrimSpace(raw)
+	idx := strings.Index(s, "#")
+	if idx <= 0 || idx+1 >= len(s) {
+		return ""
+	}
+	return strings.TrimSpace(s[idx+1:])
+}
+
+func puuidConflicts(a, b string) bool {
+	ca := lcu.CleanPUUID(a)
+	cb := lcu.CleanPUUID(b)
+	return ca != "" && cb != "" && ca != cb
+}
+
+func tagLineConflicts(rawName, otherTag string) bool {
+	t1 := extractTagLine(rawName)
+	t2 := strings.TrimSpace(otherTag)
+	return t1 != "" && t2 != "" && !strings.EqualFold(t1, t2)
+}
+
+func fullGameTagKey(baseName, tagLine string) string {
+	nk := normName(baseName)
+	tl := strings.TrimSpace(tagLine)
+	if tl == "" {
+		tl = extractTagLine(baseName)
+	}
+	if nk == "" || tl == "" {
+		return ""
+	}
+	return "gtag:" + nk + "#" + strings.ToLower(tl)
+}
+
+func playerStrongFactorKeys(p Player) []string {
+	keys := make([]string, 0, 4)
+	if pu := lcu.CleanPUUID(p.PUUID); pu != "" {
+		keys = append(keys, "puuid:"+pu)
 	}
 	if p.SummonerID > 0 {
 		keys = append(keys, fmt.Sprintf("sid:%d", p.SummonerID))
 	}
+	base := p.GameName
+	if base == "" {
+		base = p.Name
+	}
+	if gtk := fullGameTagKey(base, p.TagLine); gtk != "" {
+		keys = append(keys, gtk)
+	}
+	return keys
+}
+
+func playerWeakFactorKeys(p Player) []string {
+	keys := make([]string, 0, 2)
 	if p.GameName != "" {
 		if nk := normName(p.GameName); nk != "" {
 			keys = append(keys, "gname:"+nk)
@@ -657,18 +711,16 @@ func playerKeys(p Player) []string {
 	return keys
 }
 
-func playerAliasKeys(p Player) []string {
+func playerStrongAliasKeys(p Player) []string {
 	keys := make([]string, 0, 4)
-	if p.PUUID != "" {
-		keys = append(keys, "puuid:"+p.PUUID)
+	if pu := lcu.CleanPUUID(p.PUUID); pu != "" {
+		keys = append(keys, "puuid:"+pu)
 	}
 	if p.SummonerID > 0 {
 		keys = append(keys, fmt.Sprintf("sid:%d", p.SummonerID))
 	}
-	if p.GameName != "" {
-		if nk := normName(p.GameName); nk != "" {
-			keys = append(keys, "gname:"+nk)
-		}
+	if gtk := fullGameTagKey(p.GameName, p.TagLine); gtk != "" {
+		keys = append(keys, gtk)
 	}
 	if p.ID != "" {
 		keys = append(keys, "id:"+p.ID)
@@ -676,15 +728,85 @@ func playerAliasKeys(p Player) []string {
 	return keys
 }
 
+func playerWeakAliasKeys(p Player) []string {
+	keys := make([]string, 0, 1)
+	if p.GameName != "" {
+		if nk := normName(p.GameName); nk != "" {
+			keys = append(keys, "gname:"+nk)
+		}
+	}
+	return keys
+}
+
+// hasConflictingPUUIDForNameLocked reports whether any known player/acquaintance/history record
+// with normalized gameName/name == nk belongs to a DIFFERENT non-empty PUUID than cp.
+// Prevents a duplicate-name stranger (e.g. 眼泪成诗#96365) from inheriting memory written for 眼泪成诗#45213.
+func (e *Engine) hasConflictingPUUIDForNameLocked(cp, nk string) bool {
+	cp = lcu.CleanPUUID(cp)
+	if cp == "" || nk == "" {
+		return false
+	}
+	if entry, ok := e.knownCrew["gname:"+nk]; ok {
+		if epu := lcu.CleanPUUID(entry.PUUID); epu != "" && epu != cp {
+			return true
+		}
+	}
+	for _, entry := range e.knownCrew {
+		if epu := lcu.CleanPUUID(entry.PUUID); epu != "" && epu != cp && normName(entry.Name) == nk {
+			return true
+		}
+	}
+	for _, pl := range e.players {
+		if ppu := lcu.CleanPUUID(pl.PUUID); ppu != "" && ppu != cp {
+			if (pl.GameName != "" && normName(pl.GameName) == nk) || normName(pl.Name) == nk {
+				return true
+			}
+		}
+	}
+	for _, r := range e.history {
+		for _, sp := range roundPlayersOf(r) {
+			if spu := lcu.CleanPUUID(sp.PUUID); spu != "" && spu != cp {
+				if (sp.GameName != "" && normName(sp.GameName) == nk) || normName(sp.Name) == nk {
+					return true
+				}
+			}
+		}
+		for _, sp := range r.ExcludedPlayers {
+			if spu := lcu.CleanPUUID(sp.PUUID); spu != "" && spu != cp {
+				if (sp.GameName != "" && normName(sp.GameName) == nk) || normName(sp.Name) == nk {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 func (e *Engine) rememberFactorLocked(p Player) {
 	f := clampFactor(p.Factor)
-	for _, k := range playerKeys(p) {
+	for _, k := range playerStrongFactorKeys(p) {
 		e.factorMemory[k] = f
+	}
+	// Only write bare name keys for PUUID-less (manual) players so PUUID accounts never cross-contaminate duplicate names.
+	if lcu.CleanPUUID(p.PUUID) == "" {
+		for _, k := range playerWeakFactorKeys(p) {
+			e.factorMemory[k] = f
+		}
 	}
 }
 
 func (e *Engine) recallFactorLocked(p Player) Factor {
-	for _, k := range playerKeys(p) {
+	for _, k := range playerStrongFactorKeys(p) {
+		if f, ok := e.factorMemory[k]; ok {
+			return clampFactor(f)
+		}
+	}
+	cp := lcu.CleanPUUID(p.PUUID)
+	for _, k := range playerWeakFactorKeys(p) {
+		nk := strings.TrimPrefix(strings.TrimPrefix(k, "gname:"), "name:")
+		if cp != "" && e.hasConflictingPUUIDForNameLocked(cp, nk) {
+			continue
+		}
 		if f, ok := e.factorMemory[k]; ok {
 			return clampFactor(f)
 		}
@@ -694,17 +816,45 @@ func (e *Engine) recallFactorLocked(p Player) Factor {
 
 func (e *Engine) rememberAliasLocked(p Player) {
 	custom := strings.TrimSpace(p.CustomName)
-	for _, k := range playerAliasKeys(p) {
+	cp := lcu.CleanPUUID(p.PUUID)
+	for _, k := range playerStrongAliasKeys(p) {
 		if custom != "" {
 			e.aliasMemory[k] = custom
 		} else {
 			delete(e.aliasMemory, k)
 		}
 	}
+	if cp == "" {
+		for _, k := range playerWeakAliasKeys(p) {
+			if custom != "" {
+				e.aliasMemory[k] = custom
+			} else {
+				delete(e.aliasMemory, k)
+			}
+		}
+	} else if custom == "" {
+		// Clean up legacy bare gname entry if it is not owned by a conflicting PUUID
+		for _, k := range playerWeakAliasKeys(p) {
+			nk := strings.TrimPrefix(k, "gname:")
+			if !e.hasConflictingPUUIDForNameLocked(cp, nk) {
+				delete(e.aliasMemory, k)
+			}
+		}
+	}
 }
 
 func (e *Engine) recallAliasLocked(p Player) string {
-	for _, k := range playerAliasKeys(p) {
+	for _, k := range playerStrongAliasKeys(p) {
+		if alias, ok := e.aliasMemory[k]; ok && strings.TrimSpace(alias) != "" {
+			return strings.TrimSpace(alias)
+		}
+	}
+	cp := lcu.CleanPUUID(p.PUUID)
+	for _, k := range playerWeakAliasKeys(p) {
+		nk := strings.TrimPrefix(k, "gname:")
+		if cp != "" && e.hasConflictingPUUIDForNameLocked(cp, nk) {
+			continue
+		}
 		if alias, ok := e.aliasMemory[k]; ok && strings.TrimSpace(alias) != "" {
 			return strings.TrimSpace(alias)
 		}
@@ -713,17 +863,44 @@ func (e *Engine) recallAliasLocked(p Player) string {
 }
 
 func (e *Engine) rememberExcludedLocked(p Player) {
-	for _, k := range playerAliasKeys(p) {
+	cp := lcu.CleanPUUID(p.PUUID)
+	for _, k := range playerStrongAliasKeys(p) {
 		if p.Excluded {
 			e.excludedMemory[k] = true
 		} else {
 			delete(e.excludedMemory, k)
 		}
 	}
+	if cp == "" {
+		for _, k := range playerWeakAliasKeys(p) {
+			if p.Excluded {
+				e.excludedMemory[k] = true
+			} else {
+				delete(e.excludedMemory, k)
+			}
+		}
+	} else if !p.Excluded {
+		for _, k := range playerWeakAliasKeys(p) {
+			nk := strings.TrimPrefix(k, "gname:")
+			if !e.hasConflictingPUUIDForNameLocked(cp, nk) {
+				delete(e.excludedMemory, k)
+			}
+		}
+	}
 }
 
 func (e *Engine) recallExcludedLocked(p Player) bool {
-	for _, k := range playerAliasKeys(p) {
+	for _, k := range playerStrongAliasKeys(p) {
+		if ex, ok := e.excludedMemory[k]; ok && ex {
+			return true
+		}
+	}
+	cp := lcu.CleanPUUID(p.PUUID)
+	for _, k := range playerWeakAliasKeys(p) {
+		nk := strings.TrimPrefix(k, "gname:")
+		if cp != "" && e.hasConflictingPUUIDForNameLocked(cp, nk) {
+			continue
+		}
 		if ex, ok := e.excludedMemory[k]; ok && ex {
 			return true
 		}
@@ -845,6 +1022,9 @@ func (e *Engine) loadFromDisk() {
 			if e.players[i].Excluded {
 				e.rememberExcludedLocked(e.players[i])
 			}
+		}
+		if e.rosterSource == "lcu" {
+			e.lcuRosterUnconfirmed = true
 		}
 	}
 	if len(ps.Hooks) > 0 {
@@ -1083,6 +1263,8 @@ func (e *Engine) SyncLobbyMembers(snap *lcu.LobbySnapshot) bool {
 
 	// The client lobby is re-read every few seconds. Only a real change in it (someone joins,
 	// leaves or swaps team) may take over the roster; otherwise what the host clicked stays.
+	wasUnconfirmed := e.lcuRosterUnconfirmed
+	e.lcuRosterUnconfirmed = false
 	sig := lobbyMembershipSig(snap)
 	sameLobby := e.lobbySig != "" && sig == e.lobbySig
 	if e.isDemo {
@@ -1217,6 +1399,9 @@ func (e *Engine) SyncLobbyMembers(snap *lcu.LobbySnapshot) bool {
 	if e.rosterSource == "lcu" && nextMode == e.mode && sameRosterDetails(e.players, nextPlayers) && len(e.groups) > 0 && e.groupsValidLocked() {
 		// Periodic re-read of an unchanged lobby: no disk write, no window refresh.
 		e.lobbySig = sig
+		if wasUnconfirmed {
+			e.bumpLocked() // first live LCU confirmation of a disk-loaded lobby: allow cloud setup sync
+		}
 		return false
 	}
 
@@ -2031,14 +2216,20 @@ func (e *Engine) ResolvePlayerDisplayName(puuid string, summonerID int64, rawNam
 	// 2. SummonerID match
 	if summonerID > 0 {
 		for _, p := range e.players {
+			if puuidConflicts(puuid, p.PUUID) {
+				continue
+			}
 			if p.SummonerID > 0 && p.SummonerID == summonerID {
 				return p.Name, p.Excluded, true
 			}
 		}
 	}
-	// 3. Exact full Riot ID / GameName / CustomName match
+	// 3. Exact full Riot ID / GameName / CustomName match (PUUID & TagLine strict)
 	if rawLower != "" {
 		for _, p := range e.players {
+			if puuidConflicts(puuid, p.PUUID) || tagLineConflicts(rawTrim, p.TagLine) {
+				continue
+			}
 			candG := strings.ToLower(strings.TrimSpace(p.GameName))
 			candGTag := candG
 			if p.TagLine != "" && candG != "" && !strings.Contains(candG, "#") {
@@ -2054,9 +2245,12 @@ func (e *Engine) ResolvePlayerDisplayName(puuid string, summonerID int64, rawNam
 			}
 		}
 	}
-	// 4. Normalized GameName / Name match
+	// 4. Normalized GameName / Name match (PUUID & TagLine strict)
 	if rawNorm != "" {
 		for _, p := range e.players {
+			if puuidConflicts(puuid, p.PUUID) || tagLineConflicts(rawTrim, p.TagLine) {
+				continue
+			}
 			if (p.GameName != "" && normName(p.GameName) == rawNorm) || normName(p.Name) == rawNorm {
 				return p.Name, p.Excluded, true
 			}
@@ -2152,7 +2346,7 @@ func (e *Engine) ResolveTeamDisplayNames(entries []TeamResolveInput) []TeamResol
 			continue
 		}
 		for _, p := range e.players {
-			if usedPlayerIDs[p.ID] {
+			if usedPlayerIDs[p.ID] || puuidConflicts(in.PUUID, p.PUUID) {
 				continue
 			}
 			if p.SummonerID > 0 && p.SummonerID == in.SummonerID {
@@ -2161,7 +2355,7 @@ func (e *Engine) ResolveTeamDisplayNames(entries []TeamResolveInput) []TeamResol
 			}
 		}
 	}
-	// Pass 3: Exact full Riot ID / GameName / CustomName match
+	// Pass 3: Exact full Riot ID / GameName / CustomName match (PUUID & TagLine strict)
 	for i, in := range entries {
 		if results[i].Matched {
 			continue
@@ -2171,7 +2365,7 @@ func (e *Engine) ResolveTeamDisplayNames(entries []TeamResolveInput) []TeamResol
 			continue
 		}
 		for _, p := range e.players {
-			if usedPlayerIDs[p.ID] {
+			if usedPlayerIDs[p.ID] || puuidConflicts(in.PUUID, p.PUUID) || tagLineConflicts(in.SummonerName, p.TagLine) {
 				continue
 			}
 			candG := strings.ToLower(strings.TrimSpace(p.GameName))
@@ -2190,7 +2384,7 @@ func (e *Engine) ResolveTeamDisplayNames(entries []TeamResolveInput) []TeamResol
 			}
 		}
 	}
-	// Pass 4: Normalized GameName / Name match
+	// Pass 4: Normalized GameName / Name match (PUUID & TagLine strict)
 	for i, in := range entries {
 		if results[i].Matched {
 			continue
@@ -2200,7 +2394,7 @@ func (e *Engine) ResolveTeamDisplayNames(entries []TeamResolveInput) []TeamResol
 			continue
 		}
 		for _, p := range e.players {
-			if usedPlayerIDs[p.ID] {
+			if usedPlayerIDs[p.ID] || puuidConflicts(in.PUUID, p.PUUID) || tagLineConflicts(in.SummonerName, p.TagLine) {
 				continue
 			}
 			if (p.GameName != "" && normName(p.GameName) == rawNorm) || normName(p.Name) == rawNorm {
@@ -2220,7 +2414,7 @@ func (e *Engine) ResolveTeamDisplayNames(entries []TeamResolveInput) []TeamResol
 		}
 		var champMatches []Player
 		for _, p := range e.players {
-			if usedPlayerIDs[p.ID] {
+			if usedPlayerIDs[p.ID] || puuidConflicts(in.PUUID, p.PUUID) {
 				continue
 			}
 			if strings.ToLower(strings.TrimSpace(p.ChampionName)) == ck {
@@ -2238,13 +2432,20 @@ func (e *Engine) ResolveTeamDisplayNames(entries []TeamResolveInput) []TeamResol
 		}
 		if in.Floor >= 1 && in.Floor <= len(e.players) {
 			p := e.players[in.Floor-1]
-			if !usedPlayerIDs[p.ID] {
+			if !usedPlayerIDs[p.ID] && !puuidConflicts(in.PUUID, p.PUUID) {
 				assign(i, p)
 				continue
 			}
 		}
 	}
 	// Pass 7: Unmatched entries (e.g. 5th random stranger when 4 friends queued)
+	matchedCount := 0
+	for _, r := range results {
+		if r.Matched {
+			matchedCount++
+		}
+	}
+	rosterMatchesGame := hasNonDefaultRoster && len(e.players) >= 2 && len(e.players) < len(entries) && len(entries) <= 5 && matchedCount >= 2
 	for i, in := range entries {
 		if results[i].Matched {
 			continue
@@ -2255,7 +2456,7 @@ func (e *Engine) ResolveTeamDisplayNames(entries []TeamResolveInput) []TeamResol
 				rawTrim = strings.TrimSpace(rawTrim[:hashIdx])
 			}
 			results[i].DisplayName = rawTrim
-		} else if hasNonDefaultRoster && len(e.players) < len(entries) && len(entries) <= 5 {
+		} else if rosterMatchesGame {
 			if in.Floor > 0 {
 				results[i].DisplayName = fmt.Sprintf("路人 (%d楼)", in.Floor)
 			} else {
@@ -2299,6 +2500,17 @@ func (e *Engine) ApplyAliasesToLiveTelemetry(tel *cloud.LiveTelemetryPayload) {
 		}
 	}
 	resolved := e.ResolveTeamDisplayNames(inputs)
+	matchedCount := 0
+	for _, r := range resolved {
+		if r.Matched {
+			matchedCount++
+		}
+	}
+	// Only tag unmatched teammates as "(路人)" when a 2-4 player Tab 0 roster genuinely overlaps
+	// this live match (>=2 matched players); if a stale 2-4 player roster has 0 overlap (or only
+	// matches 1 player in a solo game), never mislabel the local player or teammates as "(路人)".
+	tagUnmatchedAsStranger := hasNonDefaultRoster && rosterCount >= 2 && rosterCount < len(tel.Players) && len(tel.Players) <= 5 && matchedCount >= 2
+	activeNorm := normName(tel.ActivePlayerName)
 	for i := range tel.Players {
 		pl := &tel.Players[i]
 		res := resolved[i]
@@ -2309,7 +2521,8 @@ func (e *Engine) ApplyAliasesToLiveTelemetry(tel *cloud.LiveTelemetryPayload) {
 				pl.SummonerName = res.DisplayName + " (路人不算)"
 			}
 		} else if res.DisplayName != "" {
-			if hasNonDefaultRoster && rosterCount < len(tel.Players) && len(tel.Players) <= 5 && !strings.Contains(res.DisplayName, "路人") {
+			isActiveLocal := activeNorm != "" && normName(inputs[i].SummonerName) == activeNorm && !tagLineConflicts(inputs[i].SummonerName, extractTagLine(tel.ActivePlayerName))
+			if tagUnmatchedAsStranger && !isActiveLocal && !strings.Contains(res.DisplayName, "路人") {
 				pl.SummonerName = res.DisplayName + " (路人)"
 			} else {
 				pl.SummonerName = res.DisplayName
@@ -2788,9 +3001,13 @@ func (e *Engine) settleDecoupledIngestLocked(ing cloud.MatchIngestPayload, queue
 				}
 			}
 		}
-		// Second pass: name fallback for entries without PUUID or name-only acquaintances.
+		// Second pass: name fallback strictly for entries without PUUID or PUUID-less crew filters.
 		for i, ip := range ing.Players {
 			if inCrew[i] {
+				continue
+			}
+			pu := lcu.CleanPUUID(ip.PUUID)
+			if pu != "" && len(opts.CrewPUUIDs) > 0 {
 				continue
 			}
 			nk := normName(ip.SummonerName)
@@ -3137,7 +3354,7 @@ func matchRosterToIngest(roster []Player, ingPlayers []cloud.MatchIngestPlayer, 
 			continue
 		}
 		for idx, ip := range ingPlayers {
-			if usedIngestIdx[idx] {
+			if usedIngestIdx[idx] || puuidConflicts(p.PUUID, ip.PUUID) || tagLineConflicts(ip.SummonerName, p.TagLine) {
 				continue
 			}
 			exactIP := strings.ToLower(strings.TrimSpace(ip.SummonerName))
@@ -3158,7 +3375,7 @@ func matchRosterToIngest(roster []Player, ingPlayers []cloud.MatchIngestPlayer, 
 			}
 		}
 	}
-	// Pass 3: Normalized summoner name match (GameName preferred, then Name)
+	// Pass 3: Normalized summoner name match (GameName preferred, then Name; PUUID & TagLine strict)
 	for _, p := range roster {
 		if _, ok := matchedByPlayerID[p.ID]; ok {
 			continue
@@ -3166,7 +3383,7 @@ func matchRosterToIngest(roster []Player, ingPlayers []cloud.MatchIngestPlayer, 
 		nkGame := normName(p.GameName)
 		nkName := normName(p.Name)
 		for idx, ip := range ingPlayers {
-			if usedIngestIdx[idx] {
+			if usedIngestIdx[idx] || puuidConflicts(p.PUUID, ip.PUUID) || tagLineConflicts(ip.SummonerName, p.TagLine) {
 				continue
 			}
 			ipNorm := normName(ip.SummonerName)
@@ -3281,6 +3498,9 @@ func attributeIngestBannedAugments(
 			bExact := strings.ToLower(strings.TrimSpace(b.SummonerName))
 			if bExact != "" {
 				for _, p := range players {
+					if puuidConflicts(bPUUID, p.PUUID) || tagLineConflicts(b.SummonerName, p.TagLine) {
+						continue
+					}
 					ip := matchedByPlayerID[p.ID]
 					if strings.ToLower(strings.TrimSpace(ip.SummonerName)) == bExact ||
 						strings.ToLower(strings.TrimSpace(p.GameName)) == bExact ||
@@ -3298,6 +3518,9 @@ func attributeIngestBannedAugments(
 			if bnk != "" {
 				var matchedPlayers []Player
 				for _, p := range players {
+					if puuidConflicts(bPUUID, p.PUUID) || tagLineConflicts(b.SummonerName, p.TagLine) {
+						continue
+					}
 					if (p.GameName != "" && normName(p.GameName) == bnk) || normName(p.Name) == bnk {
 						matchedPlayers = append(matchedPlayers, p)
 					}

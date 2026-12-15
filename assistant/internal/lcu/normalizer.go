@@ -50,6 +50,7 @@ type FloorEntry struct {
 	SummonerID   int64  `json:"summonerId,omitempty"`
 	PUUID        string `json:"puuid,omitempty"`
 	SummonerName string `json:"summonerName,omitempty"`
+	TagLine      string `json:"tagLine,omitempty"`
 	ChampionID   int    `json:"championId,omitempty"`
 	ChampionName string `json:"championName,omitempty"`
 }
@@ -59,7 +60,9 @@ type FloorSnapshot struct {
 	Entries      []FloorEntry
 	byPUUID      map[string]int
 	bySummonerID map[int64]int
+	byFullID     map[string]int
 	byName       map[string]int
+	nameCounts   map[string]int
 	byChampID    map[int]int
 	byChampName  map[string]int
 }
@@ -100,6 +103,18 @@ func ExtractChampSelectFloors(session map[string]any, champs *ChampionLookup) *F
 			asString(m["riotIdGameName"]),
 			asString(m["summonerName"]),
 		))
+		tagLine := strings.TrimSpace(firstNonEmpty(
+			asString(m["tagLine"]),
+			asString(m["gameTag"]),
+			asString(m["riotIdTagLine"]),
+			asString(m["riotIdTagline"]),
+		))
+		if hashIdx := strings.Index(name, "#"); hashIdx > 0 {
+			if tagLine == "" {
+				tagLine = strings.TrimSpace(name[hashIdx+1:])
+			}
+			name = strings.TrimSpace(name[:hashIdx])
+		}
 		champName := ""
 		if champID > 0 && champs != nil {
 			champName = champs.Lookup(champID)
@@ -109,6 +124,7 @@ func ExtractChampSelectFloors(session map[string]any, champs *ChampionLookup) *F
 			SummonerID:   sid,
 			PUUID:        puuid,
 			SummonerName: name,
+			TagLine:      tagLine,
 			ChampionID:   champID,
 			ChampionName: champName,
 		})
@@ -124,7 +140,9 @@ func ExtractChampSelectFloors(session map[string]any, champs *ChampionLookup) *F
 	snap := &FloorSnapshot{
 		byPUUID:      make(map[string]int, len(entries)),
 		bySummonerID: make(map[int64]int, len(entries)),
+		byFullID:     make(map[string]int, len(entries)),
 		byName:       make(map[string]int, len(entries)),
+		nameCounts:   make(map[string]int, len(entries)),
 		byChampID:    make(map[int]int, len(entries)),
 		byChampName:  make(map[string]int, len(entries)),
 	}
@@ -140,6 +158,10 @@ func ExtractChampSelectFloors(session map[string]any, champs *ChampionLookup) *F
 		}
 		if nk := normalizeMatchKey(e.SummonerName); nk != "" {
 			snap.byName[nk] = floor
+			snap.nameCounts[nk]++
+			if e.TagLine != "" {
+				snap.byFullID[nk+"#"+strings.ToLower(strings.TrimSpace(e.TagLine))] = floor
+			}
 		}
 		if e.ChampionID > 0 {
 			snap.byChampID[e.ChampionID] = floor
@@ -152,13 +174,28 @@ func ExtractChampSelectFloors(session map[string]any, champs *ChampionLookup) *F
 	return snap
 }
 
+func fullRiotKeyFromName(name string) string {
+	s := strings.ToLower(strings.TrimSpace(name))
+	idx := strings.Index(s, "#")
+	if idx <= 0 || idx+1 >= len(s) {
+		return ""
+	}
+	gn := strings.TrimSpace(s[:idx])
+	tl := strings.TrimSpace(s[idx+1:])
+	if gn == "" || tl == "" {
+		return ""
+	}
+	return gn + "#" + tl
+}
+
 // ResolveFloor finds the captured 1F-5F floor for a player by strongest available identifier.
 func (f *FloorSnapshot) ResolveFloor(puuid string, summonerID int64, name string, champID int, champName string) int {
 	if f == nil {
 		return 0
 	}
-	if puuid != "" {
-		if fl, ok := f.byPUUID[puuid]; ok {
+	cp := CleanPUUID(puuid)
+	if cp != "" {
+		if fl, ok := f.byPUUID[cp]; ok {
 			return fl
 		}
 	}
@@ -167,9 +204,26 @@ func (f *FloorSnapshot) ResolveFloor(puuid string, summonerID int64, name string
 			return fl
 		}
 	}
-	if nk := normalizeMatchKey(name); nk != "" {
-		if fl, ok := f.byName[nk]; ok {
+	fullKey := fullRiotKeyFromName(name)
+	if fullKey != "" {
+		if fl, ok := f.byFullID[fullKey]; ok {
 			return fl
+		}
+	}
+	if nk := normalizeMatchKey(name); nk != "" && f.nameCounts[nk] <= 1 {
+		if fl, ok := f.byName[nk]; ok {
+			// Guard against cross-PUUID / cross-TagLine match on duplicate names
+			if fl >= 1 && fl <= len(f.Entries) {
+				fe := f.Entries[fl-1]
+				if cp != "" && fe.PUUID != "" && fe.PUUID != cp {
+					fl = 0
+				} else if fullKey != "" && fe.TagLine != "" && fullKey != normalizeMatchKey(fe.SummonerName)+"#"+strings.ToLower(strings.TrimSpace(fe.TagLine)) {
+					fl = 0
+				}
+			}
+			if fl > 0 {
+				return fl
+			}
 		}
 	}
 	if champID > 0 {
@@ -262,9 +316,18 @@ func UnwrapEogPayload(raw map[string]any) map[string]any {
 		merged["teams"] = synth
 	} else if len(rawTeams) > 0 && len(sbPlayers) > 0 {
 		// Merge augmentPlatformIds from statsBlock.players onto matching teams[].players[]
-		augByPUUID := make(map[string][]any)
-		augBySID := make(map[int64][]any)
-		augByName := make(map[string][]any)
+		// strictly enforcing PUUID / SummonerID / TeamID / ChampionID compatibility so an
+		// enemy player sharing the same gameName never cross-contaminates allies' banned augments.
+		type sbAugEntry struct {
+			puuid     string
+			sid       int64
+			teamID    int
+			champID   int
+			exactName string
+			normName  string
+			aids      []any
+		}
+		sbEntries := make([]sbAugEntry, 0, len(sbPlayers))
 		for _, rp := range sbPlayers {
 			pl := asMap(rp)
 			if pl == nil {
@@ -274,20 +337,30 @@ func UnwrapEogPayload(raw map[string]any) map[string]any {
 			if len(aids) == 0 {
 				aids = asSlice(pl["augments"])
 			}
-			if len(aids) == 0 {
-				continue
+			gn := strings.TrimSpace(firstNonEmpty(asString(pl["riotIdGameName"]), asString(pl["summonerName"])))
+			tl := strings.TrimSpace(firstNonEmpty(asString(pl["riotIdTagLine"]), asString(pl["riotIdTagline"])))
+			exact := strings.ToLower(gn)
+			if tl != "" && exact != "" && !strings.Contains(exact, "#") {
+				exact = strings.ToLower(gn + "#" + tl)
 			}
-			if p := CleanPUUID(asString(pl["puuid"])); p != "" {
-				augByPUUID[p] = aids
-			}
-			if sid := safeInt64(pl["summonerId"]); sid > 0 {
-				augBySID[sid] = aids
-			}
-			if nm := normalizeMatchKey(firstNonEmpty(asString(pl["riotIdGameName"]), asString(pl["summonerName"]))); nm != "" {
-				augByName[nm] = aids
+			sbEntries = append(sbEntries, sbAugEntry{
+				puuid:     CleanPUUID(asString(pl["puuid"])),
+				sid:       safeInt64(pl["summonerId"]),
+				teamID:    safeInt(pl["teamId"]),
+				champID:   safeInt(pl["championId"]),
+				exactName: exact,
+				normName:  normalizeMatchKey(gn),
+				aids:      aids,
+			})
+		}
+		hasAnySBAug := false
+		for _, sbe := range sbEntries {
+			if len(sbe.aids) > 0 {
+				hasAnySBAug = true
+				break
 			}
 		}
-		if len(augByPUUID) > 0 || len(augBySID) > 0 || len(augByName) > 0 {
+		if hasAnySBAug {
 			clonedTeams := make([]any, 0, len(rawTeams))
 			for _, rt := range rawTeams {
 				team := asMap(rt)
@@ -299,6 +372,7 @@ func UnwrapEogPayload(raw map[string]any) map[string]any {
 				for k, v := range team {
 					teamCopy[k] = v
 				}
+				teamID := safeInt(team["teamId"])
 				origPlayers := asSlice(team["players"])
 				if len(origPlayers) > 0 {
 					clonedPlayers := make([]any, 0, len(origPlayers))
@@ -308,18 +382,84 @@ func UnwrapEogPayload(raw map[string]any) map[string]any {
 							clonedPlayers = append(clonedPlayers, rp)
 							continue
 						}
-						var aids []any
-						if p := CleanPUUID(asString(pl["puuid"])); p != "" {
-							aids = augByPUUID[p]
+						plPU := CleanPUUID(asString(pl["puuid"]))
+						plSID := safeInt64(pl["summonerId"])
+						plTeam := safeInt(pl["teamId"])
+						if plTeam == 0 {
+							plTeam = teamID
 						}
-						if len(aids) == 0 {
-							if sid := safeInt64(pl["summonerId"]); sid > 0 {
-								aids = augBySID[sid]
+						plChamp := safeInt(pl["championId"])
+						plGN := strings.TrimSpace(firstNonEmpty(asString(pl["riotIdGameName"]), asString(pl["summonerName"])))
+						plTL := strings.TrimSpace(firstNonEmpty(asString(pl["riotIdTagLine"]), asString(pl["riotIdTagline"])))
+						plExact := strings.ToLower(plGN)
+						if plTL != "" && plExact != "" && !strings.Contains(plExact, "#") {
+							plExact = strings.ToLower(plGN + "#" + plTL)
+						}
+						plNorm := normalizeMatchKey(plGN)
+
+						compat := func(s sbAugEntry) bool {
+							if plPU != "" && s.puuid != "" && plPU != s.puuid {
+								return false
+							}
+							if plSID > 0 && s.sid > 0 && plSID != s.sid {
+								return false
+							}
+							if plTeam > 0 && s.teamID > 0 && plTeam != s.teamID {
+								return false
+							}
+							if plChamp > 0 && s.champID > 0 && plChamp != s.champID {
+								return false
+							}
+							return true
+						}
+
+						var aids []any
+						matchedStrong := false
+						if plPU != "" {
+							for _, s := range sbEntries {
+								if s.puuid == plPU {
+									aids = s.aids
+									matchedStrong = true
+									break
+								}
 							}
 						}
-						if len(aids) == 0 {
-							if nm := normalizeMatchKey(firstNonEmpty(asString(pl["riotIdGameName"]), asString(pl["summonerName"]))); nm != "" {
-								aids = augByName[nm]
+						if !matchedStrong && plSID > 0 {
+							for _, s := range sbEntries {
+								if s.sid == plSID && compat(s) {
+									aids = s.aids
+									matchedStrong = true
+									break
+								}
+							}
+						}
+						if !matchedStrong && plTeam > 0 && plChamp > 0 {
+							for _, s := range sbEntries {
+								if s.teamID == plTeam && s.champID == plChamp && compat(s) && len(s.aids) > 0 {
+									aids = s.aids
+									matchedStrong = true
+									break
+								}
+							}
+						}
+						if !matchedStrong && plExact != "" && strings.Contains(plExact, "#") {
+							for _, s := range sbEntries {
+								if s.exactName == plExact && compat(s) {
+									aids = s.aids
+									matchedStrong = true
+									break
+								}
+							}
+						}
+						if !matchedStrong && plNorm != "" {
+							var hits []sbAugEntry
+							for _, s := range sbEntries {
+								if s.normName == plNorm && compat(s) && len(s.aids) > 0 {
+									hits = append(hits, s)
+								}
+							}
+							if len(hits) == 1 {
+								aids = hits[0].aids
 							}
 						}
 						if len(aids) > 0 {
@@ -1038,38 +1178,28 @@ func backfillAugmentsFromPlayers(target *cloud.MatchIngestPayload, sourcePlayers
 	if target == nil || len(target.Players) == 0 || !HasAnyAugments(sourcePlayers) {
 		return false
 	}
-	byPUUID := make(map[string][]int, len(sourcePlayers))
-	byExactName := make(map[string][]int, len(sourcePlayers))
-	byNormName := make(map[string][]int, len(sourcePlayers))
-	type teamChampKey struct {
-		team    string
-		champID int
+	type srcEntry struct {
+		puuid     string
+		team      string
+		champID   int
+		exactName string
+		normName  string
+		augments  []int
 	}
-	byTeamChamp := make(map[teamChampKey][]int, len(sourcePlayers))
-	byChampID := make(map[int][]int, len(sourcePlayers))
+	srcs := make([]srcEntry, 0, len(sourcePlayers))
 	champCounts := make(map[int]int, len(sourcePlayers))
 	for _, mp := range sourcePlayers {
 		if mp.ChampionID > 0 {
 			champCounts[mp.ChampionID]++
 		}
-		if len(mp.Augments) == 0 {
-			continue
-		}
-		if p := CleanPUUID(mp.PUUID); p != "" {
-			byPUUID[p] = mp.Augments
-		}
-		if en := strings.ToLower(strings.TrimSpace(mp.SummonerName)); en != "" {
-			byExactName[en] = mp.Augments
-		}
-		if nk := normalizeMatchKey(mp.SummonerName); nk != "" {
-			byNormName[nk] = mp.Augments
-		}
-		if mp.ChampionID > 0 {
-			if mp.Team10p != "" {
-				byTeamChamp[teamChampKey{team: mp.Team10p, champID: mp.ChampionID}] = mp.Augments
-			}
-			byChampID[mp.ChampionID] = mp.Augments
-		}
+		srcs = append(srcs, srcEntry{
+			puuid:     CleanPUUID(mp.PUUID),
+			team:      strings.ToLower(strings.TrimSpace(mp.Team10p)),
+			champID:   mp.ChampionID,
+			exactName: strings.ToLower(strings.TrimSpace(mp.SummonerName)),
+			normName:  normalizeMatchKey(mp.SummonerName),
+			augments:  mp.Augments,
+		})
 	}
 
 	updated := false
@@ -1077,21 +1207,78 @@ func backfillAugmentsFromPlayers(target *cloud.MatchIngestPayload, sourcePlayers
 	for i := range target.Players {
 		p := &target.Players[i]
 		if len(p.Augments) == 0 {
+			cp := CleanPUUID(p.PUUID)
+			pTeam := strings.ToLower(strings.TrimSpace(p.Team10p))
+			pExact := strings.ToLower(strings.TrimSpace(p.SummonerName))
+			pNorm := normalizeMatchKey(p.SummonerName)
+
+			// Never cross-fill augments across different PUUIDs, different teams, or different champions.
+			compat := func(s srcEntry) bool {
+				if cp != "" && s.puuid != "" && cp != s.puuid {
+					return false
+				}
+				if pTeam != "" && s.team != "" && pTeam != s.team {
+					return false
+				}
+				if p.ChampionID > 0 && s.champID > 0 && p.ChampionID != s.champID {
+					return false
+				}
+				return true
+			}
+
 			var found []int
-			if cp := CleanPUUID(p.PUUID); cp != "" {
-				found = byPUUID[cp]
+			matchedExactPUUID := false
+			// 1. Exact PUUID match (authoritative even if that source player had 0 augments!)
+			if cp != "" {
+				for _, s := range srcs {
+					if s.puuid == cp {
+						found = s.augments
+						matchedExactPUUID = true
+						break
+					}
+				}
 			}
-			if len(found) == 0 {
-				found = byExactName[strings.ToLower(strings.TrimSpace(p.SummonerName))]
+			// 2. Exact (Team10p, ChampionID) match — unique per team in ARAM/Hextech ARAM
+			if !matchedExactPUUID && len(found) == 0 && p.ChampionID > 0 && pTeam != "" {
+				var hits []srcEntry
+				for _, s := range srcs {
+					if s.team == pTeam && s.champID == p.ChampionID && compat(s) && len(s.augments) > 0 {
+						hits = append(hits, s)
+					}
+				}
+				if len(hits) == 1 {
+					found = hits[0].augments
+				}
 			}
-			if len(found) == 0 {
-				found = byNormName[normalizeMatchKey(p.SummonerName)]
+			// 3. Exact full Riot ID (gameName#tagLine) match within compatible team/PUUID
+			if !matchedExactPUUID && len(found) == 0 && pExact != "" && strings.Contains(pExact, "#") {
+				for _, s := range srcs {
+					if s.exactName == pExact && compat(s) && len(s.augments) > 0 {
+						found = s.augments
+						break
+					}
+				}
 			}
-			if len(found) == 0 && p.ChampionID > 0 && p.Team10p != "" {
-				found = byTeamChamp[teamChampKey{team: p.Team10p, champID: p.ChampionID}]
+			// 4. Bare normName fallback ONLY when unique among compatible (same-team, non-conflicting PUUID/champ) entries
+			if !matchedExactPUUID && len(found) == 0 && pNorm != "" {
+				var hits []srcEntry
+				for _, s := range srcs {
+					if s.normName == pNorm && compat(s) && len(s.augments) > 0 {
+						hits = append(hits, s)
+					}
+				}
+				if len(hits) == 1 {
+					found = hits[0].augments
+				}
 			}
-			if len(found) == 0 && p.ChampionID > 0 && champCounts[p.ChampionID] == 1 {
-				found = byChampID[p.ChampionID]
+			// 5. Unique ChampionID fallback (still guarded by compat so never crosses teams/PUUIDs)
+			if !matchedExactPUUID && len(found) == 0 && p.ChampionID > 0 && champCounts[p.ChampionID] == 1 {
+				for _, s := range srcs {
+					if s.champID == p.ChampionID && compat(s) && len(s.augments) > 0 {
+						found = s.augments
+						break
+					}
+				}
 			}
 			if len(found) > 0 {
 				p.Augments = append([]int(nil), found...)

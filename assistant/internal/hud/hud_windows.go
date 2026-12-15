@@ -31,18 +31,19 @@ type HUDSoloRow struct {
 
 // HUDState is the lightweight view model rendered by the native always-on-top HUD window.
 type HUDState struct {
-	RoomCode      string                      `json:"roomCode"`
-	LCUStatus     string                      `json:"lcuStatus"`
-	Phase         string                      `json:"phase"`
-	MatchMode     string                      `json:"matchMode,omitempty"`
-	WinnerSummary string                      `json:"winnerSummary,omitempty"`
-	BannedAlert   string                      `json:"bannedAlert,omitempty"`
-	Live          *cloud.LiveTelemetryPayload `json:"live,omitempty"`
-	LastIngest    *cloud.MatchIngestPayload   `json:"lastIngest,omitempty"`
-	SoloRows      []HUDSoloRow                `json:"soloRows,omitempty"`
-	StatusDetail  string                      `json:"statusDetail"`
-	SetupTitle    string                      `json:"setupTitle,omitempty"`  // e.g. "当前模式 2+2 · 已抽签锁定"
-	SetupGroups   string                      `json:"setupGroups,omitempty"` // e.g. "A 张三/李四 | B 王五/赵六 | 场外 小七"
+	RoomCode        string                      `json:"roomCode"`
+	LCUStatus       string                      `json:"lcuStatus"`
+	Phase           string                      `json:"phase"`
+	MatchMode       string                      `json:"matchMode,omitempty"`
+	LiveCloudPaused bool                        `json:"liveCloudPaused,omitempty"`
+	WinnerSummary   string                      `json:"winnerSummary,omitempty"`
+	BannedAlert     string                      `json:"bannedAlert,omitempty"`
+	Live            *cloud.LiveTelemetryPayload `json:"live,omitempty"`
+	LastIngest      *cloud.MatchIngestPayload   `json:"lastIngest,omitempty"`
+	SoloRows        []HUDSoloRow                `json:"soloRows,omitempty"`
+	StatusDetail    string                      `json:"statusDetail"`
+	SetupTitle      string                      `json:"setupTitle,omitempty"`  // e.g. "当前模式 2+2 · 已抽签锁定"
+	SetupGroups     string                      `json:"setupGroups,omitempty"` // e.g. "A 张三/李四 | B 王五/赵六 | 场外 小七"
 }
 
 var (
@@ -641,45 +642,27 @@ func paintHUD(hwnd, hdc uintptr, st HUDState, dpi int32) {
 	if st.RoomCode != "" {
 		headerText += " · 房号 " + st.RoomCode
 	}
-	drawTextLine(memDC, headerText, s(12), s(4), w-s(120), s(32), gold, dtLeft)
 
 	isPostGame := st.Phase == "WaitingForStats" || st.Phase == "PreEndOfGame" || st.Phase == "EndOfGame"
 	liveVisible := st.Live != nil && st.Live.Active && !isPostGame
 
-	badge := "待机中"
+	badge, badgeKind := formatHUDBadge(st, liveVisible)
 	badgeColor := muted
-	if liveVisible {
-		if st.Live.Phase == "ChampSelect" {
-			badge = "选人 1F-5F"
-			badgeColor = gold
-		} else {
-			if len(st.Live.Players) > 5 {
-				badge = fmt.Sprintf("10人 %02d:%02d", st.Live.GameTimeSec/60, st.Live.GameTimeSec%60)
-			} else {
-				badge = fmt.Sprintf("对局 %02d:%02d", st.Live.GameTimeSec/60, st.Live.GameTimeSec%60)
-			}
-			badgeColor = emerald
-			if st.Live.IsDemo {
-				badge = "演示 " + badge
-			}
-		}
-	} else if st.LastIngest != nil && (len(st.LastIngest.Players) > 0 || st.LastIngest.MatchOutcome == "remake") {
-		if st.LastIngest.MatchOutcome == "remake" {
-			badge = "提前重开 · 作废"
-			badgeColor = gold
-		} else if len(st.LastIngest.Players) > 5 {
-			badge = "10人结算 · TOP5"
-			badgeColor = gold
-		} else {
-			badge = "局末精准伤害"
-			badgeColor = gold
-		}
-	} else if st.Phase == "ChampSelect" {
-		badge = "选人中"
+	switch badgeKind {
+	case "gold":
 		badgeColor = gold
+	case "emerald":
+		badgeColor = emerald
 	}
+	headerRight := w - s(136)
+	badgeLeft := w - s(142)
+	if st.LiveCloudPaused && liveVisible {
+		headerRight = w - s(168)
+		badgeLeft = w - s(172)
+	}
+	drawTextLine(memDC, headerText, s(12), s(4), headerRight, s(32), gold, dtLeft)
 	_, _, _ = procSelectObject.Call(memDC, fontSmall)
-	drawTextLine(memDC, badge, w-s(130), s(5), w-s(36), s(31), badgeColor, dtRight)
+	drawTextLine(memDC, badge, badgeLeft, s(5), w-s(36), s(31), badgeColor, dtRight)
 	drawTextLine(memDC, "×", w-s(30), s(4), w-s(8), s(30), muted, dtRight)
 
 	// Body area
@@ -864,6 +847,8 @@ func paintHUD(hwnd, hdc uintptr, st HUDState, dpi int32) {
 		msg1 := "等待进入极地 / 海克斯大乱斗对局..."
 		if st.LCUStatus == "elevation_required" {
 			msg1 = "检测到 WeGame 管理员运行，请在主面板点「管理员重启」"
+		} else if st.Phase == "Reconnect" {
+			msg1 = "对局断线重连中，重回战场后将自动恢复实时追踪..."
 		} else if st.StatusDetail != "" {
 			msg1 = st.StatusDetail
 		}
@@ -905,6 +890,50 @@ func paintHUD(hwnd, hdc uintptr, st HUDState, dpi int32) {
 	drawTextLine(memDC, footer, s(12), h-s(26), w-s(12), h-s(6), footerColor, dtLeft)
 
 	_, _, _ = procBitBlt.Call(hdc, 0, 0, uintptr(w), uintptr(h), memDC, 0, 0, srccopy)
+}
+
+func formatHUDBadge(st HUDState, liveVisible bool) (badge string, colorKind string) {
+	if liveVisible && st.Live != nil {
+		if st.Live.Phase == "ChampSelect" {
+			if st.LiveCloudPaused {
+				return "单排 · 仅本机", "gold"
+			}
+			return "选人 1F-5F", "gold"
+		}
+		if st.LiveCloudPaused {
+			b := fmt.Sprintf("单排 · 仅本机 %02d:%02d", st.Live.GameTimeSec/60, st.Live.GameTimeSec%60)
+			if st.Live.IsDemo {
+				b = "演示 " + b
+			}
+			return b, "gold"
+		}
+		var b string
+		if len(st.Live.Players) > 5 {
+			b = fmt.Sprintf("10人 %02d:%02d", st.Live.GameTimeSec/60, st.Live.GameTimeSec%60)
+		} else {
+			b = fmt.Sprintf("对局 %02d:%02d", st.Live.GameTimeSec/60, st.Live.GameTimeSec%60)
+		}
+		if st.Live.IsDemo {
+			b = "演示 " + b
+		}
+		return b, "emerald"
+	}
+	if st.Phase == "Reconnect" {
+		return "重连中", "gold"
+	}
+	if st.LastIngest != nil && (len(st.LastIngest.Players) > 0 || st.LastIngest.MatchOutcome == "remake") {
+		if st.LastIngest.MatchOutcome == "remake" {
+			return "提前重开 · 作废", "gold"
+		}
+		if len(st.LastIngest.Players) > 5 {
+			return "10人结算 · TOP5", "gold"
+		}
+		return "局末精准伤害", "gold"
+	}
+	if st.Phase == "ChampSelect" {
+		return "选人中", "gold"
+	}
+	return "待机中", "muted"
 }
 
 func shortName(s string) string {

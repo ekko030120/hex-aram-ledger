@@ -109,6 +109,7 @@ type FloorSeat struct {
 	PUUID      string
 	SummonerID int64
 	Name       string
+	TagLine    string
 }
 
 // ApplyChampSelectFloors records where everyone sits in champ select on tonight's live roster, so
@@ -120,17 +121,54 @@ func (e *Engine) ApplyChampSelectFloors(seats []FloorSeat) bool {
 	if e.isDemo || e.rosterSource != "lcu" || len(seats) == 0 {
 		return false
 	}
-	changed := false
+	assignedFloor := make([]int, len(e.players))
+	usedSeat := make([]bool, len(seats))
+
+	// Pass 1: exact PUUID / SummonerID matches take strict priority
 	for i := range e.players {
-		floor := 0
-		for _, s := range seats {
-			if s.Floor > 0 && seatMatchesPlayer(s, e.players[i]) {
-				floor = s.Floor
+		p := e.players[i]
+		pPU := lcu.CleanPUUID(p.PUUID)
+		for si, s := range seats {
+			if usedSeat[si] || s.Floor <= 0 {
+				continue
+			}
+			sPU := lcu.CleanPUUID(s.PUUID)
+			if pPU != "" && sPU != "" {
+				if pPU == sPU {
+					assignedFloor[i] = s.Floor
+					usedSeat[si] = true
+					break
+				}
+				continue
+			}
+			if p.SummonerID > 0 && s.SummonerID > 0 && p.SummonerID == s.SummonerID {
+				assignedFloor[i] = s.Floor
+				usedSeat[si] = true
 				break
 			}
 		}
-		if e.players[i].Floor != floor {
-			e.players[i].Floor = floor
+	}
+	// Pass 2: name fallback only for unmatched players/seats without conflicting PUUID / SummonerID / TagLine
+	for i := range e.players {
+		if assignedFloor[i] > 0 {
+			continue
+		}
+		for si, s := range seats {
+			if usedSeat[si] || s.Floor <= 0 {
+				continue
+			}
+			if seatMatchesPlayer(s, e.players[i]) {
+				assignedFloor[i] = s.Floor
+				usedSeat[si] = true
+				break
+			}
+		}
+	}
+
+	changed := false
+	for i := range e.players {
+		if e.players[i].Floor != assignedFloor[i] {
+			e.players[i].Floor = assignedFloor[i]
 			changed = true
 		}
 	}
@@ -145,11 +183,24 @@ func (e *Engine) ApplyChampSelectFloors(seats []FloorSeat) bool {
 }
 
 func seatMatchesPlayer(s FloorSeat, p Player) bool {
-	if pu := lcu.CleanPUUID(s.PUUID); pu != "" && pu == lcu.CleanPUUID(p.PUUID) {
-		return true
+	sPU := lcu.CleanPUUID(s.PUUID)
+	pPU := lcu.CleanPUUID(p.PUUID)
+	if sPU != "" && pPU != "" {
+		return sPU == pPU
 	}
-	if s.SummonerID > 0 && s.SummonerID == p.SummonerID {
-		return true
+	if s.SummonerID > 0 && p.SummonerID > 0 {
+		return s.SummonerID == p.SummonerID
+	}
+	sTag := strings.TrimSpace(s.TagLine)
+	if sTag == "" {
+		sTag = extractTagLine(s.Name)
+	}
+	pTag := strings.TrimSpace(p.TagLine)
+	if pTag == "" {
+		pTag = extractTagLine(p.GameName)
+	}
+	if sTag != "" && pTag != "" && !strings.EqualFold(sTag, pTag) {
+		return false
 	}
 	base := func(n string) string {
 		n = strings.TrimSpace(n)

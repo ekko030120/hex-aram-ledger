@@ -17,18 +17,19 @@ type HUDSoloRow struct {
 }
 
 type HUDState struct {
-	RoomCode      string                      `json:"roomCode"`
-	LCUStatus     string                      `json:"lcuStatus"`
-	Phase         string                      `json:"phase"`
-	MatchMode     string                      `json:"matchMode,omitempty"`
-	WinnerSummary string                      `json:"winnerSummary,omitempty"`
-	BannedAlert   string                      `json:"bannedAlert,omitempty"`
-	Live          *cloud.LiveTelemetryPayload `json:"live,omitempty"`
-	LastIngest    *cloud.MatchIngestPayload   `json:"lastIngest,omitempty"`
-	SoloRows      []HUDSoloRow                `json:"soloRows,omitempty"`
-	StatusDetail  string                      `json:"statusDetail"`
-	SetupTitle    string                      `json:"setupTitle,omitempty"`  // e.g. "当前模式 2+2 · 已抽签锁定"
-	SetupGroups   string                      `json:"setupGroups,omitempty"` // e.g. "A 张三/李四 | B 王五/赵六 | 场外 小七"
+	RoomCode        string                      `json:"roomCode"`
+	LCUStatus       string                      `json:"lcuStatus"`
+	Phase           string                      `json:"phase"`
+	MatchMode       string                      `json:"matchMode,omitempty"`
+	LiveCloudPaused bool                        `json:"liveCloudPaused,omitempty"`
+	WinnerSummary   string                      `json:"winnerSummary,omitempty"`
+	BannedAlert     string                      `json:"bannedAlert,omitempty"`
+	Live            *cloud.LiveTelemetryPayload `json:"live,omitempty"`
+	LastIngest      *cloud.MatchIngestPayload   `json:"lastIngest,omitempty"`
+	SoloRows        []HUDSoloRow                `json:"soloRows,omitempty"`
+	StatusDetail    string                      `json:"statusDetail"`
+	SetupTitle      string                      `json:"setupTitle,omitempty"`  // e.g. "当前模式 2+2 · 已抽签锁定"
+	SetupGroups     string                      `json:"setupGroups,omitempty"` // e.g. "A 张三/李四 | B 王五/赵六 | 场外 小七"
 }
 
 type Controller struct {

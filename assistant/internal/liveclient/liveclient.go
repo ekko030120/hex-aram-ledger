@@ -69,6 +69,7 @@ type LiveEvent struct {
 	VictimName string   `json:"VictimName"`
 	KillStreak int      `json:"KillStreak"`
 	Acer       string   `json:"Acer"`
+	AcingTeam  string   `json:"AcingTeam"`
 	Assisters  []string `json:"Assisters"`
 }
 
@@ -228,14 +229,21 @@ func fullRiotIDKey(riotID, gameName, tagLine string) string {
 }
 
 // BuildTelemetry converts official 127.0.0.1:2999 allgamedata into a cloud LiveTelemetryPayload.
+// Optional itemPrices maps Riot itemID -> priceTotal (hydrated from read-only LCU items.json);
+// exact hits override LiveClient's recipe-only item.Price (including 0g free items like 220013).
 func BuildTelemetry(
 	data *AllGameData,
 	floors *lcu.FloorSnapshot,
 	includeAllTeams bool,
 	senderName string,
+	itemPrices ...map[int]int,
 ) cloud.LiveTelemetryPayload {
 	if data == nil {
 		return cloud.LiveTelemetryPayload{Active: false, Phase: "None", Source: "liveclient"}
+	}
+	var priceTable map[int]int
+	if len(itemPrices) > 0 {
+		priceTable = itemPrices[0]
 	}
 
 	activeName := activePlayerDisplayName(data.ActivePlayer)
@@ -271,15 +279,129 @@ func BuildTelemetry(
 		}
 	}
 
-	// Scan events for pentakills and notable highlights
-	pentasByKey := make(map[string]int)
+	// Build per-normName team membership map to disambiguate duplicate gameNames on opposite teams.
+	teamsByNormName := make(map[string]map[string]bool, len(data.AllPlayers))
+	for _, p := range data.AllPlayers {
+		team := strings.ToUpper(strings.TrimSpace(p.Team))
+		if team == "" {
+			continue
+		}
+		nk := normalizePlayerKey(displayPlayerName(p))
+		if nk == "" {
+			nk = normalizePlayerKey(p.SummonerName)
+		}
+		if nk == "" {
+			continue
+		}
+		if teamsByNormName[nk] == nil {
+			teamsByNormName[nk] = make(map[string]bool)
+		}
+		teamsByNormName[nk][team] = true
+	}
+	uniqueTeamOf := func(raw string) string {
+		nk := normalizePlayerKey(raw)
+		if nk == "" {
+			return ""
+		}
+		set := teamsByNormName[nk]
+		if len(set) != 1 {
+			return ""
+		}
+		for t := range set {
+			return t
+		}
+		return ""
+	}
+	otherTeam := func(team string) string {
+		switch team {
+		case "ORDER":
+			return "CHAOS"
+		case "CHAOS":
+			return "ORDER"
+		default:
+			return ""
+		}
+	}
+	resolveKillEventTeam := func(ev LiveEvent) string {
+		// Tier 0: killer name itself uniquely maps to one team
+		if kt := uniqueTeamOf(ev.KillerName); kt != "" {
+			return kt
+		}
+		// Tier 1: VictimName unique team -> killer is on the opposite team
+		if vt := uniqueTeamOf(ev.VictimName); vt != "" {
+			if ot := otherTeam(vt); ot != "" {
+				return ot
+			}
+		}
+		// Tier 2: Assisters unique team -> killer shares team with assisters
+		assistTeam := ""
+		for _, a := range ev.Assisters {
+			at := uniqueTeamOf(a)
+			if at == "" {
+				continue
+			}
+			if assistTeam == "" {
+				assistTeam = at
+			} else if assistTeam != at {
+				return ""
+			}
+		}
+		return assistTeam
+	}
+	resolveMultikillTeam := func(evIdx int) string {
+		ev := data.Events.Events[evIdx]
+		if t := resolveKillEventTeam(ev); t != "" {
+			return t
+		}
+		// Tier 3: Scan ChampionKill events within the 30s multikill window for the same killer name
+		nk := normalizePlayerKey(ev.KillerName)
+		if nk == "" {
+			return ""
+		}
+		votes := make(map[string]int, 2)
+		for j, other := range data.Events.Events {
+			if j == evIdx || other.EventName != "ChampionKill" {
+				continue
+			}
+			if normalizePlayerKey(other.KillerName) != nk {
+				continue
+			}
+			dt := ev.EventTime - other.EventTime
+			if dt < -0.5 || dt > 30.0 {
+				continue
+			}
+			if kt := resolveKillEventTeam(other); kt != "" {
+				votes[kt]++
+			}
+		}
+		if votes["ORDER"] > votes["CHAOS"] {
+			return "ORDER"
+		}
+		if votes["CHAOS"] > votes["ORDER"] {
+			return "CHAOS"
+		}
+		return ""
+	}
+
+	// Scan events for pentakills (keyed by (team, normGameName)) and notable highlights
+	type pentaKey struct {
+		team     string
+		normName string
+	}
+	pentasByTeamName := make(map[pentaKey]int)
+	pentasByFallbackName := make(map[string]int)
 	notable := make([]cloud.LiveTelemetryEvent, 0, 12)
-	for _, ev := range data.Events.Events {
+	for idx, ev := range data.Events.Events {
 		evSec := int(math.Max(0, math.Round(ev.EventTime)))
 		switch ev.EventName {
 		case "Multikill":
 			if ev.KillStreak >= 5 {
-				pentasByKey[normalizePlayerKey(ev.KillerName)]++
+				nk := normalizePlayerKey(ev.KillerName)
+				if team := resolveMultikillTeam(idx); team != "" {
+					pentasByTeamName[pentaKey{team: team, normName: nk}]++
+				} else {
+					pentasByFallbackName[nk]++
+				}
 				notable = append(notable, cloud.LiveTelemetryEvent{
 					EventName:    ev.EventName,
 					EventTimeSec: evSec,
@@ -354,8 +476,14 @@ func BuildTelemetry(
 			if cnt <= 0 {
 				cnt = 1
 			}
-			if item.Price > 0 {
-				itemGold += item.Price * cnt
+			unitPrice := item.Price
+			if priceTable != nil && item.ItemID > 0 {
+				if total, ok := priceTable[item.ItemID]; ok {
+					unitPrice = total // exact hit wins (including 0g free items like 220013)
+				}
+			}
+			if unitPrice > 0 {
+				itemGold += unitPrice * cnt
 			}
 		}
 
@@ -374,7 +502,8 @@ func BuildTelemetry(
 		}
 
 		side := ""
-		switch strings.ToUpper(p.Team) {
+		pTeam := strings.ToUpper(strings.TrimSpace(p.Team))
+		switch pTeam {
 		case "ORDER":
 			side = "blue"
 		case "CHAOS":
@@ -399,6 +528,12 @@ func BuildTelemetry(
 		}
 		respawn = math.Round(respawn*10) / 10
 
+		nk := normalizePlayerKey(dispName)
+		pentas := pentasByTeamName[pentaKey{team: pTeam, normName: nk}]
+		if pentas == 0 && len(teamsByNormName[nk]) <= 1 {
+			pentas = pentasByFallbackName[nk]
+		}
+
 		players = append(players, cloud.LiveTelemetryPlayer{
 			SummonerName:           dispName,
 			ChampionName:           p.ChampionName,
@@ -412,7 +547,7 @@ func BuildTelemetry(
 			ItemGold:               itemGold,
 			IsDead:                 p.IsDead,
 			RespawnTimerSec:        respawn,
-			Pentakills:             pentasByKey[normalizePlayerKey(dispName)],
+			Pentakills:             pentas,
 			DamageDealtToChampions: dmgPtr,
 		})
 	}

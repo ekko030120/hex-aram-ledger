@@ -185,13 +185,15 @@ func ExtractSessionPartyGroups(sess map[string]any, localPUUID string, localSumm
 type CoplayMember struct {
 	PUUID       string
 	DisplayName string
+	TagLine     string
 	NormName    string
 	TeamID      int
 }
 
 // MatchCoplayRecord summarizes the human co-players from one `/lol-match-history/v1/games/{gameId}` detail.
-// For standard queues only teammates on the local player's side are recorded; for CUSTOM_GAME both teams'
-// human players are recorded so 10-player custom friends count toward L4 co-play frequency.
+// For standard queues, teammates on the local player's side are recorded in CoPlayers and human opponents
+// are recorded in EnemyCoPlayers (zero extra requests, used as negative pool-collision evidence in L4).
+// For CUSTOM_GAME both teams' human players are recorded in CoPlayers so 10-player custom friends count.
 type MatchCoplayRecord struct {
 	GameID          string
 	QueueID         int
@@ -203,6 +205,7 @@ type MatchCoplayRecord struct {
 	HumanCount      int // total distinct human participants (including self) on local team (or both teams for custom)
 	LocalTeamID     int
 	CoPlayers       []CoplayMember // excludes self & bots
+	EnemyCoPlayers  []CoplayMember // non-custom human opponents on the other team, excludes bots
 }
 
 // ExtractGameCreationMs extracts the Unix millisecond timestamp from a match-history game/detail payload.
@@ -278,6 +281,7 @@ func ExtractCoplayFromMatchDetail(game map[string]any, localPUUID string, localS
 	includeBothTeams := isCustom
 
 	coPlayers := make([]CoplayMember, 0, 9)
+	enemyCoPlayers := make([]CoplayMember, 0, 5)
 	sawSelf := false
 	for idx, rawP := range participants {
 		p := asMap(rawP)
@@ -285,9 +289,7 @@ func ExtractCoplayFromMatchDetail(game map[string]any, localPUUID string, localS
 			continue
 		}
 		teamID := safeInt(p["teamId"])
-		if !includeBothTeams && localTeamID > 0 && teamID != localTeamID {
-			continue
-		}
+		isEnemy := !includeBothTeams && localTeamID > 0 && teamID != localTeamID
 		pid := safeInt(p["participantId"])
 		if pid == 0 {
 			pid = idx + 1
@@ -304,7 +306,9 @@ func ExtractCoplayFromMatchDetail(game map[string]any, localPUUID string, localS
 			continue
 		}
 		if (localPUUID != "" && pu != "" && pu == localPUUID) || (localSummonerID > 0 && sid > 0 && sid == localSummonerID) {
-			sawSelf = true
+			if !isEnemy {
+				sawSelf = true
+			}
 			continue // exclude self
 		}
 		name := strings.TrimSpace(firstNonEmpty(
@@ -313,18 +317,33 @@ func ExtractCoplayFromMatchDetail(game map[string]any, localPUUID string, localS
 			asString(p["summonerName"]),
 			asString(ident["summonerName"]),
 		))
+		tagLine := strings.TrimSpace(firstNonEmpty(
+			asString(p["riotIdTagline"]),
+			asString(p["riotIdTagLine"]),
+			asString(ident["tagLine"]),
+			asString(ident["gameTag"]),
+		))
 		if hashIdx := strings.Index(name, "#"); hashIdx > 0 {
+			if tagLine == "" {
+				tagLine = strings.TrimSpace(name[hashIdx+1:])
+			}
 			name = strings.TrimSpace(name[:hashIdx])
 		}
 		if pu == "" && name == "" {
 			continue
 		}
-		coPlayers = append(coPlayers, CoplayMember{
+		member := CoplayMember{
 			PUUID:       pu,
 			DisplayName: name,
+			TagLine:     tagLine,
 			NormName:    normalizeMatchKey(name),
 			TeamID:      teamID,
-		})
+		}
+		if isEnemy {
+			enemyCoPlayers = append(enemyCoPlayers, member)
+		} else {
+			coPlayers = append(coPlayers, member)
+		}
 	}
 
 	humanCount := len(coPlayers)
@@ -343,5 +362,6 @@ func ExtractCoplayFromMatchDetail(game map[string]any, localPUUID string, localS
 		HumanCount:      humanCount,
 		LocalTeamID:     localTeamID,
 		CoPlayers:       coPlayers,
+		EnemyCoPlayers:  enemyCoPlayers,
 	}
 }

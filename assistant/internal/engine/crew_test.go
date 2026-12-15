@@ -348,7 +348,8 @@ func TestCrewL4CoplayThresholdsClusterCrossSessionAndSuspectedConfirm(t *testing
 		t.Fatalf("expected pending cleared and history unchanged at 1")
 	}
 
-	// 2. 2 games AND cross-session span > 2h -> direct CrewVerdictConfirmed!
+	// 2. 2 games with cross-session span > 2h (single non-friend, 0 enemy overlap):
+	// v2.4.1 tightened this to CrewVerdictSuspected (prevents high-MMR cross-afternoon/evening pool collisions like 薄荷水).
 	seedCoplay([]*lcu.MatchCoplayRecord{
 		{GameID: "OLD_3H", CreatedAtMs: threeHoursAgo, CoPlayers: []lcu.CoplayMember{{PUUID: "puuid-cross", DisplayName: "跨时段车友", NormName: "跨时段车友"}}},
 	})
@@ -357,25 +358,44 @@ func TestCrewL4CoplayThresholdsClusterCrossSessionAndSuspectedConfirm(t *testing
 		{PUUID: "puuid-cross", SummonerName: "跨时段车友"},
 		{PUUID: "puuid-r1", SummonerName: "陌生人"},
 	}, false)
-	if evalCross.Kind != CrewVerdictConfirmed || evalCross.CrewSize != 2 {
-		t.Fatalf("expected 2 games with >2h span to be directly confirmed, got %+v", evalCross)
+	if evalCross.Kind != CrewVerdictSuspected || len(evalCross.SuspectedNames) != 1 {
+		t.Fatalf("expected 2 games with >2h span to be CrewVerdictSuspected under v2.4.1, got %+v", evalCross)
 	}
 
-	// 3. 2 games within <= 2h BUT >= 2 repeated teammates in same match (3+ cluster) -> direct CrewVerdictConfirmed!
+	// 3a. 2 games within <= 2h with ONLY 2 repeated non-friends (could be a random stranger duo matched twice) -> Suspected!
 	seedCoplay([]*lcu.MatchCoplayRecord{
-		{GameID: "PREV_CLUSTER", CreatedAtMs: oneHourAgo, CoPlayers: []lcu.CoplayMember{
+		{GameID: "PREV_DUO", CreatedAtMs: oneHourAgo, CoPlayers: []lcu.CoplayMember{
+			{PUUID: "puuid-cl1", DisplayName: "路人双排甲", NormName: "路人双排甲"},
+			{PUUID: "puuid-cl2", DisplayName: "路人双排乙", NormName: "路人双排乙"},
+		}},
+	})
+	evalDuo := eng.evaluateMatchCrew(context.Background(), nil, "G_DUO", nowMs, false, []cloud.MatchIngestPlayer{
+		{PUUID: "puuid-me", SummonerName: "我本人"},
+		{PUUID: "puuid-cl1", SummonerName: "路人双排甲"},
+		{PUUID: "puuid-cl2", SummonerName: "路人双排乙"},
+		{PUUID: "puuid-r1", SummonerName: "路人"},
+	}, false)
+	if evalDuo.Kind != CrewVerdictSuspected || len(evalDuo.SuspectedNames) != 2 {
+		t.Fatalf("expected 2 repeated non-friends (potential stranger duo) to remain Suspected, got %+v", evalDuo)
+	}
+
+	// 3b. 2 games within <= 2h with >= 3 repeated non-friends (4+ person lockstep squad, 0 enemy overlap) -> direct CrewVerdictConfirmed!
+	seedCoplay([]*lcu.MatchCoplayRecord{
+		{GameID: "PREV_CLUSTER4", CreatedAtMs: oneHourAgo, CoPlayers: []lcu.CoplayMember{
 			{PUUID: "puuid-cl1", DisplayName: "团簇甲", NormName: "团簇甲"},
 			{PUUID: "puuid-cl2", DisplayName: "团簇乙", NormName: "团簇乙"},
+			{PUUID: "puuid-cl3", DisplayName: "团簇丙", NormName: "团簇丙"},
 		}},
 	})
 	evalCluster := eng.evaluateMatchCrew(context.Background(), nil, "G_CLUSTER", nowMs, false, []cloud.MatchIngestPlayer{
 		{PUUID: "puuid-me", SummonerName: "我本人"},
 		{PUUID: "puuid-cl1", SummonerName: "团簇甲"},
 		{PUUID: "puuid-cl2", SummonerName: "团簇乙"},
+		{PUUID: "puuid-cl3", SummonerName: "团簇丙"},
 		{PUUID: "puuid-r1", SummonerName: "路人"},
 	}, false)
-	if evalCluster.Kind != CrewVerdictConfirmed || evalCluster.CrewSize != 3 {
-		t.Fatalf("expected 3+ cluster (2 repeated teammates in same match) to be directly confirmed, got %+v", evalCluster)
+	if evalCluster.Kind != CrewVerdictConfirmed || evalCluster.CrewSize != 4 {
+		t.Fatalf("expected 4+ lockstep non-friend cluster (3 repeated teammates, 0 enemy overlap) to be directly confirmed, got %+v", evalCluster)
 	}
 
 	// 4. >= 3 games in recent 20 -> direct CrewVerdictConfirmed!

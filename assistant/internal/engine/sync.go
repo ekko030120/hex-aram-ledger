@@ -13,6 +13,7 @@ import (
 
 	"hex-aram-assistant/internal/cloud"
 	"hex-aram-assistant/internal/damage"
+	"hex-aram-assistant/internal/lcu"
 	"hex-aram-assistant/internal/protocol"
 )
 
@@ -331,9 +332,9 @@ func (e *Engine) pushAssistantSetup(ctx context.Context, force bool) {
 			activeCount++
 		}
 	}
-	// Never let a 0- or 1-person LCU solo/empty lobby overwrite or wipe an existing multiplayer setup
-	// in a shared friend cloud room.
-	if ds.RosterSource == "lcu" && activeCount < 2 {
+	// Never let a 0- or 1-person LCU solo/empty lobby — OR a stale disk-loaded LCU lobby that has not
+	// yet been freshly confirmed by the running client — overwrite or wipe a shared friend cloud room.
+	if ds.RosterSource == "lcu" && (activeCount < 2 || e.damage.IsLCURosterUnconfirmed()) {
 		return
 	}
 	setup := e.BuildAssistantSetup()
@@ -468,24 +469,30 @@ func annotateIngestWithRoundAndRoster(payload *cloud.MatchIngestPayload, rr *dam
 		sp       damage.SettledPlayer
 		puuid    string
 		gameName string
+		tagLine  string
 		group    string
 		mult     int
 	}
 	slots := make([]slot, 0, 10)
 	addSlot := func(sp damage.SettledPlayer, grp string, mult int) {
 		rp := rosterByID[sp.PlayerID]
-		pu := sp.PUUID
+		pu := lcu.CleanPUUID(sp.PUUID)
 		if pu == "" {
-			pu = rp.PUUID
+			pu = lcu.CleanPUUID(rp.PUUID)
 		}
 		gn := sp.GameName
 		if gn == "" {
 			gn = rp.GameName
 		}
+		tl := strings.TrimSpace(rp.TagLine)
+		if tl == "" {
+			tl = extractCrewTagLine(gn)
+		}
 		slots = append(slots, slot{
 			sp:       sp,
 			puuid:    pu,
 			gameName: gn,
+			tagLine:  tl,
 			group:    grp,
 			mult:     mult,
 		})
@@ -510,31 +517,72 @@ func annotateIngestWithRoundAndRoster(payload *cloud.MatchIngestPayload, rr *dam
 		}
 		return strings.ToLower(strings.TrimSpace(s))
 	}
-	match := func(ip cloud.MatchIngestPlayer) int {
-		// 1) puuid  2) original gameName  3) champion (unique per game)  4) display name
-		if ip.PUUID != "" {
-			for i, s := range slots {
-				if !used[i] && (s.sp.PlayerID == ip.PUUID || (s.puuid != "" && s.puuid == ip.PUUID)) {
-					return i
+	slotPUUIDConflicts := func(ipPU string, s slot) bool {
+		if ipPU == "" {
+			return false
+		}
+		if s.puuid != "" && s.puuid != ipPU {
+			return true
+		}
+		return false
+	}
+	slotTagConflicts := func(ipName string, s slot) bool {
+		t1 := extractCrewTagLine(ipName)
+		if t1 != "" && s.tagLine != "" && !strings.EqualFold(t1, s.tagLine) {
+			return true
+		}
+		return false
+	}
+	matchedSlot := make([]int, len(payload.Players))
+	for i := range matchedSlot {
+		matchedSlot[i] = -1
+	}
+
+	// Pass 1: exact PUUID matches across ALL payload players take strict priority so a duplicate-name
+	// stranger appearing earlier in payload.Players can never steal a settled player's slot.
+	for i, ip := range payload.Players {
+		ipPU := lcu.CleanPUUID(ip.PUUID)
+		if ipPU == "" {
+			continue
+		}
+		for si, s := range slots {
+			if !used[si] && (lcu.CleanPUUID(s.sp.PlayerID) == ipPU || (s.puuid != "" && s.puuid == ipPU)) {
+				matchedSlot[i] = si
+				used[si] = true
+				break
+			}
+		}
+	}
+
+	// Pass 2: exact full Riot ID -> norm gameName -> unique champion -> norm display name (PUUID & TagLine strict)
+	matchFallback := func(ip cloud.MatchIngestPlayer) int {
+		ipPU := lcu.CleanPUUID(ip.PUUID)
+		if fid := fullCrewIDKey(ip.SummonerName, ""); fid != "" {
+			for si, s := range slots {
+				if used[si] || slotPUUIDConflicts(ipPU, s) {
+					continue
+				}
+				if s.tagLine != "" && (fullCrewIDKey(s.gameName, s.tagLine) == fid || fullCrewIDKey(s.sp.Name, s.tagLine) == fid) {
+					return si
 				}
 			}
 		}
 		if n := norm(ip.SummonerName); n != "" {
-			for i, s := range slots {
-				if !used[i] && s.gameName != "" && norm(s.gameName) == n {
-					return i
+			for si, s := range slots {
+				if !used[si] && !slotPUUIDConflicts(ipPU, s) && !slotTagConflicts(ip.SummonerName, s) && s.gameName != "" && norm(s.gameName) == n {
+					return si
 				}
 			}
 		}
 		if ip.ChampionName != "" {
 			hit := -1
-			for i, s := range slots {
-				if !used[i] && s.sp.ChampionName == ip.ChampionName {
+			for si, s := range slots {
+				if !used[si] && !slotPUUIDConflicts(ipPU, s) && s.sp.ChampionName == ip.ChampionName {
 					if hit >= 0 {
 						hit = -2
 						break
 					}
-					hit = i
+					hit = si
 				}
 			}
 			if hit >= 0 {
@@ -542,14 +590,24 @@ func annotateIngestWithRoundAndRoster(payload *cloud.MatchIngestPayload, rr *dam
 			}
 		}
 		if n := norm(ip.SummonerName); n != "" {
-			for i, s := range slots {
-				if !used[i] && norm(s.sp.Name) == n {
-					return i
+			for si, s := range slots {
+				if !used[si] && !slotPUUIDConflicts(ipPU, s) && !slotTagConflicts(ip.SummonerName, s) && norm(s.sp.Name) == n {
+					return si
 				}
 			}
 		}
 		return -1
 	}
+	for i, ip := range payload.Players {
+		if matchedSlot[i] >= 0 {
+			continue
+		}
+		if si := matchFallback(ip); si >= 0 {
+			matchedSlot[i] = si
+			used[si] = true
+		}
+	}
+
 	for i := range payload.Players {
 		ip := &payload.Players[i]
 		// Reset prior annotations cleanly in case we re-annotate on RepushLastIngest
@@ -558,13 +616,12 @@ func annotateIngestWithRoundAndRoster(payload *cloud.MatchIngestPayload, rr *dam
 		ip.GroupMultiplier = 0
 		ip.FactorPct = 0
 		ip.Excluded = false
-		idx := match(*ip)
+		idx := matchedSlot[i]
 		if idx < 0 {
 			// Present in the game but not counted by the assistant (路人 / excluded)
 			ip.Excluded = true
 			continue
 		}
-		used[idx] = true
 		s := slots[idx]
 		if s.sp.Name != "" && norm(s.sp.Name) != norm(ip.SummonerName) {
 			ip.DisplayName = s.sp.Name

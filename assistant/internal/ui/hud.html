@@ -204,12 +204,16 @@
           }
           body.innerHTML = html;
         } else {
-          badge.textContent = d.lcuStatus === 'connected'
-            ? ((d.summoner && d.summoner.name) ? d.summoner.name : 'LOL 已连接')
-            : '待机中';
+          badge.textContent = d.phase === 'Reconnect'
+            ? '重连中'
+            : (d.lcuStatus === 'connected'
+              ? ((d.summoner && d.summoner.name) ? d.summoner.name : 'LOL 已连接')
+              : '待机中');
           const setupHtml = buildSetupHtml(dmg);
           if (d.lcuStatus === 'elevation_required') {
             body.textContent = '检测到 WeGame 管理员运行，请在主界面点击「管理员重启」';
+          } else if (d.phase === 'Reconnect') {
+            body.textContent = '检测到对局断线重连中，重回战场后将自动恢复实时追踪...';
           } else if (d.modeNotice) {
             body.textContent = d.modeNotice;
           } else if (setupHtml) {

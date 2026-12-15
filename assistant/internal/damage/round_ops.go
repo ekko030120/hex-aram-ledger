@@ -381,6 +381,7 @@ func (e *Engine) ClearLiveLobby() bool {
 	e.groupsLocked = false
 	e.activeVote = nil
 	e.lobbySig = ""
+	e.lcuRosterUnconfirmed = false
 	e.persistLocked()
 	return true
 }
@@ -449,6 +450,7 @@ func (e *Engine) IsLocalAcquaintance(puuid, name string) (bool, string) {
 
 	cp := lcu.CleanPUUID(puuid)
 	nk := normName(name)
+	gtk := fullGameTagKey(name, "")
 
 	if cp != "" {
 		for _, k := range []string{"puuid:" + cp, "id:" + cp} {
@@ -467,13 +469,30 @@ func (e *Engine) IsLocalAcquaintance(puuid, name string) (bool, string) {
 			}
 		}
 	}
+	if gtk != "" {
+		if alias, ok := e.aliasMemory[gtk]; ok && strings.TrimSpace(alias) != "" {
+			return true, "熟人备注"
+		}
+		if f, ok := e.factorMemory[gtk]; ok && f > DefaultFactor {
+			return true, "已设系数"
+		}
+	}
 
 	if nk == "" {
 		return false, ""
 	}
-	if cp != "" {
-		if entry, ok := e.knownCrew["gname:"+nk]; ok && entry.PUUID != "" && entry.PUUID != cp {
-			return false, ""
+	if cp != "" && e.hasConflictingPUUIDForNameLocked(cp, nk) {
+		return false, ""
+	}
+	// If caller passed a full Riot ID (gameName#tagLine) without PUUID, block matching a different tagLine
+	// that exists in current roster or gtag memories.
+	if cp == "" && gtk != "" {
+		for _, pl := range e.players {
+			if (pl.GameName != "" && normName(pl.GameName) == nk) || normName(pl.Name) == nk {
+				if pl.TagLine != "" && tagLineConflicts(name, pl.TagLine) {
+					return false, ""
+				}
+			}
 		}
 	}
 	for _, k := range []string{"gname:" + nk, "name:" + nk} {

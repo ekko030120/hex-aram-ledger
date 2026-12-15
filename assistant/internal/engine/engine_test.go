@@ -199,6 +199,8 @@ func TestEnginePinPreservationSeedSeenLargeGameIDRepushAndChampSelectThrottle(t 
 	}
 
 	// 7. captureChampSelect caches summoner lookups and throttles identical WS bursts
+	// Opt into solo recording here so the single-player ChampSelect fixture isn't held by Fail-Closed solo guard.
+	eng.SetAutoRecordSolo(true)
 	for i := 0; i < 5; i++ {
 		var cs map[string]any
 		_ = json.Unmarshal([]byte(`{"myTeam":[{"cellId":1,"summonerId":101,"championId":126}]}`), &cs)
@@ -747,6 +749,8 @@ func TestPullLatestMatchImportsPreSeededHistoryAndClearsLiveTelemetryOn2999Exit(
 	eng.cloudStatus = "connected"
 	eng.cfg.ServerURL = cloudSrv.URL
 	eng.cfg.RoomCode = "TEST99"
+	// Opt into solo telemetry push so step 1 tests active-push -> 2999-exit Active=false clearing.
+	eng.cfg.AutoRecordSolo = true
 	// Mark 11491937261 as pre-seeded (as happens on startup via seedSeenMatches)
 	eng.seenGameIDs["11491937261"] = true
 	eng.mu.Unlock()

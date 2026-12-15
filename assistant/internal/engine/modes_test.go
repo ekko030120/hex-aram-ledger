@@ -117,6 +117,7 @@ func TestLiveDataOfOtherModesIsNeitherShownNorPushed(t *testing.T) {
 	eng.cloudStatus = "connected"
 	eng.cfg.ServerURL = cloudSrv.URL
 	eng.cfg.RoomCode = "MODE01"
+	eng.cfg.AutoRecordSolo = true
 	eng.mu.Unlock()
 	pushCount := func() int {
 		mu.Lock()
@@ -234,6 +235,7 @@ func TestChampSelectOfAnotherModeIsNotShownOrPushed(t *testing.T) {
 	eng.cloudStatus = "connected"
 	eng.cfg.ServerURL = cloudSrv.URL
 	eng.cfg.RoomCode = "MODE02"
+	eng.cfg.AutoRecordSolo = true
 	eng.mu.Unlock()
 	ctx := context.Background()
 	champSelect := func(gid string) map[string]any {

@@ -86,6 +86,7 @@ func TestHUDFormattingDPIAndWindowLifecycle(t *testing.T) {
 	})
 	remakeIng := cloud.MatchIngestPayload{MatchOutcome: "remake"}
 	ctrl.Update(HUDState{
+		RoomCode:      "HUD001",
 		LCUStatus:     "connected",
 		Phase:         "EndOfGame",
 		WinnerSummary: "本局判定提前重开 · 自动作废",
@@ -93,6 +94,7 @@ func TestHUDFormattingDPIAndWindowLifecycle(t *testing.T) {
 	})
 	// Guard against nil LastIngest with non-empty BannedAlert
 	ctrl.Update(HUDState{
+		RoomCode:      "HUD001",
 		LCUStatus:     "connected",
 		Phase:         "EndOfGame",
 		WinnerSummary: "🏆 胜出：A 组 · 计分 99000",
@@ -101,6 +103,7 @@ func TestHUDFormattingDPIAndWindowLifecycle(t *testing.T) {
 	})
 	// Verify ModeSolo post-game HUD renders direct #1..#N SoloRows cleanly
 	ctrl.Update(HUDState{
+		RoomCode:      "HUD001",
 		LCUStatus:     "connected",
 		Phase:         "EndOfGame",
 		MatchMode:     "solo",
@@ -110,5 +113,49 @@ func TestHUDFormattingDPIAndWindowLifecycle(t *testing.T) {
 			{Rank: 2, Name: "好友B", ChampionName: "杰斯", Kills: 11, Deaths: 6, Assists: 15, RawDamage: 48000, ScoredDamage: 57600},
 		},
 	})
+	// Verify v2.4.1 LiveCloudPaused & Reconnect states render cleanly on real Win32 window
+	ctrl.Update(HUDState{
+		RoomCode:        "HUD001",
+		LCUStatus:       "connected",
+		Phase:           "InProgress",
+		LiveCloudPaused: true,
+		Live:            &live,
+	})
+	ctrl.Update(HUDState{
+		RoomCode:  "HUD001",
+		LCUStatus: "connected",
+		Phase:     "Reconnect",
+	})
 	ctrl.Hide()
+}
+
+func TestFormatHUDBadgeSoloPausedAndReconnect(t *testing.T) {
+	if got, kind := formatHUDBadge(HUDState{
+		LiveCloudPaused: true,
+		Live:            &cloud.LiveTelemetryPayload{Active: true, Phase: "ChampSelect"},
+	}, true); got != "单排 · 仅本机" || kind != "gold" {
+		t.Fatalf("expected ('单排 · 仅本机', 'gold') for ChampSelect solo paused, got (%q, %q)", got, kind)
+	}
+	if got, kind := formatHUDBadge(HUDState{
+		LiveCloudPaused: true,
+		Live:            &cloud.LiveTelemetryPayload{Active: true, Phase: "InProgress", GameTimeSec: 125},
+	}, true); got != "单排 · 仅本机 02:05" || kind != "gold" {
+		t.Fatalf("expected ('单排 · 仅本机 02:05', 'gold') for InProgress solo paused, got (%q, %q)", got, kind)
+	}
+	if got, kind := formatHUDBadge(HUDState{Phase: "Reconnect"}, false); got != "重连中" || kind != "gold" {
+		t.Fatalf("expected ('重连中', 'gold') on Phase=Reconnect, got (%q, %q)", got, kind)
+	}
+	if got, kind := formatHUDBadge(HUDState{
+		Phase: "InProgress",
+		Live:  &cloud.LiveTelemetryPayload{Active: true, Phase: "InProgress", GameTimeSec: 65},
+	}, true); got != "对局 01:05" || kind != "emerald" {
+		t.Fatalf("expected ('对局 01:05', 'emerald') on active live telemetry, got (%q, %q)", got, kind)
+	}
+	if got, kind := formatHUDBadge(HUDState{Phase: "ChampSelect"}, false); got != "选人中" || kind != "gold" {
+		t.Fatalf("expected ('选人中', 'gold') on Phase=ChampSelect, got (%q, %q)", got, kind)
+	}
+	// Nil Live with liveVisible=true must NOT panic
+	if got, kind := formatHUDBadge(HUDState{Phase: "None"}, true); got != "待机中" || kind != "muted" {
+		t.Fatalf("expected graceful fallback ('待机中', 'muted') when Live==nil, got (%q, %q)", got, kind)
+	}
 }
