@@ -17,15 +17,16 @@ import {
 
 /**
  * How the desktop assistant's modes map onto the web ledger:
- *   2+2+1 → 212 / 2v2 (A·B 两人组 + C 单人×2)
+ *   2+2+1 → 212 (A 1-2楼 + B 3楼单人×2 + C 4-5楼; assistants before 2.4 put the single in C —
+ *           the web 212 math doubles whichever team has one member, so both line up)
  *   2+2   → 212 / 2v2 (A·B 两人组 + 场外把挂 OUT)
  *   十人自定义 → 10人内战 (蓝 / 红)
- *   个人赛 → keep an individual-ranking web mode (4抓1 by default)
+ *   个人赛 / 各自为战 (also 212 picked with fewer than 5 people) → an individual web mode (4抓1 by default)
  */
 export const ASSISTANT_MODE_LABELS: Record<AssistantMode, string> = {
-  '2+2+1': '2+2+1',
+  '2+2+1': '212',
   '2+2': '2+2',
-  solo: '个人赛',
+  solo: '各自为战',
   custom10: '十人自定义',
 };
 
@@ -67,11 +68,9 @@ export function assistantGroupLabel(
 ): string {
   switch (group) {
     case 'A':
-      return 'A 组';
     case 'B':
-      return 'B 组';
     case 'C':
-      return multiplier > 1 ? `C 组 · 单人×${multiplier}` : 'C 组';
+      return multiplier > 1 ? `${group} 组 · 单人×${multiplier}` : `${group} 组`;
     case 'OUT':
       return '场外把挂';
     case 'BLUE':

@@ -76,6 +76,7 @@ type Player struct {
 	IsHost        bool   `json:"isHost"`
 	Excluded      bool   `json:"excluded,omitempty"` // true = 路人/不计入分组、结算与总榜
 	TeamID        int    `json:"teamId,omitempty"`   // 100 blue, 200 red for custom10
+	Floor         int    `json:"floor,omitempty"`    // champ-select floor 1..5 (1F = top), 0 = unknown
 	Factor        Factor `json:"factor"`             // 100..500 hundredths
 	AvatarColor   string `json:"avatarColor"`
 }
@@ -183,6 +184,7 @@ type SettledPlayer struct {
 	ProfileIconID   int                      `json:"profileIconId,omitempty"`
 	AvatarColor     string                   `json:"avatarColor"`
 	TeamID          int                      `json:"teamId,omitempty"`
+	Floor           int                      `json:"floor,omitempty"`
 	ChampionID      int                      `json:"championId,omitempty"`
 	ChampionName    string                   `json:"championName,omitempty"`
 	RawDamage       int                      `json:"rawDamage"`
@@ -219,10 +221,12 @@ type RoundResult struct {
 	RoundNumber     int                           `json:"roundNumber"`
 	GameID          string                        `json:"gameId,omitempty"`
 	QueueName       string                        `json:"queueName"`
-	Mode            Mode                          `json:"mode"`
+	Mode            Mode                          `json:"mode"`                 // style actually played (by head count)
+	PickedMode      Mode                          `json:"pickedMode,omitempty"` // style the host had picked
 	FormulaSummary  string                        `json:"formulaSummary,omitempty"`
 	DurationSec     int                           `json:"durationSec"`
 	CreatedAt       string                        `json:"createdAt"`
+	PlayedAtMs      int64                         `json:"playedAtMs,omitempty"`
 	SessionDate     string                        `json:"sessionDate,omitempty"`
 	IsRemake        bool                          `json:"isRemake"`
 	RemakeReason    string                        `json:"remakeReason,omitempty"`
@@ -241,6 +245,12 @@ type RoundResult struct {
 	BannedAugments  []cloud.BannedAugmentHit      `json:"bannedAugments,omitempty"`
 	RawInputs       map[string]ManualSettlePlayer `json:"rawInputs,omitempty"`
 	ReportText      string                        `json:"reportText"`
+	Ledger          []LedgerLine                  `json:"ledger,omitempty"`     // who owes whom for this game (recorded, not transferred)
+	LedgerNote      string                        `json:"ledgerNote,omitempty"` // e.g. why the main pot was voided
+	LedgerUnit      string                        `json:"ledgerUnit,omitempty"`
+	// LayoutsBeforeExclude keeps, per excluded player, the groups the game had before that player was
+	// excluded, so restoring them brings back the exact layout (e.g. a hand-swapped 212).
+	LayoutsBeforeExclude map[string][]Group `json:"layoutsBeforeExclude,omitempty"`
 }
 
 // LeaderboardEntry summarizes one player's performance across tonight's valid rounds.
@@ -300,9 +310,11 @@ type LeaderboardSummary struct {
 
 // StateSnapshot is returned by GET /api/damage/state to drive the 3-tab desktop UI.
 type StateSnapshot struct {
-	Rev             uint64               `json:"rev"`      // monotonic state revision (drop older snapshots)
-	Instance        string               `json:"instance"` // process-run nonce (rev restarts after relaunch)
-	Mode            Mode                 `json:"mode"`
+	Rev             uint64               `json:"rev"`           // monotonic state revision (drop older snapshots)
+	Instance        string               `json:"instance"`      // process-run nonce (rev restarts after relaunch)
+	Mode            Mode                 `json:"mode"`          // the style the host picked
+	EffectiveMode   Mode                 `json:"effectiveMode"` // the style actually played with tonight's head count
+	FloorOrdered    bool                 `json:"floorOrdered"`  // roster is in champ-select floor order (1F first)
 	ModeFormula     string               `json:"modeFormula"`
 	RosterSource    string               `json:"rosterSource"` // lcu, manual, demo
 	IsDemo          bool                 `json:"isDemo"`
@@ -319,6 +331,9 @@ type StateSnapshot struct {
 	History         []RoundResult        `json:"history"`
 	Leaderboard     LeaderboardSummary   `json:"leaderboard"`
 	OvernightLedger *OvernightLedgerInfo `json:"overnightLedger,omitempty"`
+	TableSwitch     *TableSwitchInfo     `json:"tableSwitch,omitempty"`
+	LedgerRule      LedgerRule           `json:"ledgerRule"`
+	NightLedger     NightLedger          `json:"nightLedger"`
 }
 
 // ManualSettlePlayer supplies one player's raw damage when settling manually/offline.
@@ -354,9 +369,11 @@ type persistedSession struct {
 	KnownCrew              map[string]KnownCrewEntry `json:"knownCrew,omitempty"`
 	History                []RoundResult             `json:"history"`
 	LobbySig               string                    `json:"lobbySig,omitempty"`
-	SessionDate            string                    `json:"sessionDate,omitempty"`
-	LastRoundAt            string                    `json:"lastRoundAt,omitempty"`
-	OvernightDismissedDate string                    `json:"overnightDismissedDate,omitempty"`
+	SessionDate             string                    `json:"sessionDate,omitempty"`
+	LastRoundAt             string                    `json:"lastRoundAt,omitempty"`
+	OvernightDismissedDate  string                    `json:"overnightDismissedDate,omitempty"`
+	TableSwitchDismissedSig string                    `json:"tableSwitchDismissedSig,omitempty"`
+	LedgerRule              *LedgerRule               `json:"ledgerRule,omitempty"`
 }
 
 type realSessionStash struct {
@@ -398,9 +415,11 @@ type Engine struct {
 	knownCrew              map[string]KnownCrewEntry // persistent local acquaintance book (multiplayer lobby / manual confirm / restored)
 	realStash              *realSessionStash         // preserves real tonight's session while previewing demo presets
 	lobbySig               string                    // who was in the client lobby the last time it was read (join / leave / team swap changes it)
-	sessionDate            string                    // local YYYY-MM-DD when history was last recorded
-	lastRoundAt            string                    // HH:MM of last recorded round
-	overnightDismissedDate string                    // YYYY-MM-DD when user chose "继续沿用"
+	sessionDate             string                    // local YYYY-MM-DD when history was last recorded
+	lastRoundAt             string                    // HH:MM of last recorded round
+	overnightDismissedDate  string                    // YYYY-MM-DD when user chose "继续沿用"
+	tableSwitchDismissedSig string                    // signature dismissed by "继续算同一桌"
+	ledgerRule              LedgerRule                // how settled games turn into recorded payments
 	nowFn                  func() time.Time
 	rng                    *rand.Rand
 	seq                    uint64
@@ -467,6 +486,7 @@ func NewEngine(storagePath string) *Engine {
 		instance:       fmt.Sprintf("%x", time.Now().UnixNano()),
 		changeCh:       make(chan struct{}, 1),
 		rev:            1,
+		ledgerRule:     DefaultLedgerRule(),
 	}
 	if storagePath != "" {
 		e.loadFromDisk()
@@ -728,24 +748,26 @@ func (e *Engine) modeFormulaLocked() string {
 	if excludedCount > 0 {
 		exNote = fmt.Sprintf("（已排除 %d 位路人不计入）", excludedCount)
 	}
-	switch e.mode {
+	switch effectiveMode(e.mode, activeCount) {
 	case ModeSolo:
-		return fmt.Sprintf("个人赛 · 共 %d 人不分组%s · 按个人计分（原始伤害 × 个人系数）从第 1 名排行至末名", activeCount, exNote)
+		auto := ""
+		if e.mode != ModeSolo {
+			need := 5
+			if e.mode == Mode22 {
+				need = 4
+			}
+			auto = fmt.Sprintf("当前 %d 人 · %s 要 %d 人，自动各自为战 · ", activeCount, ModeDisplayName(e.mode), need)
+		}
+		return fmt.Sprintf("%s各自为战（抓1）· 共 %d 人 · 个人计分 = 原始伤害 × 个人系数 · 最低的给其余每人记一份主盘%s", auto, activeCount, exNote)
 	case Mode22:
 		if activeCount > 4 {
-			return fmt.Sprintf("2+2 对决 · A组(2人求和) vs B组(2人求和) 1:1 计分直比 · 第 5 人起放场外把挂位（不计主盘，可单独把挂）%s", exNote)
+			return fmt.Sprintf("2+2 对决 · A组(2人求和) vs B组(2人求和) 1:1 计分直比 · 低的组给高的组发 · 第 5 人起放场外把挂位（不计主盘，可单独把挂）%s", exNote)
 		}
-		return fmt.Sprintf("2+2 对决 · A组(2人求和) vs B组(2人求和) 1:1 计分直比 · 个人计分 = 原始伤害 × 个人系数%s", exNote)
+		return fmt.Sprintf("2+2 对决 · A组(2人求和) vs B组(2人求和) 1:1 计分直比 · 低的组给高的组发 · 个人计分 = 原始伤害 × 个人系数%s", exNote)
 	case ModeCustom10:
 		return fmt.Sprintf("十人自定义 · 蓝队求和 vs 红队求和 · 个人计分 = 原始伤害 × 个人系数，按两队计分总和决胜%s", exNote)
 	default: // Mode221
-		if activeCount == 4 {
-			return fmt.Sprintf("当前 4 人参战 · 自动按 A组(2人) vs B组(2人) 1:1 计分直比%s", exNote)
-		}
-		if activeCount <= 3 {
-			return fmt.Sprintf("当前 %d 人参战 · 各人 1:1 计分直比（个人计分 = 原始伤害 × 个人系数）%s", activeCount, exNote)
-		}
-		return fmt.Sprintf("2+2+1 · A组(2人求和) vs B组(2人求和) vs C组(单人×2双倍) · 个人计分 = 原始伤害 × 个人系数（C组再×2）%s", exNote)
+		return fmt.Sprintf("212 · A组(1-2楼求和) vs B组(3楼单人×2) vs C组(4-5楼求和) · 最低组给最高组发、中间组不输不赢 · 个人计分 = 原始伤害 × 个人系数%s", exNote)
 	}
 }
 
@@ -787,6 +809,10 @@ func (e *Engine) loadFromDisk() {
 	e.sessionDate = strings.TrimSpace(ps.SessionDate)
 	e.lastRoundAt = strings.TrimSpace(ps.LastRoundAt)
 	e.overnightDismissedDate = strings.TrimSpace(ps.OvernightDismissedDate)
+	e.tableSwitchDismissedSig = strings.TrimSpace(ps.TableSwitchDismissedSig)
+	if ps.LedgerRule != nil {
+		e.ledgerRule = normalizeLedgerRule(*ps.LedgerRule)
+	}
 	for k, v := range ps.FactorMemory {
 		if v >= MinFactor && v <= MaxFactor {
 			e.factorMemory[k] = clampFactor(v)
@@ -848,13 +874,16 @@ func (e *Engine) loadFromDisk() {
 			}
 			if e.sessionDate == "" {
 				if info, sErr := os.Stat(e.storagePath); sErr == nil {
-					e.sessionDate = info.ModTime().Local().Format("2006-01-02")
+					e.sessionDate = gameNightDate(info.ModTime())
 				}
 			}
 		}
 		if e.lastRoundAt == "" {
 			e.lastRoundAt = e.history[len(e.history)-1].CreatedAt
 		}
+		// Sessions saved by older versions: complete who is who, then record their payments.
+		e.backfillSettledIdentityLocked()
+		e.refreshLedgerLocked()
 	}
 }
 
@@ -890,10 +919,13 @@ func (e *Engine) persistLocked() {
 		KnownCrew:              e.knownCrew,
 		History:                e.history,
 		LobbySig:               e.lobbySig,
-		SessionDate:            e.sessionDate,
-		LastRoundAt:            e.lastRoundAt,
-		OvernightDismissedDate: e.overnightDismissedDate,
+		SessionDate:             e.sessionDate,
+		LastRoundAt:             e.lastRoundAt,
+		OvernightDismissedDate:  e.overnightDismissedDate,
+		TableSwitchDismissedSig: e.tableSwitchDismissedSig,
 	}
+	rule := e.ledgerRule
+	ps.LedgerRule = &rule
 	raw, err := json.MarshalIndent(ps, "", "  ")
 	if err != nil {
 		return
@@ -1174,6 +1206,8 @@ func (e *Engine) SyncLobbyMembers(snap *lcu.LobbySnapshot) bool {
 		}
 	}
 
+	keepFloorsForSameLobby(e.players, nextPlayers)
+
 	nextMode := e.mode
 	if snap.IsCustom || len(nextPlayers) > 5 {
 		nextMode = ModeCustom10
@@ -1316,13 +1350,19 @@ func (e *Engine) buildDefaultGroupsLocked(shuffle bool) {
 		pByID[p.ID] = p
 		ids = append(ids, p.ID)
 	}
-	if shuffle && len(ids) > 1 && e.mode != ModeSolo {
+	mode := effectiveMode(e.mode, len(ids))
+	floorOrdered := false
+	if shuffle && len(ids) > 1 && mode != ModeSolo {
 		e.rng.Shuffle(len(ids), func(i, j int) {
 			ids[i], ids[j] = ids[j], ids[i]
 		})
+	} else if completeFloors(active) {
+		// Champ select fixed who sits where: groups follow the floors top to bottom.
+		sort.SliceStable(ids, func(i, j int) bool { return pByID[ids[i]].Floor < pByID[ids[j]].Floor })
+		floorOrdered = true
 	}
 
-	switch e.mode {
+	switch mode {
 	case ModeSolo:
 		groups := make([]Group, 0, len(ids))
 		for i, pid := range ids {
@@ -1413,47 +1453,30 @@ func (e *Engine) buildDefaultGroupsLocked(shuffle bool) {
 			{ID: "RED", Label: "红队", Subtitle: fmt.Sprintf("%d 人阵营", len(red)), Multiplier: 1, Accent: true, PlayerIDs: red},
 		}
 
-	default: // Mode221
-		switch {
-		case len(ids) >= 5:
-			gA := []string{ids[0], ids[1]}
-			gB := []string{ids[2], ids[3]}
-			gC := []string{ids[4]}
-			for idx := 5; idx < len(ids); idx++ {
-				if idx%2 == 1 {
-					gA = append(gA, ids[idx])
-				} else {
-					gB = append(gB, ids[idx])
-				}
-			}
-			e.groups = []Group{
-				{ID: "A", Label: "A 组", Subtitle: fmt.Sprintf("%d 人小队", len(gA)), Multiplier: 1, PlayerIDs: gA},
-				{ID: "B", Label: "B 组", Subtitle: fmt.Sprintf("%d 人小队", len(gB)), Multiplier: 1, PlayerIDs: gB},
-				{ID: "C", Label: "C 组", Subtitle: "单人双倍", Multiplier: 2, Accent: true, PlayerIDs: gC},
-			}
-		case len(ids) == 4:
-			// 4 active players cleanly form symmetric 2+2 (A 2p vs B 2p, both 1x — never a broken 1p 1x vs 1p 2x!)
-			e.groups = []Group{
-				{ID: "A", Label: "A 组", Subtitle: "2 人小队", Multiplier: 1, PlayerIDs: []string{ids[0], ids[1]}},
-				{ID: "B", Label: "B 组", Subtitle: "2 人小队", Multiplier: 1, PlayerIDs: []string{ids[2], ids[3]}},
-			}
-		case len(ids) == 3:
-			e.groups = []Group{
-				{ID: "A", Label: "A 组", Subtitle: "1 人", Multiplier: 1, PlayerIDs: []string{ids[0]}},
-				{ID: "B", Label: "B 组", Subtitle: "1 人", Multiplier: 1, PlayerIDs: []string{ids[1]}},
-				{ID: "C", Label: "C 组", Subtitle: "1 人", Multiplier: 1, PlayerIDs: []string{ids[2]}},
-			}
-		case len(ids) == 2:
-			e.groups = []Group{
-				{ID: "A", Label: "A 组", Subtitle: "1 人", Multiplier: 1, PlayerIDs: []string{ids[0]}},
-				{ID: "B", Label: "B 组", Subtitle: "1 人", Multiplier: 1, PlayerIDs: []string{ids[1]}},
-			}
-		case len(ids) == 1:
-			e.groups = []Group{
-				{ID: "A", Label: "A 组", Subtitle: "1 人", Multiplier: 1, PlayerIDs: []string{ids[0]}},
-			}
-		default:
+	default: // Mode221: five or more counted players (fewer play 各自为战, see effectiveMode)
+		if len(ids) < 5 {
 			e.groups = nil
+			return
+		}
+		// 212: 1-2楼 together, the lone 3楼 doubled, 4-5楼 together (same letters as the web's 212).
+		gA := []string{ids[0], ids[1]}
+		gB := []string{ids[2]}
+		gC := []string{ids[3], ids[4]}
+		for idx := 5; idx < len(ids); idx++ {
+			if idx%2 == 1 {
+				gA = append(gA, ids[idx])
+			} else {
+				gC = append(gC, ids[idx])
+			}
+		}
+		subA, subB, subC := fmt.Sprintf("%d 人小队", len(gA)), "单人双倍", fmt.Sprintf("%d 人小队", len(gC))
+		if floorOrdered && len(ids) == 5 {
+			subA, subB, subC = "1-2楼", "3楼 · 单人双倍", "4-5楼"
+		}
+		e.groups = []Group{
+			{ID: "A", Label: "A 组", Subtitle: subA, Multiplier: 1, PlayerIDs: gA},
+			{ID: "B", Label: "B 组", Subtitle: subB, Multiplier: 2, Accent: true, PlayerIDs: gB},
+			{ID: "C", Label: "C 组", Subtitle: subC, Multiplier: 1, PlayerIDs: gC},
 		}
 	}
 }
@@ -1496,7 +1519,7 @@ func (e *Engine) ShuffleGroups() error {
 	if len(e.activePlayersLocked()) == 0 {
 		return fmt.Errorf("当前参战名单为空，无法抽签")
 	}
-	if e.mode == ModeSolo {
+	if e.playModeLocked() == ModeSolo {
 		e.buildDefaultGroupsLocked(false)
 		e.groupsLocked = false
 		e.persistLocked()
@@ -1508,10 +1531,14 @@ func (e *Engine) ShuffleGroups() error {
 	return nil
 }
 
-// UnlockGroups unlocks groups so players can re-draw or adjust slots.
+// UnlockGroups unlocks groups so players can re-draw or adjust slots. When champ select already
+// fixed the floors, unlocking also goes back to the floor groups (212: 1-2楼 / 3楼 / 4-5楼).
 func (e *Engine) UnlockGroups() {
 	e.mu.Lock()
 	e.groupsLocked = false
+	if completeFloors(e.activePlayersLocked()) {
+		e.buildDefaultGroupsLocked(false)
+	}
 	e.persistLocked()
 	e.mu.Unlock()
 }
@@ -1591,7 +1618,7 @@ func (e *Engine) RenamePlayer(playerID, newName string) error {
 	effectiveName := e.players[idx].Name
 
 	// Keep solo group labels, active vote, and tonight's history display names consistent!
-	if e.mode == ModeSolo {
+	if e.playModeLocked() == ModeSolo {
 		for gi := range e.groups {
 			if len(e.groups[gi].PlayerIDs) == 1 && e.groups[gi].PlayerIDs[0] == playerID {
 				e.groups[gi].Label = effectiveName
@@ -1670,6 +1697,7 @@ func (e *Engine) RenamePlayer(playerID, newName string) error {
 			e.history[hi].ReportText = formatRoundReport(e.history[hi])
 		}
 	}
+	e.refreshLedgerLocked()
 
 	e.persistLocked()
 	return nil
@@ -2571,13 +2599,24 @@ func (e *Engine) ApplyMatchIngestWithOptions(ing cloud.MatchIngestPayload, opts 
 		}
 	}
 
+	if date, ok := e.archivedGameDateLocked(ing.GameID); ok {
+		return nil, fmt.Errorf("这局已经存进「按日期」里 %s 那晚，不会重复计算", date)
+	}
+
 	queueName := strings.TrimSpace(ing.QueueName)
 	if queueName == "" {
 		queueName = "海克斯大乱斗"
 	}
+	if !opts.Historical {
+		e.rollNightIfNeededLocked()
+	}
 
 	if ing.MatchOutcome == "remake" {
 		rr := e.recordRemakeLocked(ing.GameID, queueName, ing.GameDurationSec, "客户端判定提前重开，本局作废且不计入场次与胜场，已通过的个人系数保持不变")
+		if opts.PlayedAtMs > 0 {
+			e.stampRoundPlayedAtLocked(&rr, opts.PlayedAtMs, opts.Historical)
+			e.history[len(e.history)-1] = rr
+		}
 		e.persistLocked()
 		return &rr, nil
 	}
@@ -2703,12 +2742,15 @@ func (e *Engine) ApplyMatchIngestWithOptions(ing cloud.MatchIngestPayload, opts 
 	rr.ExcludedPlayers = excludedPlayers
 	rr.CrewSummary = strings.TrimSpace(opts.CrewSummary)
 	rr.CrewSource = strings.TrimSpace(opts.CrewSource)
+	e.stampRoundPlayedAtLocked(&rr, opts.PlayedAtMs, opts.Historical)
 	rr.ReportText = formatRoundReport(rr)
 
 	e.completeSingleRoundHooksLocked(rr.HookResults)
 	e.history = append(e.history, rr)
 	e.activeRoundID = rr.ID
-	e.sessionDate = e.todayDateStr()
+	if !opts.Historical || e.sessionDate == "" {
+		e.sessionDate = rr.SessionDate
+	}
 	e.lastRoundAt = rr.CreatedAt
 	e.persistLocked()
 	return &rr, nil
@@ -2722,10 +2764,26 @@ func (e *Engine) settleDecoupledIngestLocked(ing cloud.MatchIngestPayload, queue
 	crewMatchCount := 0
 	inCrew := make([]bool, len(ing.Players))
 	if hasCrewFilter {
+		// First pass: exact PUUID matches take priority and claim their normalized gameName so a
+		// stranger who shares the exact same display name (#tagLine differs) is never false-matched.
+		puuidClaimedNames := make(map[string]bool, len(ing.Players))
 		for i, ip := range ing.Players {
 			pu := lcu.CleanPUUID(ip.PUUID)
+			if pu != "" && opts.CrewPUUIDs[pu] {
+				inCrew[i] = true
+				crewMatchCount++
+				if nk := normName(ip.SummonerName); nk != "" {
+					puuidClaimedNames[nk] = true
+				}
+			}
+		}
+		// Second pass: name fallback for entries without PUUID or name-only acquaintances.
+		for i, ip := range ing.Players {
+			if inCrew[i] {
+				continue
+			}
 			nk := normName(ip.SummonerName)
-			if (pu != "" && opts.CrewPUUIDs[pu]) || (nk != "" && opts.CrewNames[nk]) {
+			if nk != "" && opts.CrewNames[nk] && !puuidClaimedNames[nk] {
 				inCrew[i] = true
 				crewMatchCount++
 			}
@@ -2765,6 +2823,7 @@ func (e *Engine) settleDecoupledIngestLocked(ing cloud.MatchIngestPayload, queue
 			ChampionName:  ip.ChampionName,
 			IsHost:        i == 0,
 			TeamID:        tid,
+			Floor:         ip.Floor,
 			AvatarColor:   avatarPalette[i%len(avatarPalette)],
 		}
 		if alias := e.recallAliasLocked(p); alias != "" {
@@ -2921,6 +2980,7 @@ func (e *Engine) settleDecoupledIngestLocked(ing cloud.MatchIngestPayload, queue
 	rr.ExcludedPlayers = excludedPlayers
 	rr.CrewSummary = strings.TrimSpace(opts.CrewSummary)
 	rr.CrewSource = strings.TrimSpace(opts.CrewSource)
+	e.stampRoundPlayedAtLocked(&rr, opts.PlayedAtMs, opts.Historical)
 	rr.ReportText = formatRoundReport(rr)
 
 	e.mode = savedMode
@@ -2931,9 +2991,18 @@ func (e *Engine) settleDecoupledIngestLocked(ing cloud.MatchIngestPayload, queue
 	if !opts.Historical {
 		e.completeSingleRoundHooksLocked(rr.HookResults)
 	}
+	wasEmpty := len(e.history) == 0
 	e.history = append(e.history, rr)
 	e.activeRoundID = rr.ID
-	e.sessionDate = e.todayDateStr()
+	if !opts.Historical {
+		e.sessionDate = rr.SessionDate
+	} else if wasEmpty || e.sessionDate == "" {
+		e.sessionDate = rr.SessionDate
+		if rr.SessionDate < e.todayDateStr() {
+			// User intentionally imported a past match/table: don't immediately nag with "昨日遗留账本".
+			e.overnightDismissedDate = e.todayDateStr()
+		}
+	}
 	e.lastRoundAt = rr.CreatedAt
 	e.persistLocked()
 	return &rr, nil
@@ -3297,6 +3366,7 @@ func (e *Engine) SettleManual(in ManualSettleInput) (*RoundResult, error) {
 	if len(e.activePlayersLocked()) == 0 {
 		return nil, fmt.Errorf("当前参战名单为空，无法结算")
 	}
+	e.rollNightIfNeededLocked()
 	queueName := strings.TrimSpace(in.QueueName)
 	if queueName == "" {
 		queueName = "海克斯大乱斗"
@@ -3433,6 +3503,7 @@ func (e *Engine) RecomputeRound(roundID string, mode Mode, syncLiveMode bool, sy
 		}
 		if lp, ok := liveByID[sp.PlayerID]; ok && !lp.Excluded {
 			cp := lp
+			cp.Floor = sp.Floor
 			if sp.PersonalFactor > 0 {
 				cp.Factor = clampFactor(sp.PersonalFactor)
 			}
@@ -3462,6 +3533,7 @@ func (e *Engine) RecomputeRound(roundID string, mode Mode, syncLiveMode bool, sy
 				ChampionID:    sp.ChampionID,
 				ChampionName:  sp.ChampionName,
 				TeamID:        teamID,
+				Floor:         sp.Floor,
 				Factor:        clampFactor(f),
 				AvatarColor:   sp.AvatarColor,
 			})
@@ -3757,6 +3829,7 @@ func (e *Engine) ExcludePlayerFromRound(roundID, playerID string) (*RoundResult,
 		if lp, ok := liveByID[sp.PlayerID]; ok {
 			cp := lp
 			cp.Excluded = false
+			cp.Floor = sp.Floor
 			if sp.PersonalFactor > 0 {
 				cp.Factor = clampFactor(sp.PersonalFactor)
 			}
@@ -3769,19 +3842,24 @@ func (e *Engine) ExcludePlayerFromRound(roundID, playerID string) (*RoundResult,
 			if f <= 0 {
 				f = DefaultFactor
 			}
-			puuid := ""
-			if isLikelyPUUID(sp.PlayerID) {
+			puuid := lcu.CleanPUUID(sp.PUUID)
+			if puuid == "" && isLikelyPUUID(sp.PlayerID) {
 				puuid = lcu.CleanPUUID(sp.PlayerID)
+			}
+			gName := sp.GameName
+			if gName == "" {
+				gName = sp.Name
 			}
 			roundPlayers = append(roundPlayers, Player{
 				ID:            sp.PlayerID,
 				PUUID:         puuid,
 				Name:          sp.Name,
-				GameName:      sp.Name,
+				GameName:      gName,
 				ProfileIconID: sp.ProfileIconID,
 				ChampionID:    sp.ChampionID,
 				ChampionName:  sp.ChampionName,
 				TeamID:        teamID,
+				Floor:         sp.Floor,
 				Factor:        clampFactor(f),
 				AvatarColor:   sp.AvatarColor,
 			})
@@ -3803,7 +3881,10 @@ func (e *Engine) ExcludePlayerFromRound(roundID, playerID string) (*RoundResult,
 	}
 
 	// Reconstruct the round's historical groups minus the excluded player
-	histMode := orig.Mode
+	histMode := orig.PickedMode
+	if histMode == "" {
+		histMode = orig.Mode
+	}
 	if histMode == "" {
 		histMode = e.mode
 	}
@@ -3914,6 +3995,13 @@ func (e *Engine) ExcludePlayerFromRound(roundID, playerID string) (*RoundResult,
 		}
 	}
 	rebuilt.ExcludedPlayers = nextExcludedPlayers
+	rebuilt.LayoutsBeforeExclude = cloneLayouts(orig.LayoutsBeforeExclude)
+	if foundInOrig != nil {
+		if rebuilt.LayoutsBeforeExclude == nil {
+			rebuilt.LayoutsBeforeExclude = make(map[string][]Group, 1)
+		}
+		rebuilt.LayoutsBeforeExclude[foundInOrig.PlayerID] = layoutOfRound(orig)
+	}
 	rebuilt.ReportText = formatRoundReport(rebuilt)
 	e.history[rIdx] = rebuilt
 	e.activeRoundID = rebuilt.ID
@@ -3992,10 +4080,11 @@ func (e *Engine) recordRemakeLocked(gameID, queueName string, durSec int, reason
 		RoundNumber:  roundNum,
 		GameID:       gameID,
 		QueueName:    queueName,
-		Mode:         e.mode,
+		Mode:         e.playModeLocked(),
+		PickedMode:   e.mode,
 		DurationSec:  durSec,
 		CreatedAt:    now.Format("15:04"),
-		SessionDate:  now.Format("2006-01-02"),
+		SessionDate:  gameNightDate(now),
 		IsRemake:     true,
 		RemakeReason: reason,
 		ReportText:   fmt.Sprintf("【海克斯大乱斗 · 第 %d 局】重开作废（不计胜场，个人系数保留）", roundNum),
@@ -4015,7 +4104,8 @@ func (e *Engine) buildSettledRoundLocked(
 	allBanned []cloud.BannedAugmentHit,
 	extraExcludedNames []string,
 ) RoundResult {
-	if !e.groupsValidLocked() {
+	mode := e.playModeLocked()
+	if !e.groupsValidLocked() || !groupsFitMode(e.groups, mode) {
 		e.buildDefaultGroupsLocked(false)
 	}
 	pMap := make(map[string]Player, len(e.players))
@@ -4072,6 +4162,7 @@ func (e *Engine) buildSettledRoundLocked(
 			ProfileIconID:   p.ProfileIconID,
 			AvatarColor:     p.AvatarColor,
 			TeamID:          p.TeamID,
+			Floor:           p.Floor,
 			ChampionID:      champID,
 			ChampionName:    champName,
 			RawDamage:       raw,
@@ -4133,9 +4224,9 @@ func (e *Engine) buildSettledRoundLocked(
 		if len(sg.Players) == 0 {
 			continue
 		}
-		if e.mode == ModeSolo && len(sg.Players) == 1 {
+		if mode == ModeSolo && len(sg.Players) == 1 {
 			sg.Label = sg.Players[0].Name
-			sg.Subtitle = "个人赛"
+			sg.Subtitle = "各自为战"
 		}
 		totalRaw += sg.RawDamage
 		totalScored += sg.ScoredDamage
@@ -4191,7 +4282,7 @@ func (e *Engine) buildSettledRoundLocked(
 
 	// Direct individual ranking table for ModeSolo (个人赛不按分组结算，直接按个人 #1..#N 排行)
 	var soloRanking []SettledSoloPlayer
-	if e.mode == ModeSolo && len(settledGroups) > 0 {
+	if mode == ModeSolo && len(settledGroups) > 0 {
 		soloRanking = make([]SettledSoloPlayer, 0, len(settledGroups))
 		rank := 1
 		for i, sg := range settledGroups {
@@ -4289,11 +4380,13 @@ func (e *Engine) buildSettledRoundLocked(
 		RoundNumber:    roundNum,
 		GameID:         gameID,
 		QueueName:      queueName,
-		Mode:           e.mode,
+		Mode:           mode,
+		PickedMode:     e.mode,
 		FormulaSummary: e.modeFormulaLocked(),
 		DurationSec:    durSec,
 		CreatedAt:      now.Format("15:04"),
-		SessionDate:    now.Format("2006-01-02"),
+		PlayedAtMs:     now.UnixMilli(),
+		SessionDate:    gameNightDate(now),
 		IsRemake:       false,
 		ScaleMaxPct:    scaleMax,
 		TotalRawDamage: totalRaw,
@@ -4307,7 +4400,7 @@ func (e *Engine) buildSettledRoundLocked(
 		BannedAugments: allBanned,
 		RawInputs:      rawInputsCopy,
 	}
-	rr.ReportText = formatRoundReport(rr)
+	e.applyLedgerLocked(&rr)
 	return rr
 }
 
@@ -4362,22 +4455,14 @@ func formatIntComma(n int64) string {
 
 func formatRoundReport(rr RoundResult) string {
 	var b strings.Builder
-	modeLabel := string(rr.Mode)
-	switch rr.Mode {
-	case ModeSolo:
-		modeLabel = "个人赛"
-	case Mode22:
-		modeLabel = "2+2"
-	case ModeCustom10:
-		modeLabel = "十人自定义"
-	}
+	modeLabel := ModeDisplayName(rr.Mode)
 	fmt.Fprintf(&b, "【%s · 伤害局第 %d 局 (%s)】\n", rr.QueueName, rr.RoundNumber, modeLabel)
 	if rr.FormulaSummary != "" {
 		fmt.Fprintf(&b, "计分口径：%s\n", rr.FormulaSummary)
 	}
 	if rr.Mode == ModeSolo && len(rr.SoloRanking) > 0 {
 		if len(rr.WinnerLabels) > 0 {
-			fmt.Fprintf(&b, "本局第一：%s（个人赛共 %d 人独立排行）\n", strings.Join(rr.WinnerLabels, " / "), len(rr.SoloRanking))
+			fmt.Fprintf(&b, "本局第一：%s（各自为战共 %d 人）\n", strings.Join(rr.WinnerLabels, " / "), len(rr.SoloRanking))
 		}
 		for _, sr := range rr.SoloRanking {
 			p := sr.Player
@@ -4453,6 +4538,19 @@ func formatRoundReport(rr RoundResult) string {
 			fmt.Fprintf(&b, "· [%s] %s vs %s（%s%s）：%s\n", kindTag, hk.PlayerAName, hk.PlayerBName, hk.RatioLabel, notePart, hk.FormulaText)
 		}
 	}
+	if len(rr.Ledger) > 0 || rr.LedgerNote != "" {
+		unit := rr.LedgerUnit
+		if unit == "" {
+			unit = "分"
+		}
+		b.WriteString("【本局记账 · 只记不结，散场统一结清】\n")
+		for _, ln := range rr.Ledger {
+			fmt.Fprintf(&b, "· %s → %s %s%s（%s）\n", ln.FromName, ln.ToName, FormatLedgerAmount(ln.Amount), unit, ln.Note)
+		}
+		if rr.LedgerNote != "" {
+			fmt.Fprintf(&b, "· %s\n", rr.LedgerNote)
+		}
+	}
 	if len(rr.ExcludedNames) > 0 {
 		fmt.Fprintf(&b, "已排除路人（未计入本局）：%s\n", strings.Join(rr.ExcludedNames, "、"))
 	}
@@ -4481,30 +4579,21 @@ func (e *Engine) SelectRound(roundID string) error {
 }
 
 // ResetTonight clears tonight's match history & leaderboard while keeping the current roster, custom names, hooks, and approved factors.
-func (e *Engine) ResetTonight() {
+// ResetTonight starts a new night: tonight's games are saved to the archive by date first, then
+// the ledger is emptied. If the archive cannot be written, nothing is cleared.
+func (e *Engine) ResetTonight() error {
 	e.mu.Lock()
-	e.history = nil
-	e.activeRoundID = ""
-	e.sessionDate = ""
-	e.lastRoundAt = ""
-	e.overnightDismissedDate = ""
+	defer e.mu.Unlock()
+	if err := e.archiveNightLocked(); err != nil {
+		return fmt.Errorf("保存到「按日期」记录失败，今晚的记录没有清空：%w", err)
+	}
+	e.clearNightLocked()
 	e.persistLocked()
-	e.mu.Unlock()
+	return nil
 }
 
 func leaderboardPlayerKey(p SettledPlayer) string {
-	id := strings.TrimSpace(p.PlayerID)
-	if id != "" &&
-		!strings.HasPrefix(id, "slot_") &&
-		!strings.HasPrefix(id, "manual_") &&
-		!strings.HasPrefix(id, "lcu_") &&
-		!strings.HasPrefix(id, "ing_") {
-		return "id:" + id
-	}
-	if nk := normName(p.Name); nk != "" {
-		return "name:" + nk
-	}
-	return id
+	return personKey(p)
 }
 
 func (e *Engine) computeLeaderboardLocked() LeaderboardSummary {
@@ -4846,10 +4935,11 @@ func (e *Engine) Snapshot() StateSnapshot {
 	if activeCount >= 2 {
 		step = 2
 	}
-	if e.groupsLocked || (e.mode == ModeSolo && activeCount >= 2) {
+	play := effectiveMode(e.mode, activeCount)
+	if e.groupsLocked || (play == ModeSolo && activeCount >= 2) {
 		step = 3
 	}
-	if activeRound != nil && !activeRound.IsRemake && len(history) > 0 && (e.groupsLocked || e.mode == ModeSolo) {
+	if activeRound != nil && !activeRound.IsRemake && len(history) > 0 && (e.groupsLocked || play == ModeSolo) {
 		step = 4
 	}
 
@@ -4857,6 +4947,8 @@ func (e *Engine) Snapshot() StateSnapshot {
 		Rev:             e.rev,
 		Instance:        e.instance,
 		Mode:            e.mode,
+		EffectiveMode:   play,
+		FloorOrdered:    e.groupsFollowFloorsLocked(),
 		ModeFormula:     e.modeFormulaLocked(),
 		RosterSource:    e.rosterSource,
 		IsDemo:          e.isDemo,
@@ -4873,6 +4965,9 @@ func (e *Engine) Snapshot() StateSnapshot {
 		History:         history,
 		Leaderboard:     e.computeLeaderboardLocked(),
 		OvernightLedger: e.computeOvernightLedgerLocked(),
+		TableSwitch:     e.computeTableSwitchLocked(),
+		LedgerRule:      e.ledgerRule,
+		NightLedger:     e.computeNightLedgerLocked(),
 	}
 }
 
@@ -5025,11 +5120,11 @@ func (e *Engine) loadDemo5pLocked(mode Mode) {
 		return
 	}
 
-	// 2+2+1 showcase: 3 earlier realistic rounds + Round 4 dramatic C-group ×2 comeback!
+	// 212 showcase: 3 earlier realistic rounds + Round 4 dramatic comeback of the lone 3楼 seat (B ×2)!
 	e.groups = []Group{
-		{ID: "A", Label: "A 组", Subtitle: "2 人小队", Multiplier: 1, PlayerIDs: []string{"dp1", "dp3"}},
-		{ID: "B", Label: "B 组", Subtitle: "2 人小队", Multiplier: 1, PlayerIDs: []string{"dp2", "dp5"}},
-		{ID: "C", Label: "C 组", Subtitle: "单人双倍", Multiplier: 2, Accent: true, PlayerIDs: []string{"dp4"}},
+		{ID: "A", Label: "A 组", Subtitle: "1-2楼", Multiplier: 1, PlayerIDs: []string{"dp1", "dp3"}},
+		{ID: "B", Label: "B 组", Subtitle: "3楼 · 单人双倍", Multiplier: 2, Accent: true, PlayerIDs: []string{"dp4"}},
+		{ID: "C", Label: "C 组", Subtitle: "4-5楼", Multiplier: 1, PlayerIDs: []string{"dp2", "dp5"}},
 	}
 	r1 := e.buildSettledRoundLocked("DEMO_221_1", "海克斯大乱斗", 940, map[string]ManualSettlePlayer{
 		"dp1": {PlayerID: "dp1", ChampionID: 126, ChampionName: "杰斯", RawDamage: 48600, Kills: 14, Deaths: 6, Assists: 17},
@@ -5042,9 +5137,9 @@ func (e *Engine) loadDemo5pLocked(mode Mode) {
 	e.history = append(e.history, r1)
 
 	e.groups = []Group{
-		{ID: "A", Label: "A 组", Subtitle: "2 人小队", Multiplier: 1, PlayerIDs: []string{"dp2", "dp4"}},
-		{ID: "B", Label: "B 组", Subtitle: "2 人小队", Multiplier: 1, PlayerIDs: []string{"dp1", "dp5"}},
-		{ID: "C", Label: "C 组", Subtitle: "单人双倍", Multiplier: 2, Accent: true, PlayerIDs: []string{"dp3"}},
+		{ID: "A", Label: "A 组", Subtitle: "1-2楼", Multiplier: 1, PlayerIDs: []string{"dp2", "dp4"}},
+		{ID: "B", Label: "B 组", Subtitle: "3楼 · 单人双倍", Multiplier: 2, Accent: true, PlayerIDs: []string{"dp3"}},
+		{ID: "C", Label: "C 组", Subtitle: "4-5楼", Multiplier: 1, PlayerIDs: []string{"dp1", "dp5"}},
 	}
 	r2 := e.buildSettledRoundLocked("DEMO_221_2", "海克斯大乱斗", 1045, map[string]ManualSettlePlayer{
 		"dp2": {PlayerID: "dp2", ChampionID: 222, ChampionName: "金克丝", RawDamage: 52400, Kills: 15, Deaths: 6, Assists: 16},
@@ -5061,11 +5156,11 @@ func (e *Engine) loadDemo5pLocked(mode Mode) {
 	r3.CreatedAt = "20:54"
 	e.history[len(e.history)-1] = r3
 
-	// Round 4 (Active): A(主播阿乐 1.15x + 老陈 1.00x) vs B(阿伟 1.00x + 小胖 1.10x) vs C(小林 ×2 单人双倍)
+	// Round 4 (Active): A(主播阿乐 1.15x + 老陈 1.00x) vs B(小林 ×2 单人双倍) vs C(阿伟 1.00x + 小胖 1.10x)
 	e.groups = []Group{
-		{ID: "A", Label: "A 组", Subtitle: "2 人小队", Multiplier: 1, PlayerIDs: []string{"dp1", "dp2"}},
-		{ID: "B", Label: "B 组", Subtitle: "2 人小队", Multiplier: 1, PlayerIDs: []string{"dp3", "dp4"}},
-		{ID: "C", Label: "C 组", Subtitle: "单人双倍", Multiplier: 2, Accent: true, PlayerIDs: []string{"dp5"}},
+		{ID: "A", Label: "A 组", Subtitle: "1-2楼", Multiplier: 1, PlayerIDs: []string{"dp1", "dp2"}},
+		{ID: "B", Label: "B 组", Subtitle: "3楼 · 单人双倍", Multiplier: 2, Accent: true, PlayerIDs: []string{"dp5"}},
+		{ID: "C", Label: "C 组", Subtitle: "4-5楼", Multiplier: 1, PlayerIDs: []string{"dp3", "dp4"}},
 	}
 	r4 := e.buildSettledRoundLocked("DEMO_221_4", "海克斯大乱斗", 1118, map[string]ManualSettlePlayer{
 		"dp1": {PlayerID: "dp1", ChampionID: 126, ChampionName: "杰斯", RawDamage: 45200, Kills: 14, Deaths: 6, Assists: 18},

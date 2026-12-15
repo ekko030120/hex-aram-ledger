@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -23,7 +24,7 @@ import (
 )
 
 // AppVersion is the semantic version of this binary (overridable via -ldflags -X).
-var AppVersion = "2.3.0"
+var AppVersion = "2.4.0"
 
 // SavedConfig persists non-sensitive assistant settings under %LOCALAPPDATA%\HexAramAssistant.
 type SavedConfig struct {
@@ -118,8 +119,15 @@ type RecentMatchSummary struct {
 	Damage          int      `json:"damage"`
 	DurationSec     int      `json:"durationSec"`
 	CreatedAt       string   `json:"createdAt,omitempty"`
+	CreatedAtMs     int64    `json:"createdAtMs,omitempty"`
+	EndAt           string   `json:"endAt,omitempty"`
+	IsRemake        bool     `json:"isRemake,omitempty"`
+	AbortedSolo     bool     `json:"abortedSolo,omitempty"`
+	EndOfGameResult string   `json:"endOfGameResult,omitempty"`
 	AlreadyImported bool     `json:"alreadyImported"`
 	ImportedRoundID string   `json:"importedRoundId,omitempty"`
+	ArchivedDate    string   `json:"archivedDate,omitempty"`
+	TableID         string   `json:"tableId,omitempty"`
 	CrewLabel       string   `json:"crewLabel,omitempty"`
 	CrewBadgeKind   string   `json:"crewBadgeKind,omitempty"`
 	CrewSize        int      `json:"crewSize,omitempty"`
@@ -128,9 +136,14 @@ type RecentMatchSummary struct {
 
 // RecentMatchesResult is returned by GET /api/recent-matches.
 type RecentMatchesResult struct {
-	Summoner          *LocalSummoner       `json:"summoner,omitempty"`
-	Matches           []RecentMatchSummary `json:"matches"`
-	SkippedOtherCount int                  `json:"skippedOtherCount"`
+	Summoner            *LocalSummoner       `json:"summoner,omitempty"`
+	Matches             []RecentMatchSummary `json:"matches"`
+	Tables              []RecentTableSummary `json:"tables"`
+	ConfirmedTableCount int                  `json:"confirmedTableCount"`
+	SoloMatches         []string             `json:"soloMatches,omitempty"`
+	AbortedMatches      []string             `json:"abortedMatches,omitempty"`
+	SkippedOtherCount   int                  `json:"skippedOtherCount"`
+	SkippedSummary      string               `json:"skippedSummary,omitempty"`
 }
 
 type cachedAsset struct {
@@ -842,8 +855,9 @@ func (e *Engine) ListRecentMatches(ctx context.Context) (*RecentMatchesResult, e
 			}
 		}
 	}
-	// Warm L3 friends + L4 own 20-game co-play cache (concurrency=2) with bounded non-blocking wait
-	e.warmCoplayCache(ctx, client, allGameIDs, 1500*time.Millisecond)
+	// Warm L3 friends + L4 own 20-game co-play cache (concurrency=2) with bounded non-blocking wait.
+	// 3.5s lets all 20 local loopback game details finish on first open so tables are ready immediately.
+	e.warmCoplayCache(ctx, client, allGameIDs, 3500*time.Millisecond)
 
 	e.mu.RLock()
 	localPUUID := e.localPUUID
@@ -851,7 +865,9 @@ func (e *Engine) ListRecentMatches(ctx context.Context) (*RecentMatchesResult, e
 	e.mu.RUnlock()
 
 	matches := make([]RecentMatchSummary, 0, len(rawGames))
+	tableCands := make([]tableCandidate, 0, len(rawGames))
 	skippedOther := 0
+	skippedByLabel := make(map[string]int)
 
 	for _, rawG := range rawGames {
 		gm, ok := rawG.(map[string]any)
@@ -861,6 +877,14 @@ func (e *Engine) ListRecentMatches(ctx context.Context) (*RecentMatchesResult, e
 		v := lcu.ClassifyGame(gm)
 		if !v.Counted {
 			skippedOther++
+			lbl := v.Label
+			if lbl == "" {
+				lbl = "其他模式"
+			}
+			if strings.EqualFold(lcu.AsIDString(gm["gameType"]), "CUSTOM_GAME") {
+				lbl += "自定义"
+			}
+			skippedByLabel[lbl]++
 			continue
 		}
 		gid := lcu.AsIDString(gm["gameId"])
@@ -885,24 +909,58 @@ func (e *Engine) ListRecentMatches(ctx context.Context) (*RecentMatchesResult, e
 		if champID > 0 {
 			champName = e.champs.Lookup(champID)
 		}
+		durSec := int(lcu.SafeInt64(gm["gameDuration"]))
 		createdStr := ""
+		endStr := ""
 		createdAtMs := lcu.ExtractGameCreationMs(gm)
-		if rawDate, ok := gm["gameCreationDate"].(string); ok && strings.TrimSpace(rawDate) != "" {
+		if createdAtMs > 0 {
+			ct := time.UnixMilli(createdAtMs).Local()
+			createdStr = ct.Format("01-02 15:04")
+			if durSec > 0 {
+				endStr = ct.Add(time.Duration(durSec) * time.Second).Format("15:04")
+			}
+		} else if rawDate, ok := gm["gameCreationDate"].(string); ok && strings.TrimSpace(rawDate) != "" {
 			if ts, pErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(rawDate)); pErr == nil {
+				createdAtMs = ts.UnixMilli()
 				createdStr = ts.Local().Format("01-02 15:04")
+				if durSec > 0 {
+					endStr = ts.Local().Add(time.Duration(durSec) * time.Second).Format("15:04")
+				}
 			} else if ts, pErr := time.Parse(time.RFC3339, strings.TrimSpace(rawDate)); pErr == nil {
+				createdAtMs = ts.UnixMilli()
 				createdStr = ts.Local().Format("01-02 15:04")
+				if durSec > 0 {
+					endStr = ts.Local().Add(time.Duration(durSec) * time.Second).Format("15:04")
+				}
 			}
 		}
 
-		// Annotate crew badge directly from cached L1-L4 data (0 blocking!)
+		// Annotate crew badge & table candidate directly from cached L1-L4 data (0 blocking!)
 		var crewLabel, crewKind string
 		var crewSize int
 		var crewNames []string
+		isRemake := lcu.IsRemake(gm)
+		abortedSolo := false
+		eogResult := ""
 		e.crew.mu.Lock()
 		rec := e.crew.coplayByGameID[gid]
 		e.crew.mu.Unlock()
+		impRID := importedRoundID[gid]
+		archDate, _ := e.damage.ArchivedGameDate(gid)
+
 		if rec != nil {
+			if rec.IsRemake {
+				isRemake = true
+			}
+			if rec.EndOfGameResult != "" {
+				eogResult = rec.EndOfGameResult
+			}
+			if durSec <= 0 && rec.DurationSec > 0 {
+				durSec = rec.DurationSec
+				if createdAtMs > 0 {
+					endStr = time.UnixMilli(createdAtMs).Local().Add(time.Duration(durSec) * time.Second).Format("15:04")
+				}
+			}
 			evalPlayers := make([]cloud.MatchIngestPlayer, 0, len(rec.CoPlayers)+1)
 			evalPlayers = append(evalPlayers, cloud.MatchIngestPlayer{
 				PUUID:        localPUUID,
@@ -915,17 +973,42 @@ func (e *Engine) ListRecentMatches(ctx context.Context) (*RecentMatchesResult, e
 				})
 			}
 			ev := e.evaluateMatchCrew(ctx, nil, gid, createdAtMs, rec.IsCustom, evalPlayers, false)
-			crewLabel = ev.BadgeLabel
-			crewKind = ev.BadgeKind
-			crewSize = ev.CrewSize
-			if len(ev.CrewDisplay) > 0 {
-				crewNames = ev.CrewDisplay
-			} else if len(ev.SuspectedNames) > 0 {
-				crewNames = ev.SuspectedNames
+			humanCnt := rec.HumanCount
+			if humanCnt <= 0 {
+				humanCnt = len(evalPlayers)
 			}
+			if (isRemake && humanCnt < 2) || ev.Source == "L1_custom_solo" {
+				abortedSolo = true
+				crewLabel = "单人自定义(未成桌)"
+				crewKind = "solo"
+				crewSize = humanCnt
+			} else {
+				crewLabel = ev.BadgeLabel
+				crewKind = ev.BadgeKind
+				crewSize = ev.CrewSize
+				if len(ev.CrewDisplay) > 0 {
+					crewNames = ev.CrewDisplay
+				} else if len(ev.SuspectedNames) > 0 {
+					crewNames = ev.SuspectedNames
+				}
+			}
+
+			tableCands = append(tableCands, tableCandidate{
+				GameID:          gid,
+				QueueName:       v.Label,
+				CreatedAtMs:     createdAtMs,
+				DurationSec:     durSec,
+				IsCustom:        rec.IsCustom,
+				IsRemake:        isRemake,
+				EndOfGameResult: eogResult,
+				HumanCount:      humanCnt,
+				Eval:            ev,
+				CrewMembers:     e.extractEvalTableMembers(ev, rec),
+				AlreadyImported: impRID != "",
+				ArchivedDate:    archDate,
+			})
 		}
 
-		impRID := importedRoundID[gid]
 		matches = append(matches, RecentMatchSummary{
 			GameID:          gid,
 			QueueID:         int(lcu.SafeInt64(gm["queueId"])),
@@ -938,10 +1021,16 @@ func (e *Engine) ListRecentMatches(ctx context.Context) (*RecentMatchesResult, e
 			Deaths:          deaths,
 			Assists:         assists,
 			Damage:          dmg,
-			DurationSec:     int(lcu.SafeInt64(gm["gameDuration"])),
+			DurationSec:     durSec,
 			CreatedAt:       createdStr,
+			CreatedAtMs:     createdAtMs,
+			EndAt:           endStr,
+			IsRemake:        isRemake,
+			AbortedSolo:     abortedSolo,
+			EndOfGameResult: eogResult,
 			AlreadyImported: impRID != "",
 			ImportedRoundID: impRID,
+			ArchivedDate:    archDate,
 			CrewLabel:       crewLabel,
 			CrewBadgeKind:   crewKind,
 			CrewSize:        crewSize,
@@ -949,11 +1038,46 @@ func (e *Engine) ListRecentMatches(ctx context.Context) (*RecentMatchesResult, e
 		})
 	}
 
+	tables, confirmedTables, soloIDs, abortedIDs, tableIDByGame := clusterRecentMatchesIntoTables(tableCands)
+	for i := range matches {
+		if tid := tableIDByGame[matches[i].GameID]; tid != "" {
+			matches[i].TableID = tid
+		}
+	}
+
+	skippedSummary := ""
+	if len(skippedByLabel) > 0 {
+		type kv struct {
+			k string
+			v int
+		}
+		parts := make([]kv, 0, len(skippedByLabel))
+		for k, v := range skippedByLabel {
+			parts = append(parts, kv{k, v})
+		}
+		sort.SliceStable(parts, func(i, j int) bool {
+			if parts[i].v != parts[j].v {
+				return parts[i].v > parts[j].v
+			}
+			return parts[i].k < parts[j].k
+		})
+		labels := make([]string, 0, len(parts))
+		for _, p := range parts {
+			labels = append(labels, fmt.Sprintf("%s ×%d", p.k, p.v))
+		}
+		skippedSummary = strings.Join(labels, "、")
+	}
+
 	snap := e.Snapshot()
 	return &RecentMatchesResult{
-		Summoner:          snap.Summoner,
-		Matches:           matches,
-		SkippedOtherCount: skippedOther,
+		Summoner:            snap.Summoner,
+		Matches:             matches,
+		Tables:              tables,
+		ConfirmedTableCount: confirmedTables,
+		SoloMatches:         soloIDs,
+		AbortedMatches:      abortedIDs,
+		SkippedOtherCount:   skippedOther,
+		SkippedSummary:      skippedSummary,
 	}, nil
 }
 
@@ -1010,6 +1134,9 @@ func (e *Engine) PullMatchByID(ctx context.Context, gameID string) (*cloud.Match
 	}
 	if rec := lcu.ExtractCoplayFromMatchDetail(detail, puuid, sid); rec != nil {
 		e.storeCoplayRecord(rec)
+	}
+	if date, ok := e.damage.ArchivedGameDate(p.GameID); ok {
+		return nil, fmt.Errorf("这局已经存进「按日期」里 %s 那晚，不会重复计算", date)
 	}
 	e.addLog("info", fmt.Sprintf("手动导入历史战绩：%s (gameId=%s · %d人)", p.QueueName, p.GameID, len(p.Players)))
 	e.deliverMatchIngestFull(ctx, client, p, true, lcu.ExtractGameCreationMs(detail))
@@ -1098,6 +1225,10 @@ func (e *Engine) PullLatestMatch(ctx context.Context) (*cloud.MatchIngestPayload
 			if len(p.Players) == 0 && p.MatchOutcome != "remake" {
 				continue
 			}
+			// Skip 1-person aborted custom rooms (e.g. Abort_TooFewPlayers practice rooms) when pulling latest real game.
+			if p.MatchOutcome == "remake" && len(p.Players) < 2 {
+				continue
+			}
 			if rec := lcu.ExtractCoplayFromMatchDetail(detail, puuid, sid); rec != nil {
 				e.storeCoplayRecord(rec)
 			}
@@ -1111,6 +1242,9 @@ func (e *Engine) PullLatestMatch(ctx context.Context) (*cloud.MatchIngestPayload
 		return nil, fmt.Errorf("最近 20 局里没有极地大乱斗 / 海克斯大乱斗（召唤师峡谷、斗魂竞技场、人机等其他模式不计入）")
 	}
 
+	if date, ok := e.damage.ArchivedGameDate(payload.GameID); ok {
+		return nil, fmt.Errorf("最近这局已经存进「按日期」里 %s 那晚（结束今晚时存的），不会重复计算", date)
+	}
 	e.addLog("info", fmt.Sprintf("手动拉取客户端最近战绩：%s (gameId=%s · %d人)", payload.QueueName, payload.GameID, len(payload.Players)))
 	e.deliverMatchIngestFull(ctx, client, *payload, true, createdAtMs)
 	cp := *payload
@@ -1746,13 +1880,17 @@ func (e *Engine) pollLobby(ctx context.Context, client *lcu.Client) {
 			e.mu.RUnlock()
 			if curPhase == "" || curPhase == "None" || curPhase == "Lobby" {
 				e.mu.Lock()
+				labelCleared := e.lobbySkipLabel != ""
 				e.lobbySkipLabel = ""
 				e.mu.Unlock()
 				e.clearLatestLobbyHandoff()
-				if e.damage.ClearLiveLobby() {
+				lobbyCleared := e.damage.ClearLiveLobby()
+				if lobbyCleared {
 					e.addLog("info", "当前未在游戏房间内，已清空大厅名单")
 				}
-				e.syncHUD()
+				if labelCleared || lobbyCleared {
+					e.syncHUD()
+				}
 			}
 		}
 		return
@@ -2033,12 +2171,17 @@ func (e *Engine) onPhaseTransition(ctx context.Context, client *lcu.Client, phas
 		}
 		e.mu.Unlock()
 		if phase == "None" {
+			// Runs on every 2.5 s poll while the client is idle: only redraw when something changed,
+			// otherwise every open window would refetch and re-render forever.
 			e.clearLatestLobbyHandoff()
-			e.clearActiveMatchCrewContext()
-			if e.damage.ClearLiveLobby() {
+			crewChanged := e.clearActiveMatchCrewContext()
+			lobbyCleared := e.damage.ClearLiveLobby()
+			if lobbyCleared {
 				e.addLog("info", "客户端当前不在游戏房间内，已清空实时大厅名单")
 			}
-			e.syncHUD()
+			if crewChanged || lobbyCleared {
+				e.syncHUD()
+			}
 		} else if phase == "Lobby" {
 			e.crew.mu.Lock()
 			e.crew.liveCloudPaused = false
@@ -2175,6 +2318,14 @@ func (e *Engine) captureChampSelect(ctx context.Context, client *lcu.Client, ses
 
 	if prevCount == 0 {
 		e.addLog("ok", fmt.Sprintf("已捕获选人楼层顺序（共 %d 楼，用于分组与楼层精准匹配）", len(snap.Entries)))
+	}
+	// Seat tonight's roster by floor: 212 reads 1-2楼 / 3楼 / 4-5楼 before the game even starts.
+	seats := make([]damage.FloorSeat, 0, len(snap.Entries))
+	for _, entry := range snap.Entries {
+		seats = append(seats, damage.FloorSeat{Floor: entry.Floor, PUUID: entry.PUUID, SummonerID: entry.SummonerID, Name: entry.SummonerName})
+	}
+	if e.damage.ApplyChampSelectFloors(seats) {
+		e.addLog("ok", "已按选人楼层顺序排好「对局」页（212 即 1-2楼 / 3楼 / 4-5楼）")
 	}
 
 	if !shouldPush {
@@ -2887,10 +3038,17 @@ func (e *Engine) deliverMatchIngestFull(ctx context.Context, client *lcu.Client,
 	}
 
 	var ingestOpts damage.IngestOptions
+	ingestOpts.PlayedAtMs = createdAtMs
 	isManualImport := allowAlreadySeen
 	if isManualImport {
 		ingestOpts.Historical = true
 		ingestOpts.KeepLiveRoster = true
+	}
+
+	// Never pollute tonight's multiplayer ledger with a live 1-person aborted custom practice room.
+	if !isManualImport && payloadCopy.MatchOutcome == "remake" && len(payloadCopy.Players) < 2 && localPUUID != "" {
+		e.addLog("info", fmt.Sprintf("检测到单人自定义中止局 (gameId=%s)，未计入今晚总榜", payloadCopy.GameID))
+		return
 	}
 
 	// Run 4-level crew detection whenever we know the logged-in local account and this isn't a remake
@@ -2984,6 +3142,8 @@ func (e *Engine) deliverMatchIngestFull(ctx context.Context, client *lcu.Client,
 			e.lastIngest = &stored
 			e.mu.Unlock()
 		}
+	} else if dErr != nil {
+		e.addLog("warn", fmt.Sprintf("本局没有记进今晚：%v", dErr))
 	}
 	// Refresh HUD AFTER damage settlement so 2+2+1 winner & banned augment alerts appear immediately
 	e.syncHUD()

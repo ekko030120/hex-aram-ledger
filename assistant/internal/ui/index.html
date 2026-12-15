@@ -607,6 +607,97 @@
     .rm-sub { font-size: 11.5px; color: var(--text-sec); font-variant-numeric: tabular-nums; }
     .win-tag { padding: 1px 6px; border-radius: 6px; font-size: 10.5px; font-weight: 700; background: var(--ok-soft); color: var(--ok); }
     .loss-tag { padding: 1px 6px; border-radius: 6px; font-size: 10.5px; font-weight: 700; background: var(--danger-soft); color: var(--danger); }
+    .table-summary-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding: 8px 11px;
+      border-radius: 10px;
+      background: var(--bg-recess);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--text-sec);
+    }
+    .table-card {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 12px 13px;
+      border-radius: 12px;
+      background: var(--bg-recess);
+      border: 1px solid var(--border);
+    }
+    .table-card.custom { border-color: var(--accent-border); }
+    .table-card.suspected { border-color: var(--warn-border); }
+    .table-card-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .table-card-title {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      font-size: 13.5px;
+      font-weight: 700;
+    }
+    .table-num-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      background: var(--accent-soft);
+      color: var(--accent);
+      border: 1px solid var(--accent-border);
+    }
+    .table-card-crew {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      font-size: 12px;
+    }
+    .table-card-meta {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      font-size: 11.5px;
+      color: var(--text-sec);
+      line-height: 1.5;
+    }
+    .table-split-note {
+      font-size: 11.5px;
+      color: var(--warn);
+      background: var(--warn-soft);
+      border: 1px solid var(--warn-border);
+      padding: 4px 8px;
+      border-radius: 8px;
+    }
+    .table-games-sub {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding-top: 6px;
+      border-top: 1px dashed var(--border);
+    }
+    .table-bucket-card {
+      padding: 9px 12px;
+      border-radius: 10px;
+      background: var(--bg-recess);
+      border: 1px dashed var(--border);
+      font-size: 12px;
+      color: var(--text-sec);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
     .hook-kind-row { display: flex; gap: 6px; flex-wrap: wrap; }
     .hook-kind-pill {
       padding: 5px 11px;
@@ -911,7 +1002,8 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
+      flex-wrap: wrap; /* narrow cards: buttons move under the name instead of hiding it */
+      gap: 6px 10px;
       min-width: 0;
       padding: 10px 12px;
       border-radius: 12px;
@@ -923,7 +1015,7 @@
     .player-row.swap-ready:hover { border-color: var(--accent-border); }
     .player-row.swap-selected { border-color: var(--accent); background: var(--accent-soft); }
 
-    .player-left { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; }
+    .player-left { display: flex; align-items: center; gap: 10px; flex: 1 1 128px; min-width: 0; }
     .avatar {
       width: 38px;
       height: 38px;
@@ -1089,6 +1181,7 @@
       align-items: center;
       gap: 5px;
       flex-shrink: 0;
+      margin-left: auto;
     }
     .mini-icon-btn {
       height: 27px;
@@ -1705,6 +1798,19 @@
     .rank-badge.r2 { background: rgba(217, 119, 87, 0.24); color: var(--accent); }
 
     .history-list { display: flex; flex-direction: column; gap: 8px; }
+    .ledger-lines { display: flex; flex-direction: column; gap: 4px; }
+    .ledger-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; font-variant-numeric: tabular-nums; padding: 2px 0; }
+    .ledger-line strong { color: var(--text); }
+    .ledger-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .ledger-grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+    @media (max-width: 860px) { .ledger-grid { grid-template-columns: 1fr; } }
+    .ledger-rule-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px 12px; align-items: center; padding: 10px 12px; margin-bottom: 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-recess); }
+    .ledger-rule-form label { display: flex; align-items: center; gap: 6px; font-size: 12.5px; }
+    .ledger-rule-form input[type="text"], .ledger-rule-form input[type="number"] { width: 76px; }
+    .ledger-rule-form .wide { grid-column: 1 / -1; }
+    .mini-icon-btn.armed { color: var(--danger); border-color: var(--danger); }
+    .remark-btn { border: none; background: transparent; cursor: pointer; padding: 0 2px; font-size: 12px; opacity: 0.75; }
+    .remark-btn:hover { opacity: 1; }
     .history-item {
       display: flex;
       align-items: center;
@@ -2003,7 +2109,16 @@
         <div id="overnightText" style="min-width:0;flex:1;"></div>
         <div class="btn-row">
           <button type="button" class="btn btn-sm" onclick="continueOvernightLedger()">继续沿用</button>
-          <button type="button" class="btn btn-primary btn-sm" onclick="startNewTonightFromOvernight()">开启今晚新局</button>
+          <button type="button" class="btn btn-primary btn-sm" id="overnightResetBtn" onclick="startNewTonightFromOvernight()">开启今晚新局</button>
+        </div>
+      </div>
+
+      <!-- Same-day table-switch prompt (prevents mixing two different tables on the same day) -->
+      <div class="overnight-strip" id="tableSwitchStrip" role="status">
+        <div id="tableSwitchText" style="min-width:0;flex:1;"></div>
+        <div class="btn-row">
+          <button type="button" class="btn btn-sm" onclick="continueCurrentTable()">继续算同一桌</button>
+          <button type="button" class="btn btn-primary btn-sm" id="tableSwitchArchiveBtn" onclick="archiveAndStartNewTable()">存档上一桌 · 开新桌</button>
         </div>
       </div>
 
@@ -2031,11 +2146,12 @@
           <div class="stage-left">
             <h1 class="stage-title" id="matchStageTitle">本局分组与系数</h1>
             <div class="mode-switch" role="group" aria-label="对局模式">
-              <button type="button" class="mode-pill" data-mode="2+2+1" onclick="changeMode('2+2+1')">2+2+1</button>
-              <button type="button" class="mode-pill" data-mode="2+2" onclick="changeMode('2+2')">2+2</button>
-              <button type="button" class="mode-pill" data-mode="solo" onclick="changeMode('solo')">个人赛</button>
+              <button type="button" class="mode-pill" data-mode="2+2+1" onclick="changeMode('2+2+1')" title="5 人：1-2楼一队、3楼单人×2、4-5楼一队；最低组给最高组，中间组不输不赢。不够 5 人自动各自为战">212</button>
+              <button type="button" class="mode-pill" data-mode="2+2" onclick="changeMode('2+2')" title="4 人两两一队，第 5 人放场外把挂位">2+2</button>
+              <button type="button" class="mode-pill" data-mode="solo" onclick="changeMode('solo')" title="每人单独比，最低的给其余每人记一份（5 人就是 4抓1）">各自为战</button>
               <button type="button" class="mode-pill" data-mode="custom10" onclick="changeMode('custom10')">十人自定义</button>
             </div>
+            <span class="factor-chip boosted" id="autoModeTag" style="display:none;" title="212 要 5 人、2+2 要 4 人；人不够时自动按各自为战算，人齐了自动回到你选的玩法"></span>
             <span class="sync-tag" id="setupSyncTag" title="分组 / 模式是否已同步到云端房间（朋友手机上的网页）"></span>
           </div>
           <div class="btn-row" id="matchToolbarRight">
@@ -2061,7 +2177,7 @@
         </div>
 
         <div id="swapHint" style="display:none;font-size:12px;color:var(--accent);padding:0 2px;">
-          分组已解锁：点击任意两位召唤师即可快速互换分组（含场外把挂位），或点击右上角「重新抽签」。
+          分组已解锁：点任意两位召唤师即可互换分组（含场外把挂位），或点右上角「重新抽签」随机分组。212 进选人后会自动按楼层分组（1-2楼 / 3楼 / 4-5楼），抽签锁定后点「解除锁定」就回到按楼层分组。
         </div>
 
         <section class="quick-start" id="quickStart" aria-label="三步开始">
@@ -2135,12 +2251,37 @@
             <span class="sub-tag" id="lbSub">重开局自动剔除，仅统计有效对局胜场与实际对英雄伤害</span>
           </div>
           <div class="btn-row">
-            <button type="button" class="btn" id="resetTonightBtn" onclick="resetTonight()">清空今晚</button>
+            <button type="button" class="btn" id="resetTonightBtn" onclick="resetTonight()" title="今晚的对局会存进下面的「按日期」，然后开始新的一晚">结束今晚 · 存档</button>
             <button type="button" class="btn btn-primary" onclick="copyLeaderboard()">复制总榜</button>
           </div>
         </div>
 
         <div class="kpi-grid" id="kpiGrid"></div>
+
+        <div class="panel" id="nightLedgerPanel">
+          <div class="panel-head">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span class="panel-title">🧾 今晚记账 · 散场统一结清</span>
+              <span class="sub-tag" id="ledgerRuleSummary"></span>
+            </div>
+            <div class="btn-row">
+              <button type="button" class="btn btn-sm" onclick="toggleLedgerRuleForm()">记账规则</button>
+              <button type="button" class="btn btn-primary btn-sm" id="copyNightLedgerBtn" onclick="copyNightLedger()">复制结清清单</button>
+            </div>
+          </div>
+          <div id="ledgerRuleForm" class="ledger-rule-form" style="display:none;">
+            <label>单位 <input type="text" id="ledgerUnitInput" maxlength="4" placeholder="分" /></label>
+            <label>主盘每份 <input type="number" id="ledgerMainInput" min="0" step="0.5" /></label>
+            <label>挂包每份 <input type="number" id="ledgerHookInput" min="0" step="0.5" /></label>
+            <label class="wide"><input type="checkbox" id="ledgerAllPairsInput" /> 全员互挂：每两个人之间都比原始伤害，低的给高的记一份挂包（已单独挂的那对不重复算）</label>
+            <div class="sub-tag wide">各自为战：最低的给其余每人记一份主盘（5 人就是 4抓1）。212 / 2+2：最低组给最高组，两人组每人一份、3楼单人两份，中间组不输不赢。并列垫底或并列第一时主盘作废，挂包照算。改规则会按新规则重算今晚每一局。</div>
+            <div class="btn-row wide">
+              <button type="button" class="btn btn-primary btn-sm" onclick="saveLedgerRule()">保存并重算今晚</button>
+              <button type="button" class="btn btn-sm" onclick="toggleLedgerRuleForm(false)">取消</button>
+            </div>
+          </div>
+          <div id="nightLedgerWrap"></div>
+        </div>
 
         <div class="panel">
           <div class="panel-head">
@@ -2164,6 +2305,17 @@
             <span class="sub-tag">点击任意对局回看双层伤害对比</span>
           </div>
           <div class="history-list" id="historyList"></div>
+        </div>
+
+        <div class="panel" id="archivePanel">
+          <div class="panel-head">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span class="panel-title">📅 按日期</span>
+              <span class="sub-tag">每晚结束或第二天打第一局时自动存档 · 同一备注的几个账号算一个人</span>
+            </div>
+            <button type="button" class="btn btn-sm" onclick="loadArchive(true)">刷新</button>
+          </div>
+          <div id="archiveWrap"><div class="sub-tag">切到这一页时自动读取…</div></div>
         </div>
       </section>
     </main>
@@ -2225,9 +2377,9 @@
       <div class="side-sec">
         <div class="side-sec-title"><span>快速体验示例 / 手动名单</span></div>
         <div class="btn-row">
-          <button type="button" class="btn btn-sm" onclick="loadDemo('5p')">5人 2+2+1</button>
+          <button type="button" class="btn btn-sm" onclick="loadDemo('5p')">5人 212</button>
           <button type="button" class="btn btn-sm" onclick="loadDemo('2+2')">2+2+把挂</button>
-          <button type="button" class="btn btn-sm" onclick="loadDemo('solo')">4人个人赛</button>
+          <button type="button" class="btn btn-sm" onclick="loadDemo('solo')">4人各自为战</button>
           <button type="button" class="btn btn-sm" onclick="loadDemo('10p')">10人自定义</button>
           <button type="button" class="btn btn-sm" onclick="loadDemo('remake')">重开示例</button>
           <button type="button" class="btn btn-primary btn-sm" id="exitDemoBtn" onclick="exitDemo()" style="display:none;">退出示例</button>
@@ -2342,9 +2494,9 @@
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
         <span class="sub-tag" style="font-weight:700;">本局结算模式：</span>
         <div class="mode-switch" id="manualSettleModeSwitch" role="group" aria-label="手动结算模式">
-          <button type="button" class="mode-pill" data-mmode="2+2+1" onclick="setManualSettleMode('2+2+1')">2+2+1</button>
+          <button type="button" class="mode-pill" data-mmode="2+2+1" onclick="setManualSettleMode('2+2+1')">212</button>
           <button type="button" class="mode-pill" data-mmode="2+2" onclick="setManualSettleMode('2+2')">2+2</button>
-          <button type="button" class="mode-pill" data-mmode="solo" onclick="setManualSettleMode('solo')">个人赛</button>
+          <button type="button" class="mode-pill" data-mmode="solo" onclick="setManualSettleMode('solo')">各自为战</button>
           <button type="button" class="mode-pill" data-mmode="custom10" onclick="setManualSettleMode('custom10')">十人自定义</button>
         </div>
       </div>
@@ -2357,11 +2509,24 @@
   </div>
 
   <!-- Recent Client ARAM / Hextech ARAM Matches Picker Modal -->
+  <div class="modal-wrap" id="remarkModal" onclick="if (event.target === this) closeRemarkModal()">
+    <div class="modal-box" style="max-width:420px;">
+      <strong style="font-size:15px;">给游戏账号写备注</strong>
+      <div class="sub-tag" id="remarkModalAccount"></div>
+      <input type="text" id="remarkModalInput" maxlength="24" placeholder="例如：老王（留空 = 去掉备注）" onkeydown="if (event.key === 'Enter') saveRemark()" />
+      <div class="sub-tag">备注会代替游戏名显示，今晚已结算的局也会一起改。同一个人的几个账号写同一个备注，记账和「按日期」统计就算一个人。</div>
+      <div class="btn-row" style="justify-content:flex-end;">
+        <button type="button" class="btn btn-sm" onclick="closeRemarkModal()">取消</button>
+        <button type="button" class="btn btn-primary btn-sm" onclick="saveRemark()">保存</button>
+      </div>
+    </div>
+  </div>
+
   <div class="modal-wrap" id="recentMatchesModal" onclick="if (event.target === this) closeRecentMatchesModal()">
-    <div class="modal-box" style="max-width:560px;">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+    <div class="modal-box" style="max-width:650px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
         <div>
-          <strong style="font-size:15px;">当前账号近期大乱斗战绩</strong>
+          <strong style="font-size:15px;">当前账号近期大乱斗战绩 · 智能分桌</strong>
           <div class="sub-tag" id="recentMatchesMeta">正在读取本机英雄联盟客户端战绩…</div>
         </div>
         <div class="btn-row">
@@ -2369,7 +2534,8 @@
           <button type="button" class="btn btn-sm" onclick="closeRecentMatchesModal()">关闭</button>
         </div>
       </div>
-      <div id="recentMatchesBody" class="recent-match-list"></div>
+      <div id="recentMatchesSummary" class="table-summary-bar" style="display:none;"></div>
+      <div id="recentMatchesBody" class="recent-match-list" style="max-height:430px;"></div>
       <div class="sub-tag" id="recentMatchesFoot" style="text-align:right;"></div>
     </div>
   </div>
@@ -2419,6 +2585,12 @@
       reloadingForUpdate: false,
       restartPollTimer: null,
       manualSettleMode: '2+2+1',
+      recentMatchesData: null,
+      recentViewMode: 'tables',
+      expandedTableIds: new Set(),
+      expandedBuckets: new Set(),
+      tableSwitchArmed: false,
+      tableSwitchTimer: null,
       hookFormOpen: false,
       editingHookId: null,
       hookDraft: {
@@ -2527,9 +2699,40 @@
       if (el) el.textContent = live.connected ? '实时推送（点击立即生效）' : '轮询中（每 2 秒）';
     }
 
-    const MODE_DISPLAY_LABELS = { '2+2+1': '2+2+1', '2+2': '2+2', solo: '个人赛', custom10: '十人自定义' };
+    const MODE_DISPLAY_LABELS = { '2+2+1': '212', '2+2': '2+2', solo: '各自为战', custom10: '十人自定义' };
     function modeDisplayLabel(m) {
-      return MODE_DISPLAY_LABELS[m] || m || '2+2+1';
+      return MODE_DISPLAY_LABELS[m] || m || '212';
+    }
+    // Same rule as the assistant: 212 needs 5 counted people and 2+2 four, fewer play 各自为战.
+    function playModeFor(picked, count) {
+      if (picked === '2+2+1' && count < 5) return 'solo';
+      if (picked === '2+2' && count < 4) return 'solo';
+      return picked;
+    }
+    // Ledger amounts are hundredths of a unit: 300 -> "3", 250 -> "2.5".
+    function fmtLedger(v) {
+      const n = Math.round(Number(v) || 0);
+      const sign = n < 0 ? '-' : '';
+      const a = Math.abs(n);
+      const whole = Math.floor(a / 100);
+      const frac = a % 100;
+      if (frac === 0) return sign + whole;
+      if (frac % 10 === 0) return `${sign}${whole}.${frac / 10}`;
+      return `${sign}${whole}.${String(frac).padStart(2, '0')}`;
+    }
+    function fmtLedgerSigned(v) {
+      return (Number(v) > 0 ? '+' : '') + fmtLedger(v);
+    }
+    function ledgerUnit(dmg) {
+      return (dmg && dmg.ledgerRule && dmg.ledgerRule.unit) || '分';
+    }
+    function netColor(v) {
+      return v > 0 ? 'var(--accent)' : v < 0 ? 'var(--danger)' : 'var(--text)';
+    }
+    function remarkBtnHtml(p) {
+      const gname = p.gameName || p.name || '';
+      if (!gname && !p.puuid) return '';
+      return `<button type="button" class="remark-btn" data-action="remark-open" data-puuid="${esc(p.puuid || '')}" data-gname="${esc(gname)}" data-name="${esc(p.name || '')}" title="给这个游戏账号写备注（同一个人的几个号写同一个备注，就算一个人）">✏️</button>`;
     }
 
     function fmtRatioNum(hundredths) {
@@ -2634,6 +2837,7 @@
       document.querySelectorAll('.nav-tab').forEach(b => {
         b.classList.toggle('active', Number(b.dataset.tab) === state.tab);
       });
+      if (state.tab === 2) loadArchive(false);
       for (let i = 0; i < 3; i++) {
         document.getElementById('pane' + i).classList.toggle('active', i === state.tab);
       }
@@ -2766,7 +2970,21 @@
           const timePart = ov.lastTime ? ` · 最后一局 ${ov.lastTime}` : '';
           setHTML(
             document.getElementById('overnightText'),
-            `<strong>检测到${esc(dtLbl)}账本（共 ${cnt} 局${esc(timePart)}）</strong><span style="color:var(--text-sec);margin-left:6px;">继续沿用这份账本，还是清空开启今晚新局？</span>`
+            `<strong>检测到${esc(dtLbl)}账本（共 ${cnt} 局${esc(timePart)}）</strong><span style="color:var(--text-sec);margin-left:6px;">继续沿用这份账本，还是把它存进「按日期」再开今晚新局？不选的话，今晚第一局结算时会自动存档。</span>`
+          );
+        }
+      }
+
+      // Same-day table-switch prompt (different crew or long break while an earlier table is open)
+      const tsStrip = document.getElementById('tableSwitchStrip');
+      if (tsStrip) {
+        const ts = (!dmg?.isDemo && !dmg?.overnightLedger && dmg?.tableSwitch) ? dmg.tableSwitch : null;
+        tsStrip.classList.toggle('show', Boolean(ts));
+        if (ts) {
+          const rangePart = ts.prevTimeRange ? `（${ts.prevTimeRange}）` : '';
+          setHTML(
+            document.getElementById('tableSwitchText'),
+            `<strong>检测到换桌 · 上一桌已打 ${ts.prevRounds || 0} 局${esc(rangePart)}</strong><span style="color:var(--text-sec);margin-left:6px;">${esc(ts.reason || '当前房间队友已变化')}。建议先将上一桌独立存档再开新桌，防止两桌账单混算。</span>`
           );
         }
       }
@@ -3031,14 +3249,25 @@
       document.querySelectorAll('#pane0 .mode-pill[data-mode]').forEach(btn => {
         btn.classList.toggle('active', btn.dataset.mode === dmg.mode);
       });
+      // 212 needs 5 people and 2+2 four: with fewer, everybody plays for themselves automatically.
+      const playMode = dmg.effectiveMode || dmg.mode;
+      const countedNow = (dmg.players || []).filter(p => !p.excluded).length;
+      const autoTag = document.getElementById('autoModeTag');
+      if (autoTag) {
+        const isAuto = playMode !== dmg.mode && countedNow > 0;
+        autoTag.style.display = isAuto ? 'inline-flex' : 'none';
+        autoTag.textContent = isAuto ? `当前 ${countedNow} 人 · 自动各自为战` : '';
+      }
 
-      const isSoloMode = dmg.mode === 'solo';
+      const isSoloMode = playMode === 'solo';
       const stageTitle = document.getElementById('matchStageTitle');
       if (stageTitle) {
         stageTitle.textContent = isSoloMode
-          ? '个人赛参战名单与系数'
-          : dmg.mode === '2+2'
+          ? '各自为战 · 参战名单与系数'
+          : playMode === '2+2'
           ? '2+2 分组与独立把挂'
+          : playMode === '2+2+1'
+          ? (dmg.floorOrdered ? '212 · 按选人楼层分组' : '212 · 分组与系数')
           : '本局分组与系数';
       }
       const step3Lbl = document.getElementById('step3Label');
@@ -3127,6 +3356,7 @@
                     ${p.customName && p.gameName && p.customName !== p.gameName ? `<span class="sub-tag" style="font-size:10.5px;" title="${esc(origHint)}">(已改名)</span>` : ''}
                   </div>
                   <div class="p-sub">
+                    ${p.floor ? `<span class="factor-chip" title="选人阶段楼层（1楼在最上面）">${p.floor}楼</span>` : ''}
                     <span class="factor-chip ${isBoosted ? 'boosted' : ''}">${factorLabel}</span>
                     ${liveChamp ? `<span class="champ-pill" title="当前使用英雄">${esc(liveChamp)}</span>` : ''}
                   </div>
@@ -3201,17 +3431,17 @@
             <div class="solo-roster-card">
               <div class="group-head" style="padding-bottom:8px;">
                 <div class="group-name">
-                  <span>个人赛参战名单</span>
+                  <span>各自为战 · 参战名单</span>
                   <span class="factor-chip boosted">共 ${activePlayers.length} 人 · 不分组</span>
                 </div>
-                <span class="sub-tag">赛后直接按个人计分 #1 ~ #${Math.max(1, activePlayers.length)} 排行</span>
+                <span class="sub-tag">赛后按个人计分排名，最低的给其余每人记一份主盘${activePlayers.length === 5 ? '（4抓1）' : ''}</span>
               </div>
               <div class="solo-roster-grid">${soloRows || '<div class="sub-tag">等待加入参战玩家...</div>'}</div>
             </div>
           `);
         } else {
           const groups = dmg.groups || [];
-          container.className = dmg.mode === 'custom10'
+          container.className = playMode === 'custom10'
             ? 'groups-grid-2'
             : groups.length <= 2
             ? 'groups-grid-2'
@@ -3701,7 +3931,7 @@
       }
 
       copyBtn.disabled = false;
-      const modeName = r.mode === 'solo' ? '个人赛排行' : r.mode === '2+2' ? '2+2 伤害结算' : r.mode === 'custom10' ? '十人自定义结算' : '2+2+1 伤害结算';
+      const modeName = r.mode === 'solo' ? '各自为战' : r.mode === '2+2' ? '2+2 伤害结算' : r.mode === 'custom10' ? '十人自定义结算' : '212 伤害结算';
       title.textContent = `第 ${r.roundNumber} 局 · ${modeName}`;
       sub.textContent = `${r.queueName || '海克斯大乱斗'} · 时长 ${fmtDur(r.durationSec)} · ${r.createdAt || ''}`;
 
@@ -3720,20 +3950,28 @@
       }
 
       const roundMode = r.mode || '2+2+1';
-      const liveMode = dmg.mode || '2+2+1';
+      const roundCount = (r.groups || []).reduce((acc, g) => acc + (g.players || []).length, 0) + (r.outsidePlayers || []).length;
+      // What the 「对局」 page's style would play with this game's head count (212 with 4 people = 各自为战).
+      const liveMode = playModeFor(dmg.mode || '2+2+1', roundCount);
       const liveActiveCount = (!dmg.placeholder && !dmg.isDemo)
         ? (dmg.players || []).filter(p => !p.excluded).length
         : 0;
       const modeMismatch = liveActiveCount >= 2 && roundMode !== liveMode;
+      const autoNote = (r.pickedMode && r.pickedMode !== r.mode)
+        ? `<span class="sub-tag">选的是「${esc(modeDisplayLabel(r.pickedMode))}」，本局只有 ${roundCount} 人，自动按各自为战算</span>`
+        : '';
       const settleModeBarHtml = `
         <div class="settle-mode-bar ${modeMismatch ? 'mismatch' : ''}">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             <strong>本局结算方式：</strong>
             <div class="mode-switch" role="group" aria-label="切换本局结算方式">
-              ${['2+2+1', '2+2', 'solo', 'custom10'].map(m =>
-                `<button type="button" class="mode-pill ${roundMode === m ? 'active' : ''}" data-action="recompute-mode" data-rid="${esc(r.id)}" data-mode="${m}">${esc(modeDisplayLabel(m))}</button>`
-              ).join('')}
+              ${['2+2+1', '2+2', 'solo', 'custom10'].map(m => {
+                const need = m === '2+2+1' ? 5 : m === '2+2' ? 4 : 0;
+                const tooFew = need > 0 && roundCount < need;
+                return `<button type="button" class="mode-pill ${roundMode === m ? 'active' : ''}" data-action="recompute-mode" data-rid="${esc(r.id)}" data-mode="${m}" ${tooFew ? `disabled title="本局只有 ${roundCount} 人，${esc(modeDisplayLabel(m))} 需要 ${need} 人"` : ''}>${esc(modeDisplayLabel(m))}</button>`;
+              }).join('')}
             </div>
+            ${autoNote}
           </div>
           ${modeMismatch
             ? `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
@@ -3832,7 +4070,7 @@
             <div class="hero-left">
               <div class="hero-avatars">${heroAvatars}</div>
               <div>
-                <div class="hero-kicker">🏆 个人赛第 1 名 · 共 ${r.soloRanking.length} 人独立排行</div>
+                <div class="hero-kicker">🏆 第 1 名 · 各自为战共 ${r.soloRanking.length} 人</div>
                 <div class="hero-name">${esc(winnerNames)}</div>
                 <div class="hero-sub">原始伤害 ${fmtNum(top.player.rawDamage)}（占比 ${top.rawSharePct.toFixed(1)}%）× 系数 ${fmtFactor(top.player.personalFactor)} → 计分占比 ${top.scoredSharePct.toFixed(1)}%</div>
               </div>
@@ -3870,7 +4108,7 @@
                   ${renderAvatar(p, 'avatar-sm', '', state.sys?.lcuStatus === 'connected' ? p.championId : 0)}
                   <div style="min-width:0;">
                     <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:700;font-size:14px;">
-                      <span>${esc(p.name)}</span>
+                      <span title="${esc(p.gameName && p.gameName !== p.name ? '游戏ID：' + p.gameName : '')}">${esc(p.name)}</span>${remarkBtnHtml(p)}
                       ${p.championName ? `<span class="champ-pill">${esc(p.championName)}</span>` : ''}
                       <span class="sub-tag">${p.kills}/${p.deaths}/${p.assists}</span>
                       ${sr.isWinner ? '<span class="factor-chip boosted">🏆 第 1 名</span>' : ''}
@@ -3904,7 +4142,7 @@
           `;
         }).join('');
 
-        setHTML(body, infoMetaHtml + heroHtml + legendHtml + `<div class="settle-stack">${soloCardsHtml}</div>` + hooksHtml);
+        setHTML(body, infoMetaHtml + heroHtml + legendHtml + `<div class="settle-stack">${soloCardsHtml}</div>` + renderRoundLedgerHtml(r, dmg) + hooksHtml);
         return;
       }
 
@@ -3960,7 +4198,7 @@
             <div class="sp-pill">
               ${renderAvatar(p, 'avatar-sm', '', state.sys?.lcuStatus === 'connected' ? p.championId : 0)}
               <div>
-                <div style="font-weight:700;">${esc(p.name)} <span class="sub-tag">${esc(p.championName || '')} ${p.kills}/${p.deaths}/${p.assists}</span></div>
+                <div style="font-weight:700;"><span title="${esc(p.gameName && p.gameName !== p.name ? '游戏ID：' + p.gameName : '')}">${esc(p.name)}</span>${remarkBtnHtml(p)} <span class="sub-tag">${p.floor ? p.floor + '楼 · ' : ''}${esc(p.championName || '')} ${p.kills}/${p.deaths}/${p.assists}</span></div>
                 <div style="font-size:11px;color:var(--text-sec);">原始 ${fmtNum(p.rawDamage)} × ${multStr} = <strong style="color:var(--text);">${fmtNum(p.scoredDamage)}</strong></div>
               </div>
               ${banHtml}
@@ -3975,6 +4213,7 @@
               <div class="group-name">
                 <span class="rank-badge ${idx === 0 ? 'r1' : idx === 1 ? 'r2' : ''}">${idx + 1}</span>
                 <span>${esc(g.label)}</span>
+                ${g.subtitle && g.subtitle !== '各自为战' ? `<span class="sub-tag">${esc(g.subtitle.replace(' · 单人双倍', ''))}</span>` : ''}
                 ${g.multiplier > 1 ? '<span class="mult-tag">×2 单人双倍</span>' : ''}
                 ${g.isWinner ? '<span class="factor-chip boosted">本局胜出</span>' : ''}
               </div>
@@ -4011,7 +4250,38 @@
         </div>
       ` : '';
 
-      setHTML(body, infoMetaHtml + heroHtml + legendHtml + `<div class="settle-stack">${cardsHtml}</div>` + outsideHtml + hooksHtml);
+      setHTML(body, infoMetaHtml + heroHtml + legendHtml + `<div class="settle-stack">${cardsHtml}</div>` + outsideHtml + renderRoundLedgerHtml(r, dmg) + hooksHtml);
+    }
+
+    // 本局记账: what this game adds to tonight's ledger. Nothing is settled here.
+    function renderRoundLedgerHtml(r, dmg) {
+      const lines = r.ledger || [];
+      if (!lines.length && !r.ledgerNote) return '';
+      const unit = r.ledgerUnit || ledgerUnit(dmg);
+      const rule = dmg.ledgerRule || {};
+      const net = {};
+      const names = {};
+      lines.forEach(ln => {
+        net[ln.fromKey] = (net[ln.fromKey] || 0) - ln.amount;
+        net[ln.toKey] = (net[ln.toKey] || 0) + ln.amount;
+        names[ln.fromKey] = ln.fromName;
+        names[ln.toKey] = ln.toName;
+      });
+      const chips = Object.keys(net).sort((a, b) => net[b] - net[a]).map(k =>
+        `<span class="factor-chip ${net[k] > 0 ? 'boosted' : ''}">${esc(names[k])} ${fmtLedgerSigned(net[k])}</span>`
+      ).join('');
+      return `
+        <div class="panel" style="margin-top:12px;">
+          <div class="panel-head">
+            <span class="panel-title">🧾 本局记账 · 只记不结</span>
+            <span class="sub-tag">散场在「总榜」统一结清 · 主盘 ${fmtLedger(rule.mainStake)}${esc(unit)} · 挂包 ${fmtLedger(rule.hookStake)}${esc(unit)}</span>
+          </div>
+          ${lines.length ? `<div class="ledger-lines">${lines.map(ln => `
+            <div class="ledger-line"><span>${esc(ln.fromName)} → ${esc(ln.toName)}</span><strong>${fmtLedger(ln.amount)} ${esc(unit)}</strong><span class="sub-tag">${esc(ln.note || '')}</span></div>`).join('')}
+          </div>` : ''}
+          ${r.ledgerNote ? `<div class="sub-tag" style="margin-top:6px;color:var(--warn);">${esc(r.ledgerNote)}</div>` : ''}
+          ${chips ? `<div class="ledger-chips">${chips}</div>` : ''}
+        </div>`;
     }
 
     function renderTabLeaderboard() {
@@ -4083,6 +4353,15 @@
         `);
       }
 
+      renderNightLedger(dmg);
+      if (state.tab === 2) {
+        const stamp = `${dmg.instance || ''}:${dmg.rev || 0}`;
+        if (state.archiveStamp !== stamp && Date.now() - (state.archiveLoadedAt || 0) > 2500) {
+          state.archiveStamp = stamp;
+          loadArchive(false);
+        }
+      }
+
       const lbHooksPanel = document.getElementById('lbHooksPanel');
       const lbHooksWrap = document.getElementById('lbHooksWrap');
       if (lbHooksPanel && lbHooksWrap) {
@@ -4132,7 +4411,7 @@
           const topScore = (r.mode === 'solo' && r.soloRanking?.length)
             ? (r.soloRanking[0]?.player?.scoredDamage || 0)
             : (r.groups?.[0]?.scoredDamage || 0);
-          const modeTxt = r.mode === 'solo' ? '个人赛' : r.mode === '2+2' ? '2+2' : r.mode === 'custom10' ? '十人自定义' : '2+2+1';
+          const modeTxt = modeDisplayLabel(r.mode);
           const hkCount = (r.hookResults || []).length;
           return `
             <div class="history-item" data-action="inspect-round" data-rid="${esc(r.id)}">
@@ -4147,6 +4426,200 @@
           `;
         }).join(''));
       }
+    }
+
+    // 今晚记账: every person's net result and the few payments that settle the night.
+    function renderNightLedger(dmg) {
+      const wrap = document.getElementById('nightLedgerWrap');
+      if (!wrap) return;
+      const nl = dmg.nightLedger || {};
+      const rule = dmg.ledgerRule || {};
+      const unit = (nl.rule && nl.rule.unit) || ledgerUnit(dmg);
+      const summary = document.getElementById('ledgerRuleSummary');
+      if (summary) {
+        summary.textContent = `主盘 ${fmtLedger(rule.mainStake)}${unit} · 挂包 ${fmtLedger(rule.hookStake)}${unit}${rule.allPairsHook ? ' · 全员互挂' : ''} · 每局自动记，不用转`;
+      }
+      const copyBtn = document.getElementById('copyNightLedgerBtn');
+      if (copyBtn) copyBtn.disabled = !nl.text;
+      if (!nl.rounds) {
+        setHTML(wrap, '<div class="sub-tag" style="padding:10px 2px;">今晚还没有记账。每局打完会自动记一笔（不用转），散场在这里一次结清。</div>');
+        return;
+      }
+      const rows = (nl.balances || []).map(b => `
+        <tr>
+          <td style="font-weight:700;">${esc(b.name)}</td>
+          <td class="num">${b.games}</td>
+          <td class="num"><strong style="color:${netColor(b.net)};">${fmtLedgerSigned(b.net)} ${esc(unit)}</strong></td>
+        </tr>`).join('');
+      const transfers = nl.transfers || [];
+      setHTML(wrap, `
+        <div class="ledger-grid">
+          <div>
+            <table>
+              <thead><tr><th>谁</th><th class="num">局数</th><th class="num">今晚净额</th></tr></thead>
+              <tbody>${rows}</tbody>
+            </table>
+            <div class="sub-tag" style="margin:6px 2px 0;">同一个人用了几个号？在「结算」页点名字旁 ✏️ 写同一个备注，就会合成一行。</div>
+          </div>
+          <div>
+            <div class="panel-title" style="font-size:13px;margin-bottom:6px;">散场结清（${transfers.length} 笔）</div>
+            ${transfers.length
+              ? `<div class="ledger-lines">${transfers.map(t => `<div class="ledger-line"><span>${esc(t.fromName)} → ${esc(t.toName)}</span><strong>${fmtLedger(t.amount)} ${esc(unit)}</strong></div>`).join('')}</div>`
+              : '<div class="sub-tag">大家持平，不用结</div>'}
+          </div>
+        </div>`);
+    }
+
+    function toggleLedgerRuleForm(force) {
+      const form = document.getElementById('ledgerRuleForm');
+      if (!form) return;
+      const open = typeof force === 'boolean' ? force : form.style.display === 'none';
+      if (open) {
+        const rule = state.damage?.ledgerRule || {};
+        document.getElementById('ledgerUnitInput').value = rule.unit || '分';
+        document.getElementById('ledgerMainInput').value = String((Number(rule.mainStake) || 0) / 100);
+        document.getElementById('ledgerHookInput').value = String((Number(rule.hookStake) || 0) / 100);
+        document.getElementById('ledgerAllPairsInput').checked = Boolean(rule.allPairsHook);
+      }
+      form.style.display = open ? 'grid' : 'none';
+    }
+
+    async function saveLedgerRule() {
+      const toHundredths = (id) => {
+        const v = Number(document.getElementById(id).value);
+        return Number.isFinite(v) && v > 0 ? Math.round(v * 100) : 0;
+      };
+      try {
+        state.damage = await postJSON('/api/damage/ledger-rule', {
+          unit: document.getElementById('ledgerUnitInput').value.trim(),
+          mainStake: toHundredths('ledgerMainInput'),
+          hookStake: toHundredths('ledgerHookInput'),
+          allPairsHook: document.getElementById('ledgerAllPairsInput').checked
+        });
+        toggleLedgerRuleForm(false);
+        renderAll();
+        showToast('记账规则已保存，今晚每一局已按新规则重算');
+      } catch (e) { showToast(e.message); }
+    }
+
+    async function copyNightLedger() {
+      await copyTextSafe(state.damage?.nightLedger?.text || '', '已复制今晚结清清单');
+    }
+
+    // 按日期: archived nights (newest first) and all-time totals per person.
+    async function loadArchive(showMsg) {
+      const wrap = document.getElementById('archiveWrap');
+      if (!wrap) return;
+      state.archiveLoadedAt = Date.now();
+      try {
+        const res = await fetch('/api/damage/archive');
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || ('读取失败 (' + res.status + ')'));
+        state.archiveView = data;
+        renderArchive();
+        if (showMsg) showToast('已刷新按日期记录');
+      } catch (e) {
+        setHTML(wrap, `<div class="sub-tag" style="color:var(--warn);">按日期记录读取失败：${esc(e.message)}</div>`);
+      }
+    }
+
+    function renderArchive() {
+      const wrap = document.getElementById('archiveWrap');
+      const v = state.archiveView;
+      if (!wrap || !v) return;
+      const unit = v.unit || '分';
+      const nights = v.nights || [];
+      const totals = v.totals || [];
+      if (!nights.length && !totals.length) {
+        setHTML(wrap, '<div class="sub-tag" style="padding:10px 2px;">还没有存档。点右上「结束今晚 · 存档」，或第二天打第一局时，前一晚会自动存进这里。</div>');
+        return;
+      }
+      const totalsHtml = totals.length ? `
+        <table>
+          <thead><tr><th>谁</th><th class="num">晚数</th><th class="num">局数</th><th class="num">胜场</th><th class="num">累计净额</th></tr></thead>
+          <tbody>${totals.map(t => `
+            <tr>
+              <td style="font-weight:700;">${esc(t.name)}</td>
+              <td class="num">${t.nights}</td>
+              <td class="num">${t.games}</td>
+              <td class="num">${t.wins}</td>
+              <td class="num"><strong style="color:${netColor(t.net)};">${fmtLedgerSigned(t.net)}</strong></td>
+            </tr>`).join('')}
+          </tbody>
+        </table>
+        <div class="sub-tag" style="margin:6px 2px 10px;">累计含今晚还没存档的对局；每晚按当晚的记账规则算（当前单位：${esc(unit)}）</div>` : '';
+      const nightsHtml = nights.map(n => {
+        const people = (n.people || []).map(p =>
+          `<span class="factor-chip ${p.net > 0 ? 'boosted' : ''}">${esc(p.name)} ${fmtLedgerSigned(p.net)}</span>`
+        ).join('');
+        const nUnit = n.unit || unit;
+        const settle = (n.transfers || []).map(t => `${esc(t.fromName)} → ${esc(t.toName)} ${fmtLedger(t.amount)}${esc(nUnit)}`).join('；');
+        const key = n.id || n.date;
+        const armed = state.archiveDeleteArmed === key;
+        const labelPart = n.tableLabel ? ` · ${n.tableLabel}` : '';
+        return `
+          <div class="history-item" style="cursor:default;flex-direction:column;align-items:stretch;gap:6px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                <strong>${esc(n.date)}${esc(labelPart)}</strong>
+                <span class="sub-tag">${n.rounds} 局${n.remakes ? ` · 重开 ${n.remakes} 局` : ''} · 单位 ${esc(nUnit)}</span>
+              </div>
+              <button type="button" class="mini-icon-btn danger-soft ${armed ? 'armed' : ''}" data-action="archive-delete" data-date="${esc(key)}" title="删除这一桌存档（再点一次确认）">${armed ? '再点一次确认删除' : '删除'}</button>
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;">${people}</div>
+            <div class="sub-tag">结清：${settle || '持平，不用结'}</div>
+          </div>`;
+      }).join('');
+      setHTML(wrap, totalsHtml + `<div class="history-list">${nightsHtml}</div>`);
+    }
+
+    async function deleteArchivedNight(date) {
+      if (!date) return;
+      if (state.archiveDeleteArmed !== date) {
+        state.archiveDeleteArmed = date;
+        renderArchive();
+        clearTimeout(state.archiveDeleteTimer);
+        state.archiveDeleteTimer = setTimeout(() => {
+          state.archiveDeleteArmed = '';
+          renderArchive();
+        }, 3200);
+        return;
+      }
+      state.archiveDeleteArmed = '';
+      clearTimeout(state.archiveDeleteTimer);
+      try {
+        state.archiveView = await postJSON('/api/damage/archive/delete', { date });
+        renderArchive();
+        showToast(`已删除 ${date} 的存档`);
+      } catch (e) { showToast(e.message); }
+    }
+
+    // 备注: one game account gets a name everybody knows; same remark = same person.
+    function openRemarkModal(puuid, gameName, name) {
+      state.remarkTarget = { puuid: puuid || '', gameName: gameName || name || '' };
+      document.getElementById('remarkModalAccount').textContent = `游戏ID：${gameName || name || ''}`;
+      const input = document.getElementById('remarkModalInput');
+      input.value = (name && gameName && name !== gameName) ? name : '';
+      document.getElementById('remarkModal').classList.add('open');
+      setTimeout(() => input.focus(), 30);
+    }
+
+    function closeRemarkModal() {
+      document.getElementById('remarkModal').classList.remove('open');
+      state.remarkTarget = null;
+    }
+
+    async function saveRemark() {
+      const t = state.remarkTarget;
+      if (!t) return;
+      const remark = document.getElementById('remarkModalInput').value.trim();
+      try {
+        state.damage = await postJSON('/api/damage/remark', { puuid: t.puuid, gameName: t.gameName, remark });
+        closeRemarkModal();
+        renderAll();
+        if (state.tab === 2) loadArchive(false);
+        showToast(remark ? `已备注为「${remark}」` : '已去掉备注，恢复显示游戏ID');
+      } catch (e) { showToast(e.message); }
     }
 
     function renderSideDiagnostics() {
@@ -4763,12 +5236,78 @@
       } catch (e) { showToast(e.message); }
     }
 
-    async function startNewTonightFromOvernight() {
+    async function continueCurrentTable() {
+      try {
+        state.damage = await postJSON('/api/damage/table-switch/continue', {});
+        renderAll();
+        showToast('已忽略换桌提醒，继续记在同一桌');
+      } catch (e) { showToast(e.message); }
+    }
+
+    async function archiveAndStartNewTable() {
+      const btn = document.getElementById('tableSwitchArchiveBtn');
+      if (!state.tableSwitchArmed) {
+        state.tableSwitchArmed = true;
+        if (btn) {
+          btn.textContent = '再点一次：存档上一桌并开新桌';
+          btn.classList.replace('btn-primary', 'btn-danger');
+        }
+        clearTimeout(state.tableSwitchTimer);
+        state.tableSwitchTimer = setTimeout(() => {
+          state.tableSwitchArmed = false;
+          if (btn) {
+            btn.textContent = '存档上一桌 · 开新桌';
+            btn.classList.replace('btn-danger', 'btn-primary');
+          }
+        }, 3200);
+        return;
+      }
+      state.tableSwitchArmed = false;
+      clearTimeout(state.tableSwitchTimer);
+      if (btn) {
+        btn.textContent = '存档上一桌 · 开新桌';
+        btn.classList.replace('btn-danger', 'btn-primary');
+      }
       try {
         state.damage = await postJSON('/api/damage/reset-tonight', {});
         syncKnownRoundFromDamage(state.damage);
         renderAll();
-        showToast('已清空昨日记录，开启今晚新局');
+        loadArchive(false);
+        showToast('上一桌已独立存档，已开启新桌');
+      } catch (e) { showToast(e.message); }
+    }
+
+    async function startNewTonightFromOvernight() {
+      // The old ledger goes to 「按日期」 first; still ask for a second click, like 「结束今晚」.
+      const btn = document.getElementById('overnightResetBtn');
+      if (!state.overnightResetArmed) {
+        state.overnightResetArmed = true;
+        if (btn) {
+          btn.textContent = '再点一次：存档并开新局';
+          btn.classList.replace('btn-primary', 'btn-danger');
+        }
+        clearTimeout(state.overnightResetTimer);
+        state.overnightResetTimer = setTimeout(() => {
+          state.overnightResetArmed = false;
+          if (btn) {
+            btn.textContent = '开启今晚新局';
+            btn.classList.replace('btn-danger', 'btn-primary');
+          }
+        }, 3200);
+        return;
+      }
+      state.overnightResetArmed = false;
+      clearTimeout(state.overnightResetTimer);
+      if (btn) {
+        btn.textContent = '开启今晚新局';
+        btn.classList.replace('btn-danger', 'btn-primary');
+      }
+      try {
+        state.damage = await postJSON('/api/damage/reset-tonight', {});
+        syncKnownRoundFromDamage(state.damage);
+        renderAll();
+        loadArchive(false);
+        showToast('旧账本已存进「按日期」，开启今晚新局');
       } catch (e) { showToast(e.message); }
     }
 
@@ -5044,77 +5583,259 @@
       document.getElementById('recentMatchesModal').classList.remove('open');
     }
 
-    async function loadRecentMatchesList() {
-      const metaEl = document.getElementById('recentMatchesMeta');
+    function renderRecentMatchRowHtml(m, tableNumMap) {
+      const champIcon = m.championId
+        ? `<img src="/api/lcu-asset/champion-icon/${m.championId}" alt="" style="width:34px;height:34px;border-radius:9px;object-fit:cover;background:var(--bg-elevated);flex-shrink:0;" onerror="this.style.display='none'" />`
+        : '';
+      const crewBadgeHtml = m.crewLabel
+        ? `<span class="crew-badge ${esc(m.crewBadgeKind || 'solo')}">${esc(m.crewLabel)}</span>`
+        : '';
+      const tblNum = tableNumMap && m.tableId ? tableNumMap[m.tableId] : 0;
+      const tblChip = tblNum ? `<span class="table-num-pill">第 ${tblNum} 桌</span>` : '';
+      const crewNamesHtml = (m.crewNames && m.crewNames.length)
+        ? `<div class="rm-sub" style="color:var(--text-sec);">同玩车友：${esc(m.crewNames.join('、'))}</div>`
+        : '';
+      const isDirectView = Boolean(m.alreadyImported && m.importedRoundId);
+      let actionBtn = '';
+      if (isDirectView) {
+        actionBtn = `<button type="button" class="btn btn-sm" data-action="view-imported-round" data-rid="${esc(m.importedRoundId)}">查看本局</button>`;
+      } else if (m.archivedDate) {
+        actionBtn = `<span class="factor-chip">已存档 ${esc(m.archivedDate.slice(5))}</span>`;
+      } else if (m.abortedSolo) {
+        actionBtn = `<span class="sub-tag">未成桌</span>`;
+      } else {
+        actionBtn = `<button type="button" class="btn ${m.alreadyImported ? '' : 'btn-primary'} btn-sm" data-action="import-recent-match" data-gid="${esc(m.gameId)}">${m.alreadyImported ? '重新导入' : '导入结算'}</button>`;
+      }
+      const outcomeTag = m.abortedSolo
+        ? `<span class="factor-chip">空房中止</span>`
+        : (m.isRemake
+          ? `<span class="factor-chip" style="background:var(--warn-soft);color:var(--warn);">重开</span>`
+          : `<span class="${m.win ? 'win-tag' : 'loss-tag'}">${m.win ? '胜' : '负'}</span>`);
+      const timeTxt = m.createdAt ? (m.endAt ? `${m.createdAt}–${m.endAt}` : m.createdAt) : '';
+      return `
+        <div class="recent-match-row">
+          <div class="rm-left">
+            ${champIcon}
+            <div class="rm-meta">
+              <div class="rm-top">
+                <span>${esc(m.championName || ('英雄 #' + m.championId))}</span>
+                ${outcomeTag}
+                ${tblChip}
+                <span class="factor-chip">${esc(m.queueName)}</span>
+                ${crewBadgeHtml}
+                ${m.alreadyImported ? '<span class="factor-chip boosted">已导入</span>' : ''}
+              </div>
+              <div class="rm-sub">
+                ${m.kills}/${m.deaths}/${m.assists} · 对英雄伤害 <strong>${fmtNum(m.damage)}</strong> · 时长 ${fmtDur(m.durationSec)}${timeTxt ? ' · ' + esc(timeTxt) : ''}
+              </div>
+              ${crewNamesHtml}
+            </div>
+          </div>
+          ${actionBtn}
+        </div>
+      `;
+    }
+
+    function renderRecentMatchesView() {
+      const data = state.recentMatchesData;
+      const sumEl = document.getElementById('recentMatchesSummary');
       const bodyEl = document.getElementById('recentMatchesBody');
       const footEl = document.getElementById('recentMatchesFoot');
-      if (metaEl) metaEl.textContent = '正在读取当前登录账号的近期大乱斗战绩…';
+      if (!data || !bodyEl) return;
+
+      const matches = data.matches || [];
+      const tables = data.tables || [];
+      const soloIds = data.soloMatches || [];
+      const abortedIds = data.abortedMatches || [];
+      const matchById = {};
+      matches.forEach(m => { matchById[m.gameId] = m; });
+      const tableNumMap = {};
+      tables.forEach(t => { tableNumMap[t.id] = t.tableNumber; });
+
+      if (matches.length === 0) {
+        if (sumEl) sumEl.style.display = 'none';
+        bodyEl.innerHTML = '<div class="sub-tag" style="padding:18px;text-align:center;">最近 20 局里没有极地大乱斗 / 海克斯大乱斗战绩（峡谷、竞技场、人机等模式不计入）。</div>';
+      } else {
+        const confirmedCnt = Number(data.confirmedTableCount || 0);
+        const tableGamesTotal = tables.reduce((acc, t) => acc + (t.gameCount || 0), 0);
+        if (sumEl) {
+          const parts = [`坐过 <strong>${confirmedCnt}</strong> 桌（${tableGamesTotal} 局）`];
+          if (soloIds.length) parts.push(`纯单排 ${soloIds.length} 局`);
+          if (abortedIds.length) parts.push(`单人空房中止 ${abortedIds.length} 局`);
+          if (data.skippedOtherCount > 0) parts.push(`过滤非大乱斗 ${data.skippedOtherCount} 局`);
+          sumEl.style.display = 'flex';
+          sumEl.innerHTML = `
+            <div>${parts.join(' · ')}</div>
+            <div class="hook-kind-row">
+              <button type="button" class="hook-kind-pill ${state.recentViewMode === 'tables' ? 'active' : ''}" data-action="set-recent-view" data-view="tables">按桌查看 (${tables.length})</button>
+              <button type="button" class="hook-kind-pill ${state.recentViewMode === 'flat' ? 'active' : ''}" data-action="set-recent-view" data-view="flat">按单局 (${matches.length})</button>
+            </div>
+          `;
+        }
+
+        if (state.recentViewMode === 'tables' && (tables.length > 0 || soloIds.length > 0 || abortedIds.length > 0)) {
+          const curHist = state.damage?.history || [];
+          const curHistIds = new Set(curHist.map(r => r.gameId).filter(Boolean));
+          const cards = [];
+
+          tables.forEach(t => {
+            const totalInTable = (t.gameIds || []).length;
+            const remainCount = Math.max(0, totalInTable - (t.importedCount || 0) - (t.archivedCount || 0));
+            const hasOtherOpenRounds = curHist.some(r => r.gameId && !(t.gameIds || []).includes(r.gameId)) || (curHist.length > 0 && curHistIds.size === 0);
+            const expanded = state.expandedTableIds.has(t.id);
+
+            let actionHtml = '';
+            if (remainCount === 0 && (t.importedCount || 0) > 0) {
+              actionHtml = `<span class="factor-chip boosted">本桌已全部导入</span>`;
+            } else if (remainCount === 0 && (t.archivedCount || 0) > 0) {
+              actionHtml = `<span class="factor-chip">本桌已全部存档</span>`;
+            } else if (hasOtherOpenRounds) {
+              actionHtml = `
+                <button type="button" class="btn btn-primary btn-sm" data-action="import-table" data-tid="${esc(t.id)}" data-archive="1" title="先把当前账本存进「按日期」，再完整导入这一桌，防止两桌混账">存档当前桌并导入 (${remainCount}局)</button>
+                <button type="button" class="btn btn-sm" data-action="import-table" data-tid="${esc(t.id)}" data-archive="0">追加导入</button>
+              `;
+            } else {
+              actionHtml = `<button type="button" class="btn btn-primary btn-sm" data-action="import-table" data-tid="${esc(t.id)}" data-archive="0">一键导入整桌 (${remainCount}局)</button>`;
+            }
+
+            const crewChips = (t.coreCrew || []).map(nm => `<span class="factor-chip">${esc(nm)}</span>`).join('');
+            const subChips = (t.subCrew || []).length
+              ? `<span class="sub-tag">中途替补：</span>` + t.subCrew.map(nm => `<span class="factor-chip">${esc(nm)}</span>`).join('')
+              : '';
+            const detailHtml = expanded
+              ? `<div class="table-games-sub">${(t.gameIds || []).slice().reverse().map(gid => matchById[gid] ? renderRecentMatchRowHtml(matchById[gid], null) : '').join('')}</div>`
+              : '';
+            const badgeKind = t.kind === 'custom' ? 'custom' : (t.kind === 'suspected' ? 'suspected' : 'crew');
+
+            cards.push(`
+              <div class="table-card ${esc(t.kind || 'crew')}">
+                <div class="table-card-head">
+                  <div>
+                    <div class="table-card-title">
+                      <span class="table-num-pill">第 ${t.tableNumber} 桌</span>
+                      <span>${esc(t.title)}</span>
+                      <span class="crew-badge ${badgeKind}">${esc(t.evidenceLabel)}</span>
+                    </div>
+                    <div class="rm-sub" style="margin-top:3px;">
+                      ${esc(t.timeRange || t.dateLabel || '')} · 共 <strong>${t.gameCount}</strong> 局${t.remakeCount ? `（含重开 ${t.remakeCount} 局）` : ''} · 推荐玩法：${esc(modeDisplayLabel(t.suggestedMode || '2+2+1'))}
+                    </div>
+                  </div>
+                  <div class="btn-row">
+                    ${actionHtml}
+                    <button type="button" class="btn btn-sm" data-action="toggle-table-detail" data-tid="${esc(t.id)}">${expanded ? '收起明细 ▴' : `明细 (${totalInTable}) ▾`}</button>
+                  </div>
+                </div>
+                <div class="table-card-crew">
+                  <span class="sub-tag">同玩车友：</span>${crewChips || '<span class="sub-tag">无</span>'}${subChips}
+                </div>
+                <div class="table-card-meta">
+                  ${t.mergeNote ? `<div>同桌依据：${esc(t.mergeNote)}</div>` : ''}
+                  ${t.splitReason ? `<div class="table-split-note">拆桌原因：${esc(t.splitReason)}</div>` : ''}
+                </div>
+                ${detailHtml}
+              </div>
+            `);
+          });
+
+          if (soloIds.length > 0) {
+            const openSolo = state.expandedBuckets.has('solo');
+            cards.push(`
+              <div class="table-bucket-card">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                  <div><strong>纯单排路人局（${soloIds.length} 局）</strong> · 未检测到好友或常玩队友，默认不计入开黑桌</div>
+                  <button type="button" class="btn btn-sm" data-action="toggle-recent-bucket" data-bucket="solo">${openSolo ? '收起 ▴' : '展开查看 ▾'}</button>
+                </div>
+                ${openSolo ? `<div class="table-games-sub">${soloIds.map(gid => matchById[gid] ? renderRecentMatchRowHtml(matchById[gid], null) : '').join('')}</div>` : ''}
+              </div>
+            `);
+          }
+
+          if (abortedIds.length > 0) {
+            const openAb = state.expandedBuckets.has('aborted');
+            cards.push(`
+              <div class="table-bucket-card">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                  <div><strong>未成桌 / 单人中止空房（${abortedIds.length} 局）</strong> · 仅 1 名玩家或人数不足中止，已自动排除</div>
+                  <button type="button" class="btn btn-sm" data-action="toggle-recent-bucket" data-bucket="aborted">${openAb ? '收起 ▴' : '展开查看 ▾'}</button>
+                </div>
+                ${openAb ? `<div class="table-games-sub">${abortedIds.map(gid => matchById[gid] ? renderRecentMatchRowHtml(matchById[gid], null) : '').join('')}</div>` : ''}
+              </div>
+            `);
+          }
+
+          bodyEl.innerHTML = cards.join('');
+        } else {
+          bodyEl.innerHTML = matches.map(m => renderRecentMatchRowHtml(m, tableNumMap)).join('');
+        }
+      }
+
+      if (footEl) {
+        const unlabeled = matches.filter(m => !m.crewLabel).length;
+        const warmSuffix = (unlabeled > 0 || state.sys?.crewStats?.warming)
+          ? ' · 车队与分桌后台索引中，点右上「刷新」可更新'
+          : '';
+        const skipDetail = data.skippedSummary ? `（${data.skippedSummary}）` : '';
+        footEl.textContent = (data.skippedOtherCount > 0
+          ? `共读取 ${matches.length} 局大乱斗 · 已过滤 ${data.skippedOtherCount} 局非大乱斗${skipDetail}`
+          : `共读取 ${matches.length} 局极地 / 海克斯大乱斗战绩`) + warmSuffix;
+      }
+    }
+
+    async function loadRecentMatchesList() {
+      const metaEl = document.getElementById('recentMatchesMeta');
+      const sumEl = document.getElementById('recentMatchesSummary');
+      const bodyEl = document.getElementById('recentMatchesBody');
+      const footEl = document.getElementById('recentMatchesFoot');
+      if (metaEl) metaEl.textContent = '正在读取当前登录账号的近期大乱斗战绩并分析坐过几桌…';
+      if (sumEl) sumEl.style.display = 'none';
       if (bodyEl) bodyEl.innerHTML = '<div class="sub-tag" style="padding:18px;text-align:center;">读取中…</div>';
       if (footEl) footEl.textContent = '';
       try {
         const res = await fetch('/api/recent-matches', { cache: 'no-store' });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error || '读取近期战绩失败');
+        state.recentMatchesData = data;
         const me = data.summoner;
         const curModeLbl = modeDisplayLabel(state.damage?.mode || '2+2+1');
         if (metaEl) {
           metaEl.textContent = (me?.name
             ? `${me.name}${me.tagLine ? '#' + me.tagLine : ''}${me.level ? ' · Lv.' + me.level : ''} · `
-            : '') + `导入后将按当前「${curModeLbl}」模式结算（可在结算页随时切换）`;
+            : '') + `自动按时间间隔与同玩车友分桌（当前玩法：${curModeLbl}，人不够自动各自为战）`;
         }
-        const matches = data.matches || [];
-        if (matches.length === 0) {
-          bodyEl.innerHTML = '<div class="sub-tag" style="padding:18px;text-align:center;">最近 20 局里没有极地大乱斗 / 海克斯大乱斗战绩（峡谷、竞技场、人机等模式不计入）。</div>';
-        } else {
-          bodyEl.innerHTML = matches.map(m => {
-            const champIcon = m.championId
-              ? `<img src="/api/lcu-asset/champion-icon/${m.championId}" alt="" style="width:36px;height:36px;border-radius:10px;object-fit:cover;background:var(--bg-elevated);flex-shrink:0;" onerror="this.style.display='none'" />`
-              : '';
-            const crewBadgeHtml = m.crewLabel
-              ? `<span class="crew-badge ${esc(m.crewBadgeKind || 'solo')}">${esc(m.crewLabel)}</span>`
-              : '';
-            const crewNamesHtml = (m.crewNames && m.crewNames.length)
-              ? `<div class="rm-sub" style="color:var(--text-sec);">识别车友：${esc(m.crewNames.join('、'))}</div>`
-              : '';
-            const isDirectView = Boolean(m.alreadyImported && m.importedRoundId);
-            const actionBtn = isDirectView
-              ? `<button type="button" class="btn btn-sm" data-action="view-imported-round" data-rid="${esc(m.importedRoundId)}">查看本局</button>`
-              : `<button type="button" class="btn ${m.alreadyImported ? '' : 'btn-primary'} btn-sm" data-action="import-recent-match" data-gid="${esc(m.gameId)}">${m.alreadyImported ? '重新导入' : '导入结算'}</button>`;
-            return `
-              <div class="recent-match-row">
-                <div class="rm-left">
-                  ${champIcon}
-                  <div class="rm-meta">
-                    <div class="rm-top">
-                      <span>${esc(m.championName || ('英雄 #' + m.championId))}</span>
-                      <span class="${m.win ? 'win-tag' : 'loss-tag'}">${m.win ? '胜' : '负'}</span>
-                      <span class="factor-chip">${esc(m.queueName)}</span>
-                      ${crewBadgeHtml}
-                      ${m.alreadyImported ? '<span class="factor-chip boosted">已导入</span>' : ''}
-                    </div>
-                    <div class="rm-sub">
-                      ${m.kills}/${m.deaths}/${m.assists} · 对英雄伤害 <strong>${fmtNum(m.damage)}</strong> · 时长 ${fmtDur(m.durationSec)}${m.createdAt ? ' · ' + esc(m.createdAt) : ''}
-                    </div>
-                    ${crewNamesHtml}
-                  </div>
-                </div>
-                ${actionBtn}
-              </div>
-            `;
-          }).join('');
-        }
-        if (footEl) {
-          const unlabeled = matches.filter(m => !m.crewLabel).length;
-          const warmSuffix = (unlabeled > 0 || state.sys?.crewStats?.warming)
-            ? ' · 车队标签后台索引中，点右上「刷新」可更新'
-            : '';
-          footEl.textContent = (data.skippedOtherCount > 0
-            ? `共找到 ${matches.length} 局大乱斗（已自动过滤 ${data.skippedOtherCount} 局峡谷/竞技场/人机等其他模式）`
-            : `共找到 ${matches.length} 局极地 / 海克斯大乱斗战绩`) + warmSuffix;
-        }
+        renderRecentMatchesView();
       } catch (e) {
         if (metaEl) metaEl.textContent = '读取失败';
         if (bodyEl) bodyEl.innerHTML = `<div class="sub-tag" style="padding:18px;text-align:center;color:var(--danger);">${esc(e.message)}</div>`;
+      }
+    }
+
+    async function importDetectedTable(tableId, archiveCurrentFirst, btnEl) {
+      const tbl = (state.recentMatchesData?.tables || []).find(t => t.id === tableId);
+      if (!tbl || !(tbl.gameIds || []).length) return;
+      const prevTxt = btnEl ? btnEl.textContent : '';
+      if (btnEl) { btnEl.disabled = true; btnEl.textContent = '导入中…'; }
+      try {
+        const res = await postJSON('/api/import-table', {
+          gameIds: tbl.gameIds,
+          archiveCurrentFirst: Boolean(archiveCurrentFirst),
+          mode: tbl.suggestedMode || ''
+        });
+        if (res.damage) {
+          state.damage = res.damage;
+          syncKnownRoundFromDamage(res.damage);
+        }
+        closeRecentMatchesModal();
+        await refreshData();
+        loadArchive(false);
+        switchTab(2);
+        const parts = [`已导入第 ${tbl.tableNumber} 桌共 ${res.importedCount || 0} 局`];
+        if (res.skippedImported) parts.push(`跳过已导入 ${res.skippedImported} 局`);
+        if (res.skippedArchived) parts.push(`跳过已存档 ${res.skippedArchived} 局`);
+        showToast(parts.join(' · '));
+      } catch (e) {
+        showToast(e.message);
+      } finally {
+        if (btnEl) { btnEl.disabled = false; btnEl.textContent = prevTxt || '一键导入整桌'; }
       }
     }
 
@@ -5156,14 +5877,14 @@
       if (!state.resetArmed) {
         state.resetArmed = true;
         if (btn) {
-          btn.textContent = '确认清空今晚？';
+          btn.textContent = '再点一次：存档并开始新的一晚';
           btn.classList.add('btn-danger');
         }
         clearTimeout(state.resetConfirmTimer);
         state.resetConfirmTimer = setTimeout(() => {
           state.resetArmed = false;
           if (btn) {
-            btn.textContent = '清空今晚';
+            btn.textContent = '结束今晚 · 存档';
             btn.classList.remove('btn-danger');
           }
         }, 3200);
@@ -5172,14 +5893,15 @@
       state.resetArmed = false;
       clearTimeout(state.resetConfirmTimer);
       if (btn) {
-        btn.textContent = '清空今晚';
+        btn.textContent = '结束今晚 · 存档';
         btn.classList.remove('btn-danger');
       }
       try {
         state.damage = await postJSON('/api/damage/reset-tonight', {});
         syncKnownRoundFromDamage(state.damage);
         renderAll();
-        showToast('已清空今晚对局记录与总榜');
+        loadArchive(false);
+        showToast('今晚已存进「按日期」，开始新的一晚');
       } catch (e) { showToast(e.message); }
     }
 
@@ -5787,6 +6509,25 @@
       } else if (act === 'import-recent-match') {
         ev.stopPropagation();
         importRecentMatch(el.dataset.gid, el);
+      } else if (act === 'import-table') {
+        ev.stopPropagation();
+        importDetectedTable(el.dataset.tid, el.dataset.archive === '1', el);
+      } else if (act === 'toggle-table-detail') {
+        ev.stopPropagation();
+        const tid = el.dataset.tid;
+        if (state.expandedTableIds.has(tid)) state.expandedTableIds.delete(tid);
+        else state.expandedTableIds.add(tid);
+        renderRecentMatchesView();
+      } else if (act === 'set-recent-view') {
+        ev.stopPropagation();
+        state.recentViewMode = el.dataset.view === 'flat' ? 'flat' : 'tables';
+        renderRecentMatchesView();
+      } else if (act === 'toggle-recent-bucket') {
+        ev.stopPropagation();
+        const b = el.dataset.bucket;
+        if (state.expandedBuckets.has(b)) state.expandedBuckets.delete(b);
+        else state.expandedBuckets.add(b);
+        renderRecentMatchesView();
       } else if (act === 'view-imported-round') {
         ev.stopPropagation();
         closeRecentMatchesModal();
@@ -5836,12 +6577,20 @@
         castVote(el.dataset.vid, el.dataset.approve === '1');
       } else if (act === 'inspect-round') {
         inspectRound(el.dataset.rid);
+      } else if (act === 'remark-open') {
+        ev.stopPropagation();
+        openRemarkModal(el.dataset.puuid, el.dataset.gname, el.dataset.name);
+      } else if (act === 'archive-delete') {
+        ev.stopPropagation();
+        deleteArchivedNight(el.dataset.date);
       }
     });
 
     document.addEventListener('keydown', (ev) => {
       if (ev.key !== 'Escape') return;
-      if (state.renamingPlayerId) {
+      if (document.getElementById('remarkModal').classList.contains('open')) {
+        closeRemarkModal();
+      } else if (state.renamingPlayerId) {
         cancelRenamePlayer();
       } else if (document.getElementById('updateModal').classList.contains('open')) {
         closeUpdateModal();

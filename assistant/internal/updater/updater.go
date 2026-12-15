@@ -22,8 +22,8 @@ import (
 )
 
 const (
-	DefaultOfficialServer = protocol.DefaultCloudServer
-	DefaultGitHubRepo     = "ekko030120/hex-aram-ledger"
+	DefaultOfficialServer    = protocol.DefaultCloudServer
+	DefaultGitHubRepo        = "ekko030120/hex-aram-ledger"
 	defaultMinBinarySize     = 64 * 1024         // 64 KB sanity lower bound for real Go PE binary
 	maxBinarySize            = 128 * 1024 * 1024 // 128 MB hard upper bound
 	defaultAutoRetryCooldown = 30 * time.Minute
@@ -46,13 +46,13 @@ const (
 var sha256HexRe = regexp.MustCompile(`(?i)\b([0-9a-f]{64})\b`)
 
 var officialTrustedHosts = map[string]bool{
-	"hd.thewzy.com":                         true,
-	"github.com":                            true,
-	"api.github.com":                        true,
-	"objects.githubusercontent.com":         true,
-	"release-assets.githubusercontent.com":  true,
-	"ghfast.top":                            true,
-	"gh-proxy.com":                          true,
+	"hd.thewzy.com":                        true,
+	"github.com":                           true,
+	"api.github.com":                       true,
+	"objects.githubusercontent.com":        true,
+	"release-assets.githubusercontent.com": true,
+	"ghfast.top":                           true,
+	"gh-proxy.com":                         true,
 }
 
 // UpdateSnapshot is serialized to JSON for /api/status and /api/update/status.
@@ -714,6 +714,7 @@ func (m *Manager) fetchGitHubRelease(ctx context.Context) (*releaseCandidate, er
 		Assets      []struct {
 			Name               string `json:"name"`
 			Size               int64  `json:"size"`
+			Digest             string `json:"digest"` // "sha256:<hex>", set by GitHub itself
 			BrowserDownloadURL string `json:"browser_download_url"`
 		} `json:"assets"`
 	}
@@ -724,19 +725,20 @@ func (m *Manager) fetchGitHubRelease(ctx context.Context) (*releaseCandidate, er
 	if ver == "" {
 		return nil, errors.New("GitHub Release 版本号无效")
 	}
-	var exeURL, shaURL string
+	var exeURL, shaURL, exeDigest string
 	var exeSize int64
 	for _, a := range gh.Assets {
 		lower := strings.ToLower(a.Name)
 		if lower == "hexaramassistant.exe" {
 			exeURL = a.BrowserDownloadURL
 			exeSize = a.Size
+			exeDigest = a.Digest
 		} else if lower == "hexaramassistant.exe.sha256" {
 			shaURL = a.BrowserDownloadURL
 		}
 	}
-	if exeURL == "" || shaURL == "" {
-		return nil, errors.New("GitHub Release 缺少可执行文件或 SHA-256 校验文件")
+	if exeURL == "" {
+		return nil, errors.New("GitHub Release 缺少可执行文件")
 	}
 
 	prefixes := m.githubMirrorPrefixes
@@ -756,30 +758,31 @@ func (m *Manager) fetchGitHubRelease(ctx context.Context) (*releaseCandidate, er
 		return out
 	}
 
-	// Fetch .sha256 companion file with per-mirror timeout so one dead proxy never starves healthy channels.
+	// The checksum must come straight from GitHub: the asset digest in the API answer, or the .sha256
+	// asset downloaded directly from github.com. Third-party mirrors (gh-proxy / ghfast) may carry the
+	// binary, which is then checked against this checksum, but never the checksum itself: a mirror
+	// that served both could swap in any program.
 	shaHex := ""
-	for _, su := range buildCandidates(shaURL) {
-		if ctx.Err() != nil {
-			break
-		}
-		subCtx, subCancel := context.WithTimeout(ctx, 5*time.Second)
-		sResp, sErr := m.doHTTPGet(subCtx, su, "text/plain", false)
-		if sErr != nil {
-			subCancel()
-			continue
-		}
-		sRaw, _ := io.ReadAll(io.LimitReader(sResp.Body, 4<<10))
-		_ = sResp.Body.Close()
-		subCancel()
-		if sResp.StatusCode == http.StatusOK {
-			if match := sha256HexRe.FindStringSubmatch(string(sRaw)); len(match) >= 2 {
-				shaHex = strings.ToLower(match[1])
-				break
-			}
+	if d := strings.ToLower(strings.TrimSpace(exeDigest)); strings.HasPrefix(d, "sha256:") {
+		if h := strings.TrimPrefix(d, "sha256:"); len(h) == 64 && sha256HexRe.MatchString(h) {
+			shaHex = h
 		}
 	}
+	if shaHex == "" && shaURL != "" && m.isAllowedDownloadURL(shaURL) {
+		subCtx, subCancel := context.WithTimeout(ctx, 8*time.Second)
+		if sResp, sErr := m.doHTTPGet(subCtx, shaURL, "text/plain", false); sErr == nil {
+			sRaw, _ := io.ReadAll(io.LimitReader(sResp.Body, 4<<10))
+			_ = sResp.Body.Close()
+			if sResp.StatusCode == http.StatusOK {
+				if match := sha256HexRe.FindStringSubmatch(string(sRaw)); len(match) >= 2 {
+					shaHex = strings.ToLower(match[1])
+				}
+			}
+		}
+		subCancel()
+	}
 	if len(shaHex) != 64 {
-		return nil, errors.New("未能从 GitHub Release 获取有效 SHA-256 校验码")
+		return nil, errors.New("未能直接从 GitHub 获取可信的 SHA-256 校验码，已跳过 GitHub 备用更新")
 	}
 
 	dlCandidates := buildCandidates(exeURL)

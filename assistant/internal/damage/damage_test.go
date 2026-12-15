@@ -149,15 +149,15 @@ func TestSettlementDualLayerBarsRemakeVoidAndFactorPreservation(t *testing.T) {
 		t.Fatalf("expected u5 factor 120, got %d", eng.Snapshot().Players[4].Factor)
 	}
 
-	// Find which player is in C group (solo x2)
+	// Find which player sits in the middle B group (212: the lone 3楼 seat, x2)
 	if err := eng.ShuffleGroups(); err != nil {
 		t.Fatal(err)
 	}
 	snap := eng.Snapshot()
-	if !snap.GroupsLocked || len(snap.Groups) != 3 || snap.Groups[2].Multiplier != 2 {
-		t.Fatalf("expected locked 2+2+1 groups with C x2, got %+v", snap.Groups)
+	if !snap.GroupsLocked || len(snap.Groups) != 3 || snap.Groups[1].ID != "B" || snap.Groups[1].Multiplier != 2 || len(snap.Groups[1].PlayerIDs) != 1 {
+		t.Fatalf("expected locked 212 groups with the middle B single x2, got %+v", snap.Groups)
 	}
-	soloID := snap.Groups[2].PlayerIDs[0]
+	soloID := snap.Groups[1].PlayerIDs[0]
 
 	// Settle Round 1 via LCU MatchIngestPayload where solo player deals 50,000 raw (x2 -> 100,000+) and wins!
 	ingPlayers := make([]cloud.MatchIngestPlayer, 0, 5)
@@ -167,14 +167,14 @@ func TestSettlementDualLayerBarsRemakeVoidAndFactorPreservation(t *testing.T) {
 			dmg = 50000
 		}
 		ingPlayers = append(ingPlayers, cloud.MatchIngestPlayer{
-			SummonerName:  p.Name,
-			PUUID:         p.PUUID,
-			ChampionID:    126,
-			ChampionName:  "杰斯",
-			Damage:        dmg,
-			Kills:         10,
-			Deaths:        5,
-			Assists:       12,
+			SummonerName: p.Name,
+			PUUID:        p.PUUID,
+			ChampionID:   126,
+			ChampionName: "杰斯",
+			Damage:       dmg,
+			Kills:        10,
+			Deaths:       5,
+			Assists:      12,
 		})
 	}
 	rr, err := eng.ApplyMatchIngest(cloud.MatchIngestPayload{
@@ -188,11 +188,11 @@ func TestSettlementDualLayerBarsRemakeVoidAndFactorPreservation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rr.IsRemake || len(rr.Groups) != 3 || rr.Groups[0].ID != "C" || !rr.Groups[0].IsWinner {
-		t.Fatalf("expected C group solo x2 to win, got %+v", rr.Groups)
+	if rr.IsRemake || len(rr.Groups) != 3 || rr.Groups[0].ID != "B" || !rr.Groups[0].IsWinner {
+		t.Fatalf("expected the B single x2 to win, got %+v", rr.Groups)
 	}
 	if rr.Groups[0].ScoredSharePct <= rr.Groups[0].RawSharePct {
-		t.Fatalf("expected C group scored share (%.1f%%) > raw share (%.1f%%)", rr.Groups[0].ScoredSharePct, rr.Groups[0].RawSharePct)
+		t.Fatalf("expected B single scored share (%.1f%%) > raw share (%.1f%%)", rr.Groups[0].ScoredSharePct, rr.Groups[0].RawSharePct)
 	}
 	if rr.Groups[0].ScoredBarPct <= rr.Groups[0].RawBarPct {
 		t.Fatalf("expected same-scale dual-layer bar scored width > raw width")
@@ -1014,7 +1014,9 @@ func TestMode22OutsideBenchAndSideHooksWithAsymmetricRatiosAndLeaderboard(t *tes
 	}
 }
 
-func TestFourPlayerMode221FormsFairSymmetric2v2(t *testing.T) {
+// 212 needs five people: with four counted players everybody plays for themselves (抓1) without
+// any extra setting, and 2+2 stays available when the table picks it on purpose.
+func TestFourPlayersWith212PickedPlayEachForThemselves(t *testing.T) {
 	eng := NewEngine(filepath.Join(t.TempDir(), "four.json"))
 	if err := eng.SetManualRoster([]string{"甲", "乙", "丙", "丁"}, 0); err != nil {
 		t.Fatal(err)
@@ -1023,8 +1025,26 @@ func TestFourPlayerMode221FormsFairSymmetric2v2(t *testing.T) {
 		t.Fatal(err)
 	}
 	snap := eng.Snapshot()
-	if len(snap.Groups) != 2 || len(snap.Groups[0].PlayerIDs) != 2 || len(snap.Groups[1].PlayerIDs) != 2 || snap.Groups[0].Multiplier != 1 || snap.Groups[1].Multiplier != 1 {
-		t.Fatalf("4 players in 2+2+1 must form fair symmetric 2v2 (1x each), got %+v", snap.Groups)
+	if snap.Mode != Mode221 || snap.EffectiveMode != ModeSolo {
+		t.Fatalf("expected picked 212 to play as 各自为战 with 4 people, got mode=%s effective=%s", snap.Mode, snap.EffectiveMode)
+	}
+	if len(snap.Groups) != 4 {
+		t.Fatalf("4 players must be 4 single groups, got %+v", snap.Groups)
+	}
+	for _, g := range snap.Groups {
+		if len(g.PlayerIDs) != 1 || g.Multiplier != 1 {
+			t.Fatalf("expected singles at x1, got %+v", g)
+		}
+	}
+	if !strings.Contains(snap.ModeFormula, "自动各自为战") {
+		t.Fatalf("expected the formula to say why, got %q", snap.ModeFormula)
+	}
+	if err := eng.SetMode(Mode22); err != nil {
+		t.Fatal(err)
+	}
+	snap = eng.Snapshot()
+	if snap.EffectiveMode != Mode22 || len(snap.Groups) != 2 || len(snap.Groups[0].PlayerIDs) != 2 || len(snap.Groups[1].PlayerIDs) != 2 {
+		t.Fatalf("2+2 picked on purpose must stay 2v2 with 4 people, got effective=%s groups=%+v", snap.EffectiveMode, snap.Groups)
 	}
 }
 
@@ -1197,16 +1217,15 @@ func TestExcludePlayerFromRoundPreservesHistoricalGroupsFactorsHooksAndOutsideBa
 	for i, p := range snap.Players {
 		ids[i] = p.ID
 	}
-	// Custom group pairing: swap 乙(A) with 丙(B) -> A=[甲,丙], B=[乙,丁], C=[路人戊]
-	if err := eng.SwapPlayers(ids[1], ids[2]); err != nil {
+	// 212 by seat: A=[甲,乙] B=[丙]x2 C=[丁,路人戊]. Swap 乙 and 丁 by hand -> A=[甲,丁] B=[丙] C=[乙,路人戊].
+	if err := eng.SwapPlayers(ids[1], ids[3]); err != nil {
 		t.Fatal(err)
 	}
-	// Add hook 甲 vs 乙 at 1 : 1
 	hk, err := eng.AddHook(ids[0], ids[1], 100, 100, false, "R1把挂")
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Round 1 settles with A=[甲(40k),丙(30k)]=70k, B=[乙(50k),丁(25k)]=75k, C=[路人戊(45k)*2=90k]
+	// Round 1: A=甲40k+丁25k=65k, B=丙30k*2=60k, C=乙50k+戊45k=95k -> C first, B last.
 	r1, err := eng.ApplyMatchIngest(cloud.MatchIngestPayload{
 		Source:       "lcu",
 		GameID:       "HIST_G1",
@@ -1222,8 +1241,11 @@ func TestExcludePlayerFromRoundPreservesHistoricalGroupsFactorsHooksAndOutsideBa
 	if err != nil {
 		t.Fatal(err)
 	}
+	if r1.Mode != Mode221 || len(r1.Groups) != 3 || r1.Groups[0].ID != "C" || r1.Groups[2].ID != "B" {
+		t.Fatalf("expected the swapped 212 to settle C first and B last, got %+v", r1.Groups)
+	}
 
-	// Now user changes hook ratio to 2 : 1 (so 甲*2 vs 乙*1) and modifies 甲's factor AFTER Round 1!
+	// After round 1 the hook ratio and 甲's factor change: round 1 must keep what it was played with.
 	noteChanged := "改后比例"
 	if _, err := eng.UpdateHook(hk.ID, ids[0], ids[1], 200, 100, nil, nil, &noteChanged); err != nil {
 		t.Fatal(err)
@@ -1242,24 +1264,52 @@ func TestExcludePlayerFromRoundPreservesHistoricalGroupsFactorsHooksAndOutsideBa
 		}
 	}
 
-	// Now user clicks "路人重算" on Round 1 excluding 路人戊
+	// 路人戊 was a stranger after all: without him four people are left, who play for themselves.
 	rebuilt, err := eng.ExcludePlayerFromRound(r1.ID, ids[4])
 	if err != nil {
 		t.Fatalf("ExcludePlayerFromRound failed: %v", err)
 	}
-	// Historical groups MUST preserve A=[甲,丙] (70k) and B=[乙,丁] (75k), NOT rebuild default A=[甲,乙]!
-	if len(rebuilt.Groups) != 2 {
-		t.Fatalf("expected 2 groups after excluding C stranger, got %+v", rebuilt.Groups)
+	if rebuilt.Mode != ModeSolo || rebuilt.PickedMode != Mode221 || len(rebuilt.Groups) != 4 {
+		t.Fatalf("expected 4 people left to play 各自为战, got mode=%s picked=%s groups=%+v", rebuilt.Mode, rebuilt.PickedMode, rebuilt.Groups)
 	}
-	if rebuilt.Groups[0].Label != "B 组" || rebuilt.Groups[0].ScoredDamage != 75000 {
-		t.Fatalf("expected B=[乙,丁] to win with 75000 (preserving historical swap & historical 1.0x factor), got %+v", rebuilt.Groups[0])
+	wantOrder := []string{"乙", "甲", "丙", "丁"}
+	wantScore := []int64{50000, 40000, 30000, 25000} // 甲 keeps round 1's 1.0x, not the new 2.0x
+	for i, g := range rebuilt.Groups {
+		if g.Players[0].Name != wantOrder[i] || g.ScoredDamage != wantScore[i] {
+			t.Fatalf("place %d: expected %s %d, got %s %d (%+v)", i+1, wantOrder[i], wantScore[i], g.Players[0].Name, g.ScoredDamage, rebuilt.Groups)
+		}
 	}
-	if rebuilt.Groups[1].Label != "A 组" || rebuilt.Groups[1].ScoredDamage != 70000 {
-		t.Fatalf("expected A=[甲,丙] to keep historical 1.0x factor (70000, NOT current 2.0x!), got %+v", rebuilt.Groups[1])
-	}
-	// Historical hook MUST keep Round 1's 1:1 ratio (乙 wins 50k > 40k), NOT current 2:1 ratio (甲 80k > 50k)!
+	// Historical hook keeps round 1's 1:1 ratio (乙 wins 50k > 40k), not the current 2:1 (甲 80k > 50k).
 	if len(rebuilt.HookResults) != 1 || rebuilt.HookResults[0].WinnerID != ids[1] || rebuilt.HookResults[0].RatioLabel != "1 : 1" {
 		t.Fatalf("expected historical R1 hook preserved at 1:1 with 乙 winning, got %+v", rebuilt.HookResults)
+	}
+	// 抓1: 丁 is last and gives each of the other three one 主盘; the hook costs 甲 one 挂包.
+	unitsFrom := map[string]int{}
+	for _, ln := range rebuilt.Ledger {
+		unitsFrom[ln.FromName] += ln.Amount
+	}
+	if unitsFrom["丁"] != 300 || unitsFrom["甲"] != 100 || len(rebuilt.Ledger) != 4 {
+		t.Fatalf("expected 丁 -3 主盘 and 甲 -1 挂包, got %+v", rebuilt.Ledger)
+	}
+
+	// Restoring him brings back exactly the hand-swapped 212.
+	restored, err := eng.RestorePlayerToRound(r1.ID, ids[4])
+	if err != nil {
+		t.Fatalf("RestorePlayerToRound failed: %v", err)
+	}
+	members := map[string]string{}
+	for _, g := range restored.Groups {
+		names := make([]string, 0, 2)
+		for _, p := range g.Players {
+			names = append(names, p.Name)
+		}
+		members[g.ID] = strings.Join(names, ",")
+	}
+	if restored.Mode != Mode221 || members["A"] != "甲,丁" || members["B"] != "丙" || members["C"] != "乙,路人戊" {
+		t.Fatalf("expected the swapped 212 back (A=甲,丁 B=丙 C=乙,路人戊), got mode=%s %v", restored.Mode, members)
+	}
+	if len(restored.LayoutsBeforeExclude) != 0 {
+		t.Fatalf("restoring must consume the remembered layout, got %+v", restored.LayoutsBeforeExclude)
 	}
 }
 
@@ -1425,7 +1475,7 @@ func TestRecomputeRoundSwitchesModesAndAutoCompletesSingleRoundPackageHooks(t *t
 		ids[i] = p.ID
 	}
 
-	// Settle Round 1 under 2+2+1 (C = 戊 40k * 2 = 80k wins)
+	// Settle Round 1 under 212 by seat: A=甲60k+乙10k=70k wins, C=丁25k+戊40k=65k, B=丙20k*2=40k last
 	r1, err := eng.SettleManual(ManualSettleInput{
 		Players: []ManualSettlePlayer{
 			{PlayerID: ids[0], RawDamage: 60000}, // 甲 highest individual
@@ -1438,8 +1488,8 @@ func TestRecomputeRoundSwitchesModesAndAutoCompletesSingleRoundPackageHooks(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r1.Mode != Mode221 || len(r1.WinnerLabels) != 1 || r1.WinnerLabels[0] != "C 组" {
-		t.Fatalf("expected C 组 to win in 2+2+1, got mode=%s winners=%v", r1.Mode, r1.WinnerLabels)
+	if r1.Mode != Mode221 || len(r1.WinnerLabels) != 1 || r1.WinnerLabels[0] != "A 组" {
+		t.Fatalf("expected A 组 to win in 212, got mode=%s winners=%v", r1.Mode, r1.WinnerLabels)
 	}
 
 	// Switch Round 1 to 个人赛 (solo) -> 甲 (60,000) MUST win and Tab 0 mode must sync to solo!

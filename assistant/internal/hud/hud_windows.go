@@ -112,16 +112,16 @@ const (
 	srccopy          = 0x00CC0020
 	transparentBk    = 1
 
-	wmDestroy      = 0x0002
-	wmPaint        = 0x000F
-	wmEraseBkgnd   = 0x0014
-	wmNCHitTest    = 0x0084
-	wmLButtonUp    = 0x0202
-	wmDPIChanged   = 0x02E0
-	wmAppRefresh   = 0x8001
-	wmAppShow      = 0x8002
-	wmAppHide      = 0x8003
-	wmAppQuit      = 0x8004
+	wmDestroy    = 0x0002
+	wmPaint      = 0x000F
+	wmEraseBkgnd = 0x0014
+	wmNCHitTest  = 0x0084
+	wmLButtonUp  = 0x0202
+	wmDPIChanged = 0x02E0
+	wmAppRefresh = 0x8001
+	wmAppShow    = 0x8002
+	wmAppHide    = 0x8003
+	wmAppQuit    = 0x8004
 
 	htClient  = 1
 	htCaption = 2
@@ -760,7 +760,7 @@ func paintHUD(hwnd, hdc uintptr, st HUDState, dpi int32) {
 		drawTextLine(memDC, "不计入今晚场次与胜场，已通过的个人系数原样保留。", s(14), s(114), w-s(14), s(138), ivory, dtLeft)
 		drawTextLine(memDC, "返回大厅开始下一局后将自动恢复实时追踪。", s(14), s(142), w-s(14), s(166), muted, dtLeft)
 	} else if st.MatchMode == "solo" && len(st.SoloRows) > 0 {
-		hdrLeft := "个人赛结算 · 个人排行"
+		hdrLeft := "各自为战结算 · 个人排行"
 		if strings.TrimSpace(st.WinnerSummary) != "" && strings.TrimSpace(st.BannedAlert) != "" {
 			hdrLeft = strings.TrimSpace(st.WinnerSummary)
 		}

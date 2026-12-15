@@ -1,0 +1,457 @@
+package damage
+
+import (
+	"fmt"
+	"strings"
+
+	"hex-aram-assistant/internal/lcu"
+)
+
+// effectiveMode is the style actually played with this many counted players. 212 (2+2+1) needs
+// five people and 2+2 needs four; with fewer, everybody plays for themselves (各自为战 / 抓1):
+// four friends plus a stranger, or just two friends among strangers, need no extra setting.
+func effectiveMode(picked Mode, active int) Mode {
+	switch picked {
+	case Mode221:
+		if active < 5 {
+			return ModeSolo
+		}
+	case Mode22:
+		if active < 4 {
+			return ModeSolo
+		}
+	}
+	return picked
+}
+
+// EffectiveMode is effectiveMode for other packages.
+func EffectiveMode(picked Mode, active int) Mode {
+	return effectiveMode(picked, active)
+}
+
+// playModeLocked is the style tonight's live roster plays right now. Caller holds e.mu.
+func (e *Engine) playModeLocked() Mode {
+	return effectiveMode(e.mode, len(e.activePlayersLocked()))
+}
+
+// ModeDisplayName is how a style is called at the table.
+func ModeDisplayName(m Mode) string {
+	switch m {
+	case Mode221:
+		return "212"
+	case Mode22:
+		return "2+2"
+	case ModeSolo:
+		return "各自为战"
+	case ModeCustom10:
+		return "十人自定义"
+	}
+	return string(m)
+}
+
+// completeFloors reports whether every counted player has a distinct champ-select floor.
+func completeFloors(players []Player) bool {
+	if len(players) == 0 {
+		return false
+	}
+	seen := make(map[int]bool, len(players))
+	for _, p := range players {
+		if p.Floor <= 0 || seen[p.Floor] {
+			return false
+		}
+		seen[p.Floor] = true
+	}
+	return true
+}
+
+func allSingleGroups(groups []Group) bool {
+	if len(groups) == 0 {
+		return false
+	}
+	for _, g := range groups {
+		if g.OutsideMain || len(g.PlayerIDs) != 1 {
+			return false
+		}
+	}
+	return true
+}
+
+// groupsFollowFloorsLocked: champ select fixed the floors and the groups still follow them top to
+// bottom (not re-drawn or swapped since).
+func (e *Engine) groupsFollowFloorsLocked() bool {
+	active := e.activePlayersLocked()
+	if !completeFloors(active) {
+		return false
+	}
+	floor := make(map[string]int, len(active))
+	for _, p := range active {
+		floor[p.ID] = p.Floor
+	}
+	last := 0
+	for _, g := range e.groups {
+		for _, id := range g.PlayerIDs {
+			f, ok := floor[id]
+			if !ok {
+				continue
+			}
+			if f <= last {
+				return false
+			}
+			last = f
+		}
+	}
+	return true
+}
+
+// FloorSeat links one champ-select seat (1F = top) to a player.
+type FloorSeat struct {
+	Floor      int
+	PUUID      string
+	SummonerID int64
+	Name       string
+}
+
+// ApplyChampSelectFloors records where everyone sits in champ select on tonight's live roster, so
+// 212 groups read 1-2楼 / 3楼 / 4-5楼 exactly as on the client while the game is still running.
+// Groups the host arranged by hand stay as they are. Reports whether anything changed.
+func (e *Engine) ApplyChampSelectFloors(seats []FloorSeat) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.isDemo || e.rosterSource != "lcu" || len(seats) == 0 {
+		return false
+	}
+	changed := false
+	for i := range e.players {
+		floor := 0
+		for _, s := range seats {
+			if s.Floor > 0 && seatMatchesPlayer(s, e.players[i]) {
+				floor = s.Floor
+				break
+			}
+		}
+		if e.players[i].Floor != floor {
+			e.players[i].Floor = floor
+			changed = true
+		}
+	}
+	if !changed {
+		return false
+	}
+	if !e.groupsLocked {
+		e.buildDefaultGroupsLocked(false)
+	}
+	e.persistLocked()
+	return true
+}
+
+func seatMatchesPlayer(s FloorSeat, p Player) bool {
+	if pu := lcu.CleanPUUID(s.PUUID); pu != "" && pu == lcu.CleanPUUID(p.PUUID) {
+		return true
+	}
+	if s.SummonerID > 0 && s.SummonerID == p.SummonerID {
+		return true
+	}
+	base := func(n string) string {
+		n = strings.TrimSpace(n)
+		if i := strings.Index(n, "#"); i > 0 {
+			n = n[:i]
+		}
+		return normName(n)
+	}
+	if n := base(s.Name); n != "" && (n == base(p.GameName) || n == base(p.Name)) {
+		return true
+	}
+	return false
+}
+
+// keepFloorsForSameLobby carries champ-select floors over to a re-read of the same lobby
+// (same people), so a lobby event during champ select does not undo the seating.
+func keepFloorsForSameLobby(prev, next []Player) {
+	if !samePlayerIDSet(prev, next) {
+		return
+	}
+	floorByID := make(map[string]int, len(prev))
+	for _, p := range prev {
+		if p.Floor > 0 {
+			floorByID[p.ID] = p.Floor
+		}
+	}
+	for i := range next {
+		if f, ok := floorByID[next[i].ID]; ok {
+			next[i].Floor = f
+		}
+	}
+}
+
+// roundPlayersOf lists every counted player of a settled game (groups and outside bench).
+func roundPlayersOf(r RoundResult) []SettledPlayer {
+	out := make([]SettledPlayer, 0, 6)
+	for _, g := range r.Groups {
+		out = append(out, g.Players...)
+	}
+	out = append(out, r.OutsidePlayers...)
+	return out
+}
+
+// backfillSettledIdentityLocked completes settled players saved by older versions, which kept the
+// account only in the player id: the PUUID (that id) and the game name (the shown name, unless it is
+// a remark), so remarks and "same person" matching also work on those games.
+func (e *Engine) backfillSettledIdentityLocked() {
+	gameNameByID := make(map[string]string)
+	for _, p := range e.players {
+		if g := strings.TrimSpace(p.GameName); g != "" {
+			gameNameByID[p.ID] = g
+		}
+	}
+	for _, r := range e.history {
+		for _, sp := range roundPlayersOf(r) {
+			if g := strings.TrimSpace(sp.GameName); g != "" {
+				gameNameByID[sp.PlayerID] = g
+			}
+		}
+	}
+	fix := func(sp *SettledPlayer) {
+		if sp.PUUID == "" && isLikelyPUUID(sp.PlayerID) {
+			sp.PUUID = lcu.CleanPUUID(sp.PlayerID)
+		}
+		if strings.TrimSpace(sp.GameName) != "" {
+			return
+		}
+		if g, ok := gameNameByID[sp.PlayerID]; ok {
+			sp.GameName = g
+			return
+		}
+		alias := e.recallAliasLocked(Player{ID: sp.PlayerID, PUUID: sp.PUUID})
+		if alias == "" || !strings.EqualFold(alias, strings.TrimSpace(sp.Name)) {
+			sp.GameName = sp.Name // not a remark: the shown name is the game name
+		}
+	}
+	for i := range e.history {
+		r := &e.history[i]
+		for gi := range r.Groups {
+			for pi := range r.Groups[gi].Players {
+				fix(&r.Groups[gi].Players[pi])
+			}
+		}
+		for oi := range r.OutsidePlayers {
+			fix(&r.OutsidePlayers[oi])
+		}
+		for ei := range r.ExcludedPlayers {
+			fix(&r.ExcludedPlayers[ei])
+		}
+		for si := range r.SoloRanking {
+			fix(&r.SoloRanking[si].Player)
+		}
+	}
+}
+
+// SetAccountRemark gives one game account a remark (备注), e.g. the friend's real nickname. It is
+// remembered for that account, shown instead of the game name everywhere (tonight's games included),
+// and every account carrying the same remark counts as the same person in the ledger and the stats,
+// so switching accounts never splits anyone. An empty remark removes it.
+func (e *Engine) SetAccountRemark(puuid, gameName, remark string) (string, error) {
+	puuid = lcu.CleanPUUID(puuid)
+	gameName = strings.TrimSpace(gameName)
+	if i := strings.Index(gameName, "#"); i > 0 {
+		gameName = strings.TrimSpace(gameName[:i])
+	}
+	if puuid == "" && gameName == "" {
+		return "", fmt.Errorf("缺少游戏账号信息，无法写备注")
+	}
+	clean := strings.TrimSpace(remark)
+	if rs := []rune(clean); len(rs) > 24 {
+		clean = string(rs[:24])
+	}
+
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	isAccount := func(pu, id, gname string) bool {
+		if puuid != "" {
+			return lcu.CleanPUUID(pu) == puuid || lcu.CleanPUUID(id) == puuid
+		}
+		g := strings.TrimSpace(gname)
+		if i := strings.Index(g, "#"); i > 0 {
+			g = strings.TrimSpace(g[:i])
+		}
+		return g != "" && strings.EqualFold(g, gameName)
+	}
+
+	// A remark names one person: that person's accounts may share it, two players of one game never.
+	if clean != "" {
+		for _, r := range e.history {
+			has, clash := false, false
+			for _, sp := range roundPlayersOf(r) {
+				if isAccount(sp.PUUID, sp.PlayerID, sp.GameName) {
+					has = true
+				} else if strings.EqualFold(strings.TrimSpace(sp.Name), clean) {
+					clash = true
+				}
+			}
+			if has && clash {
+				return "", fmt.Errorf("第 %d 局里已经有另一个人叫「%s」：同一局的两个人不能用同一个备注", r.RoundNumber, clean)
+			}
+		}
+		inLobby := false
+		clashLobby := false
+		for _, p := range e.players {
+			if isAccount(p.PUUID, p.ID, p.GameName) {
+				inLobby = true
+			} else if strings.EqualFold(strings.TrimSpace(p.Name), clean) {
+				clashLobby = true
+			}
+		}
+		if inLobby && clashLobby {
+			return "", fmt.Errorf("房间里已经有另一个人叫「%s」，请换一个备注", clean)
+		}
+	}
+
+	account := Player{ID: puuid, PUUID: puuid, GameName: gameName, CustomName: clean}
+	e.rememberAliasLocked(account)
+
+	display := clean
+	for i := range e.players {
+		p := &e.players[i]
+		if !isAccount(p.PUUID, p.ID, p.GameName) {
+			continue
+		}
+		p.CustomName = clean
+		if clean != "" {
+			p.Name = clean
+		} else if p.GameName != "" {
+			p.Name = p.GameName
+		}
+		display = p.Name
+		e.rememberAliasLocked(*p)
+	}
+
+	nameFor := func(sp *SettledPlayer) string {
+		if strings.TrimSpace(sp.GameName) == "" {
+			sp.GameName = sp.Name // keep the game name before the remark replaces it
+		}
+		if clean != "" {
+			return clean
+		}
+		return strings.TrimSpace(sp.GameName)
+	}
+	for hi := range e.history {
+		r := &e.history[hi]
+		renamed := make(map[string]string)
+		for gi := range r.Groups {
+			for pi := range r.Groups[gi].Players {
+				sp := &r.Groups[gi].Players[pi]
+				if isAccount(sp.PUUID, sp.PlayerID, sp.GameName) {
+					sp.Name = nameFor(sp)
+					renamed[sp.PlayerID] = sp.Name
+					if display == "" {
+						display = sp.Name
+					}
+					if r.Mode == ModeSolo && len(r.Groups[gi].Players) == 1 {
+						r.Groups[gi].Label = sp.Name
+					}
+				}
+			}
+		}
+		for si := range r.SoloRanking {
+			sp := &r.SoloRanking[si].Player
+			if n, ok := renamed[sp.PlayerID]; ok {
+				sp.Name = n
+			}
+		}
+		for oi := range r.OutsidePlayers {
+			sp := &r.OutsidePlayers[oi]
+			if isAccount(sp.PUUID, sp.PlayerID, sp.GameName) {
+				sp.Name = nameFor(sp)
+				renamed[sp.PlayerID] = sp.Name
+			}
+		}
+		for ei := range r.ExcludedPlayers {
+			sp := &r.ExcludedPlayers[ei]
+			if isAccount(sp.PUUID, sp.PlayerID, sp.GameName) {
+				sp.Name = nameFor(sp)
+			}
+		}
+		if len(renamed) == 0 {
+			continue
+		}
+		for hki := range r.HookResults {
+			hk := &r.HookResults[hki]
+			if n, ok := renamed[hk.PlayerAID]; ok {
+				hk.PlayerAName = n
+			}
+			if n, ok := renamed[hk.PlayerBID]; ok {
+				hk.PlayerBName = n
+			}
+			if n, ok := renamed[hk.WinnerID]; ok {
+				hk.WinnerName = n
+			}
+			hk.RuleSummary = BuildHookRuleSummary(hk.PlayerAName, hk.PlayerBName, hk.RatioA, hk.RatioB, hk.UsePersonalFactor)
+			hk.FormulaText = formatSettledHookFormula(*hk)
+		}
+		if !r.IsRemake && r.Mode == ModeSolo {
+			winners := make([]string, 0, 1)
+			for _, g := range r.Groups {
+				if g.IsWinner {
+					winners = append(winners, g.Label)
+				}
+			}
+			r.WinnerLabels = winners
+		}
+		if !r.IsRemake {
+			r.ReportText = formatRoundReport(*r)
+		}
+	}
+	e.refreshLedgerLocked()
+	e.persistLocked()
+	if display == "" {
+		display = gameName
+	}
+	return display, nil
+}
+
+// groupsFitMode reports whether groups suit the style being played: 各自为战 needs one group per
+// player; 212 and 2+2 need real teams (a layout of lone players is left over from 各自为战).
+func groupsFitMode(groups []Group, mode Mode) bool {
+	switch mode {
+	case ModeSolo:
+		return allSingleGroups(groups)
+	case Mode221, Mode22:
+		return len(groups) == 0 || !allSingleGroups(groups)
+	}
+	return true
+}
+
+// layoutOfRound turns a settled game's groups back into a group layout (outside bench included).
+func layoutOfRound(r RoundResult) []Group {
+	out := make([]Group, 0, len(r.Groups)+1)
+	for _, g := range r.Groups {
+		ids := make([]string, 0, len(g.Players))
+		for _, p := range g.Players {
+			ids = append(ids, p.PlayerID)
+		}
+		out = append(out, Group{
+			ID: g.ID, Label: g.Label, Subtitle: g.Subtitle, Multiplier: g.Multiplier, Accent: g.Accent, PlayerIDs: ids,
+		})
+	}
+	if len(r.OutsidePlayers) > 0 {
+		ids := make([]string, 0, len(r.OutsidePlayers))
+		for _, p := range r.OutsidePlayers {
+			ids = append(ids, p.PlayerID)
+		}
+		out = append(out, Group{
+			ID: "OUT", Label: "场外把挂位", Subtitle: "不计 2+2 主盘 · 可独立把挂", Multiplier: 1, OutsideMain: true, PlayerIDs: ids,
+		})
+	}
+	return out
+}
+
+func cloneLayouts(src map[string][]Group) map[string][]Group {
+	if len(src) == 0 {
+		return nil
+	}
+	dst := make(map[string][]Group, len(src))
+	for k, v := range src {
+		dst[k] = cloneGroupsSlice(v)
+	}
+	return dst
+}

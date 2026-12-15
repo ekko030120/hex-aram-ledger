@@ -796,6 +796,14 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 		eng.Damage().ContinueOvernightLedger()
 		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
 	})
+	mux.HandleFunc("/api/damage/table-switch/continue", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		eng.Damage().ContinueCurrentTable()
+		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
+	})
 	mux.HandleFunc("/api/damage/select-round", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
@@ -819,9 +827,84 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
 			return
 		}
-		eng.Damage().ResetTonight()
+		if err := eng.Damage().ResetTonight(); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+			return
+		}
 		eng.ClearLastIngestForGame("")
 		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
+	})
+	// 记账规则：主盘 / 挂包 (hundredths of a unit), unit name, 全员互挂. Re-records tonight's games.
+	mux.HandleFunc("/api/damage/ledger-rule", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		var body damage.LedgerRule
+		if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无效的请求体"})
+			return
+		}
+		eng.Damage().SetLedgerRule(body)
+		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
+	})
+	// 备注：give one game account a remark; every account with the same remark is one person.
+	mux.HandleFunc("/api/damage/remark", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		var body struct {
+			PUUID    string `json:"puuid"`
+			GameName string `json:"gameName"`
+			Remark   string `json:"remark"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无效的请求体"})
+			return
+		}
+		if _, err := eng.Damage().SetAccountRemark(body.PUUID, body.GameName, body.Remark); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		eng.RefreshHUD()
+		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
+	})
+	// 按日期：every finished night plus all-time totals per person.
+	mux.HandleFunc("/api/damage/archive", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		view, err := eng.Damage().ArchiveView()
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, view)
+	})
+	mux.HandleFunc("/api/damage/archive/delete", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		var body struct {
+			Date string `json:"date"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无效的请求体"})
+			return
+		}
+		if err := eng.Damage().DeleteArchivedNight(body.Date); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		view, err := eng.Damage().ArchiveView()
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, view)
 	})
 	mux.HandleFunc("/api/damage/demo", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -1015,6 +1098,29 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 		rCtx, rCancel := context.WithTimeout(ctx, 10*time.Second)
 		defer rCancel()
 		res, err := eng.ListRecentMatches(rCtx)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, res)
+	})
+	mux.HandleFunc("/api/import-table", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		var body struct {
+			GameIDs             []string    `json:"gameIds"`
+			ArchiveCurrentFirst bool        `json:"archiveCurrentFirst"`
+			Mode                damage.Mode `json:"mode"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 32<<10)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无效的请求体"})
+			return
+		}
+		rCtx, rCancel := context.WithTimeout(ctx, 35*time.Second)
+		defer rCancel()
+		res, err := eng.ImportTable(rCtx, body.GameIDs, body.ArchiveCurrentFirst, body.Mode)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 			return

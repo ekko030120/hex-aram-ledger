@@ -166,8 +166,8 @@ func TestPushAssistantSetupToBoundRoomAndDetectOldServer(t *testing.T) {
 	}
 	groups := countGroups(got[0].Players)
 	mu.Unlock()
-	if groups["A"] != 2 || groups["B"] != 2 || groups["C"] != 1 {
-		t.Fatalf("2+2+1 must mirror A2 / B2 / C1, got %v", groups)
+	if groups["A"] != 2 || groups["B"] != 1 || groups["C"] != 2 {
+		t.Fatalf("212 must mirror A2 / B1 (3楼 single) / C2, got %v", groups)
 	}
 	if label := eng.Snapshot().SetupSync; label != "synced" {
 		t.Fatalf("expected setupSync=synced, got %q", label)
@@ -467,7 +467,7 @@ func TestRepushLastIngestSendsForceRepushWithRecomputedMode(t *testing.T) {
 	if received[0].ForceRepush || received[0].AssistantMode != "2+2+1" {
 		t.Fatalf("first auto-push unexpected: force=%v mode=%s", received[0].ForceRepush, received[0].AssistantMode)
 	}
-	if !received[1].ForceRepush || received[1].AssistantMode != "solo" || received[1].AssistantModeLabel != "个人赛" {
+	if !received[1].ForceRepush || received[1].AssistantMode != "solo" || received[1].AssistantModeLabel != "各自为战" {
 		t.Fatalf("second RepushLastIngest must set ForceRepush=true & mode=solo, got %+v", received[1])
 	}
 }

@@ -328,14 +328,17 @@ func (e *Engine) noteSessionParty(sess map[string]any) {
 	}
 }
 
-func (e *Engine) clearActiveMatchCrewContext() {
+// clearActiveMatchCrewContext forgets the finished match; it reports whether anything shown in the UI changed.
+func (e *Engine) clearActiveMatchCrewContext() bool {
 	e.crew.mu.Lock()
+	uiChanged := e.crew.liveCloudPaused || e.crew.livePauseReason != ""
 	e.crew.activeMatchLobby = nil
 	e.crew.activeSessionParty = nil
 	e.crew.liveCloudPaused = false
 	e.crew.livePauseReason = ""
 	e.crew.soloLiveLoggedKey = ""
 	e.crew.mu.Unlock()
+	return uiChanged
 }
 
 // refreshFriendsIfStale reads GET /lol-chat/v1/friends (including offline friends) with a 2-minute TTL.
@@ -663,8 +666,19 @@ func (e *Engine) evaluateMatchCrew(
 		return false
 	}
 
-	// Custom 10p / custom game -> always confirmed crew (every human invited into custom room counts)
+	// Custom 10p / custom game -> confirmed crew ONLY when >= 2 human players participated.
+	// A 1-person solo custom room (e.g. practice/test room aborted with Abort_TooFewPlayers) is NOT a multiplayer table!
 	if isCustom {
+		if len(players) < 2 {
+			return CrewEvaluation{
+				Kind:       CrewVerdictSolo,
+				Source:     "L1_custom_solo",
+				BadgeLabel: "单人自定义(未成桌)",
+				BadgeKind:  "solo",
+				CrewSize:   len(players),
+				Reason:     "自定义房间仅你 1 人（练习/测试空房），不构成多人内战或坐桌",
+			}
+		}
 		crewPUUIDs := make(map[string]bool, len(players))
 		crewNames := make(map[string]bool, len(players))
 		crewDisplay := make([]string, 0, len(players))
@@ -684,13 +698,13 @@ func (e *Engine) evaluateMatchCrew(
 		return CrewEvaluation{
 			Kind:        CrewVerdictCustom,
 			Source:      "L1_custom",
-			BadgeLabel:  "自定义内战",
+			BadgeLabel:  fmt.Sprintf("自定义内战 · %d人", len(players)),
 			BadgeKind:   "custom",
 			CrewSize:    len(players),
 			CrewPUUIDs:  crewPUUIDs,
 			CrewNames:   crewNames,
 			CrewDisplay: crewDisplay,
-			Reason:      "自定义内战房间，全体人类玩家均计入",
+			Reason:      fmt.Sprintf("自定义内战房间（共 %d 名人类玩家），全体玩家均计入", len(players)),
 		}
 	}
 
@@ -866,7 +880,7 @@ func (e *Engine) evaluateMatchCrew(
 			seenTargetInWindow = true
 		}
 		rec, ok := e.crew.coplayByGameID[gid]
-		if !ok || rec == nil {
+		if !ok || rec == nil || (rec.IsRemake && rec.HumanCount < 2) {
 			continue
 		}
 		for _, cm := range rec.CoPlayers {

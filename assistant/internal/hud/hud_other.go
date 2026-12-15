@@ -39,9 +39,9 @@ func NewController() *Controller { return &Controller{} }
 func (c *Controller) Start(initiallyVisible bool) {
 	c.visible = initiallyVisible
 }
-func (c *Controller) IsVisible() bool       { return c.visible }
-func (c *Controller) Show()                 { c.visible = true }
-func (c *Controller) Hide()                 { c.visible = false }
-func (c *Controller) Toggle() bool          { c.visible = !c.visible; return c.visible }
-func (c *Controller) Update(HUDState)       {}
-func (c *Controller) Close()                {}
+func (c *Controller) IsVisible() bool { return c.visible }
+func (c *Controller) Show()           { c.visible = true }
+func (c *Controller) Hide()           { c.visible = false }
+func (c *Controller) Toggle() bool    { c.visible = !c.visible; return c.visible }
+func (c *Controller) Update(HUDState) {}
+func (c *Controller) Close()          {}

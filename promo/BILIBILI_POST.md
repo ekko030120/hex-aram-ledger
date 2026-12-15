@@ -14,15 +14,15 @@
 
 和朋友五黑打英雄联盟【极地大乱斗 / 海克斯大乱斗】牧场局，以前每打完一把都要手动分组、算鸡羊牛、手搓 5 位数伤害算牛牛、记跨局把挂、散场还要互转十几笔……干脆写了一套**开源免费、开箱即用**的双端一体化神器！
 
-### 在线入口与一键下载（Windows 10/11 64 位 · 单文件免安装 · v2.3.0 · 8.62 MB）
+### 在线入口与一键下载（Windows 10/11 64 位 · 单文件免安装 · v2.4.0 · 8.88 MB）
 - **在线牧场账本（公网多桌扫码联机）**：https://hd.thewzy.com
 - **Windows 桌面助手官网直连（推荐 · 内置自动更新）**：https://hd.thewzy.com/downloads/HexAramAssistant.exe
 - **SHA-256 校验文件**：https://hd.thewzy.com/downloads/HexAramAssistant.exe.sha256
 - **GitHub 开源仓库**：https://github.com/ekko030120/hex-aram-ledger
 - **GitHub 加速镜像 1（gh-proxy）**：https://gh-proxy.com/https://github.com/ekko030120/hex-aram-ledger/releases/latest/download/HexAramAssistant.exe
 - **GitHub 加速镜像 2（ghfast）**：https://ghfast.top/https://github.com/ekko030120/hex-aram-ledger/releases/latest/download/HexAramAssistant.exe
-- **最新构建（v2.3.0）SHA-256**：`1aa80050a69c583fdac0539585e9a63d35d6850ae46b713591c79dbd5b388237`
-- **旧版用户提醒**：已装 `v2.2.0` 的同学启动即可自动弹窗一键热更新至 `v2.3.0`；更早的旧版请从官网直连重新下载覆盖运行一次，以后永久支持桌面自动一键热更新！
+- **最新构建（v2.4.0）SHA-256**：`1afdf20dd474e7c119bce1b361ee6d5cd46e30ca689dacecd429cafe1043429d`
+- **旧版用户提醒**：已装 `v2.2.0` / `v2.3.0` 的同学启动即可自动弹窗一键热更新至 `v2.4.0`；更早的旧版请从官网直连重新下载覆盖运行一次，以后永久支持桌面自动一键热更新！
 
 ### 核心亮点
 
@@ -33,8 +33,10 @@
 - **中途下桌结清 & Bitmask DP 全局最少次转账**：有人提前撤退一键结清离场，局末采用精确状态压缩动态规划算出全局最少转账笔数，支持一键复制微信战报 & 生成高清战报图
 - **公网多桌联机**：建桌生成 6 位房号与二维码，手机 / 异地队友扫码免安装实时 SSE 同步
 
-#### 2. Windows 极简三标签桌面助手（`HexAramAssistant.exe` · v2.3.0 · 8.62 MB）
-- **实时大厅解耦 + 四级智能车友识别 + 单排防污染**：严格只读官方 LCU（零陌生人战绩查询），自动区分开黑车队/十人内战/单排路人，纯单排默认拦截本地入账与云端房间推送（仅本机 HUD 显示）；独坐大厅即可在结算页原地补挂把挂/重算/一键恢复被排除路人，隔夜打开主动提醒是否开启今晚新局
+#### 2. Windows 极简三标签桌面助手（`HexAramAssistant.exe` · v2.4.0 · 8.88 MB）
+- **智能分桌 + 整桌一键导入 + 同日换桌防串账**：严格只读官方 LCU（零陌生人战绩查询），自动按局间间隔、玩法切换与同玩车友重合度将近期大乱斗拆成清晰的一桌桌（自动识别非好友共现车队与 10 人内战、剥离单人空房中止局与纯单排），支持一键按顺序整桌导入；同日早/晚不同车队独立存档独立结清，绝不跨桌混算
+- **人数自动定玩法 + 212 选人楼层分组 + 每局记账散场结清**：212 自动按选人楼层分 1-2楼 / 3楼单人×2 / 4-5楼，不够 5 人自动各自为战；主盘与把挂/挂包每局自动记账、散场在总榜算出最少笔数一次结清；支持给朋友多号写同一备注合并统计，按日期与按桌独立存档
+- **实时大厅解耦 + 单排防污染**：纯单排默认拦截本地入账与云端房间推送（仅本机 HUD 显示）；独坐大厅即可在结算页原地补挂把挂/重算/一键恢复被排除路人，隔夜或换桌主动提醒存档
 - **内置自动检查与一键热更新**：启动自动检测新版本并弹窗提醒，一键下载 + SHA-256 校验原地热替换重启（可选「空闲时自动更新」，对局中自动延后），一次下载永久省心
 - **三标签极简布局（对局 / 结算 / 总榜）**：打开 3 秒看懂，大厅自动同步，支持自定义主播/好友昵称、4 人个人赛一键排除路人直接按个人排行，以及 **2+2+1（C 组单人双倍）** / **2+2 场外独立把挂（几比几透明计算）** / **十人自定义 5v5**
 - **公平透明系数投票**：`1.00× ~ 5.00×` 整数百分位精确运算，底部无遮挡抽屉发起投票，严格 `>2/3` 赞成生效，当事非房主自动回避，赞成上限不足提前否决
@@ -65,7 +67,7 @@
 
 > 置顶指路 👇
 > 🌐 在线牧场账本（鸡羊牛 / 伤害算牛牛 / 把挂 / 最少转账）：https://hd.thewzy.com
-> 💻 Windows 免安装助手直连下载（v2.3.0 · 8.62 MB · 智能车队识别 + 自动更新）：https://hd.thewzy.com/downloads/HexAramAssistant.exe
+> 💻 Windows 免安装助手直连下载（v2.4.0 · 8.88 MB · 智能分桌 + 自动记账结清 + 自动更新）：https://hd.thewzy.com/downloads/HexAramAssistant.exe
 > 🚀 GitHub 加速镜像 1：https://gh-proxy.com/https://github.com/ekko030120/hex-aram-ledger/releases/latest/download/HexAramAssistant.exe
 > 🚀 GitHub 加速镜像 2：https://ghfast.top/https://github.com/ekko030120/hex-aram-ledger/releases/latest/download/HexAramAssistant.exe
 > ⭐ GitHub 源码仓库（MIT 开源）：https://github.com/ekko030120/hex-aram-ledger

@@ -112,14 +112,14 @@ type AssistantSetupHook struct {
 // AssistantSetupPayload is posted to POST /api/rooms/:code/assistant-setup whenever the host changes
 // the mode, draws/swaps groups, renames, excludes or votes, so web viewers see the same setup instantly.
 type AssistantSetupPayload struct {
-	Active       bool                   `json:"active"`
-	Mode         string                 `json:"mode"`
-	ModeLabel    string                 `json:"modeLabel"`
-	Formula      string                 `json:"formula,omitempty"`
-	GroupsLocked bool                   `json:"groupsLocked"`
-	RosterSource string                 `json:"rosterSource,omitempty"`
-	Players      []AssistantSetupPlayer `json:"players"`
-	Hooks        []AssistantSetupHook   `json:"hooks,omitempty"`
+	Active           bool                   `json:"active"`
+	Mode             string                 `json:"mode"`
+	ModeLabel        string                 `json:"modeLabel"`
+	Formula          string                 `json:"formula,omitempty"`
+	GroupsLocked     bool                   `json:"groupsLocked"`
+	RosterSource     string                 `json:"rosterSource,omitempty"`
+	Players          []AssistantSetupPlayer `json:"players"`
+	Hooks            []AssistantSetupHook   `json:"hooks,omitempty"`
 	Rev              uint64                 `json:"rev"`
 	SenderName       string                 `json:"senderName,omitempty"`
 	UpdatedAt        string                 `json:"updatedAt,omitempty"`

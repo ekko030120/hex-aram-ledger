@@ -193,12 +193,16 @@ type CoplayMember struct {
 // For standard queues only teammates on the local player's side are recorded; for CUSTOM_GAME both teams'
 // human players are recorded so 10-player custom friends count toward L4 co-play frequency.
 type MatchCoplayRecord struct {
-	GameID      string
-	QueueID     int
-	IsCustom    bool
-	CreatedAtMs int64
-	LocalTeamID int
-	CoPlayers   []CoplayMember // excludes self & bots
+	GameID          string
+	QueueID         int
+	IsCustom        bool
+	CreatedAtMs     int64
+	DurationSec     int
+	IsRemake        bool
+	EndOfGameResult string
+	HumanCount      int // total distinct human participants (including self) on local team (or both teams for custom)
+	LocalTeamID     int
+	CoPlayers       []CoplayMember // excludes self & bots
 }
 
 // ExtractGameCreationMs extracts the Unix millisecond timestamp from a match-history game/detail payload.
@@ -274,6 +278,7 @@ func ExtractCoplayFromMatchDetail(game map[string]any, localPUUID string, localS
 	includeBothTeams := isCustom
 
 	coPlayers := make([]CoplayMember, 0, 9)
+	sawSelf := false
 	for idx, rawP := range participants {
 		p := asMap(rawP)
 		if p == nil || asBool(p["botPlayer"]) || asBool(p["isBot"]) {
@@ -299,6 +304,7 @@ func ExtractCoplayFromMatchDetail(game map[string]any, localPUUID string, localS
 			continue
 		}
 		if (localPUUID != "" && pu != "" && pu == localPUUID) || (localSummonerID > 0 && sid > 0 && sid == localSummonerID) {
+			sawSelf = true
 			continue // exclude self
 		}
 		name := strings.TrimSpace(firstNonEmpty(
@@ -321,12 +327,21 @@ func ExtractCoplayFromMatchDetail(game map[string]any, localPUUID string, localS
 		})
 	}
 
+	humanCount := len(coPlayers)
+	if sawSelf {
+		humanCount++
+	}
+
 	return &MatchCoplayRecord{
-		GameID:      gid,
-		QueueID:     safeInt(game["queueId"]),
-		IsCustom:    isCustom,
-		CreatedAtMs: ExtractGameCreationMs(game),
-		LocalTeamID: localTeamID,
-		CoPlayers:   coPlayers,
+		GameID:          gid,
+		QueueID:         safeInt(game["queueId"]),
+		IsCustom:        isCustom,
+		CreatedAtMs:     ExtractGameCreationMs(game),
+		DurationSec:     safeInt(game["gameDuration"]),
+		IsRemake:        IsRemake(game),
+		EndOfGameResult: strings.TrimSpace(asString(game["endOfGameResult"])),
+		HumanCount:      humanCount,
+		LocalTeamID:     localTeamID,
+		CoPlayers:       coPlayers,
 	}
 }

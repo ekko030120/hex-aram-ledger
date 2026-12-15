@@ -25,6 +25,17 @@ type OvernightLedgerInfo struct {
 	LastTime    string `json:"lastTime,omitempty"`
 }
 
+// TableSwitchInfo alerts the user when a live multiplayer lobby switches to a different crew
+// (or resumes after a long break) on the same day while an earlier table is still open in tonight's ledger.
+type TableSwitchInfo struct {
+	PrevRounds    int      `json:"prevRounds"`
+	PrevTimeRange string   `json:"prevTimeRange,omitempty"`
+	PrevCrew      []string `json:"prevCrew,omitempty"`
+	CurrCrew      []string `json:"currCrew,omitempty"`
+	Reason        string   `json:"reason"`
+	Signature     string   `json:"signature"`
+}
+
 // IngestOptions customizes how a post-game or historical match ingest is settled.
 type IngestOptions struct {
 	// Historical marks a manually imported/pulled past match: never mutates Tab 0 live lobby
@@ -32,6 +43,8 @@ type IngestOptions struct {
 	Historical bool
 	// KeepLiveRoster explicitly keeps Tab 0 e.players / e.groups untouched.
 	KeepLiveRoster bool
+	// PlayedAtMs optionally records the match's real Unix millisecond creation time (from LCU history).
+	PlayedAtMs int64
 	// CrewPUUIDs / CrewNames optionally specify confirmed crew members (from L1-L4 detection).
 	// When >= 2 players in the ingest match this set, all other teammates are placed into ExcludedPlayers.
 	CrewPUUIDs map[string]bool
@@ -57,8 +70,45 @@ func (e *Engine) SetNowFunc(fn func() time.Time) {
 	e.mu.Unlock()
 }
 
+// nightStartHour: a gaming night that runs past midnight still belongs to the evening it started
+// (00:00-05:59 counts as the previous day), so the ledger date and the "昨日账本" prompt never
+// split one session at midnight.
+const nightStartHour = 6
+
+// gameNightDate returns the YYYY-MM-DD of the gaming night that t belongs to.
+func gameNightDate(t time.Time) string {
+	return t.Local().Add(-nightStartHour * time.Hour).Format("2006-01-02")
+}
+
+// GameNightDate exports the gaming-night YYYY-MM-DD boundary (00:00–05:59 belongs to the evening before).
+func GameNightDate(t time.Time) string {
+	return gameNightDate(t)
+}
+
+// ResolveDisplayAndPersonKey resolves an account's display name (applying any user remark) and stable
+// person key ("name:<remark>" if remarked, else "puuid:<puuid>", else "name:<norm>") so table clustering
+// never splits a table when one friend switches between remarked accounts.
+func (e *Engine) ResolveDisplayAndPersonKey(puuid, rawName string) (string, string) {
+	pu := lcu.CleanPUUID(puuid)
+	clean := strings.TrimSpace(rawName)
+	if idx := strings.Index(clean, "#"); idx > 0 {
+		clean = strings.TrimSpace(clean[:idx])
+	}
+	e.mu.RLock()
+	alias := e.recallAliasLocked(Player{ID: pu, PUUID: pu, GameName: clean, Name: clean})
+	e.mu.RUnlock()
+	if alias != "" {
+		return alias, "name:" + normName(alias)
+	}
+	display := clean
+	if pu != "" {
+		return display, "puuid:" + pu
+	}
+	return display, "name:" + normName(clean)
+}
+
 func (e *Engine) todayDateStr() string {
-	return e.now().Local().Format("2006-01-02")
+	return gameNightDate(e.now())
 }
 
 func (e *Engine) computeOvernightLedgerLocked() *OvernightLedgerInfo {
@@ -69,7 +119,7 @@ func (e *Engine) computeOvernightLedgerLocked() *OvernightLedgerInfo {
 	if e.sessionDate >= today || e.overnightDismissedDate == today {
 		return nil
 	}
-	yesterday := e.now().Local().AddDate(0, 0, -1).Format("2006-01-02")
+	yesterday := gameNightDate(e.now().AddDate(0, 0, -1))
 	dateLabel := "昨日"
 	if e.sessionDate != yesterday {
 		if ts, err := time.Parse("2006-01-02", e.sessionDate); err == nil {
@@ -98,6 +148,191 @@ func (e *Engine) ContinueOvernightLedger() {
 	e.overnightDismissedDate = today
 	e.sessionDate = today
 	e.persistLocked()
+}
+
+func personKeyForLivePlayer(p Player) string {
+	name := strings.TrimSpace(p.Name)
+	game := strings.TrimSpace(p.GameName)
+	if name != "" && game != "" && !strings.EqualFold(name, game) {
+		return "name:" + normName(name)
+	}
+	if pu := lcu.CleanPUUID(p.PUUID); pu != "" {
+		return "puuid:" + pu
+	}
+	if id := strings.TrimSpace(p.ID); id != "" && !isLocalOnlyPlayerID(id) {
+		return "id:" + id
+	}
+	if nk := normName(name); nk != "" {
+		return "name:" + nk
+	}
+	return "id:" + strings.TrimSpace(p.ID)
+}
+
+func (e *Engine) computeTableSwitchLocked() *TableSwitchInfo {
+	if e.isDemo || len(e.history) == 0 || e.computeOvernightLedgerLocked() != nil {
+		return nil
+	}
+	if e.rosterSource != "lcu" {
+		return nil
+	}
+	active := e.activePlayersLocked()
+	if len(active) < 2 {
+		return nil
+	}
+	// Find latest non-remake round in tonight's ledger
+	var lastRound *RoundResult
+	validRounds := 0
+	var minStartMs, maxEndMs int64
+	for i := range e.history {
+		r := &e.history[i]
+		if r.PlayedAtMs > 0 {
+			if minStartMs == 0 || r.PlayedAtMs < minStartMs {
+				minStartMs = r.PlayedAtMs
+			}
+			endMs := r.PlayedAtMs + int64(r.DurationSec)*1000
+			if endMs > maxEndMs {
+				maxEndMs = endMs
+			}
+		}
+		if !r.IsRemake {
+			validRounds++
+			lastRound = r
+		}
+	}
+	if lastRound == nil || validRounds == 0 {
+		return nil
+	}
+
+	prevSet := make(map[string]string)
+	prevOrder := make([]string, 0, 8)
+	for _, sp := range roundPlayersOf(*lastRound) {
+		k := personKey(sp)
+		if _, ok := prevSet[k]; !ok {
+			prevSet[k] = sp.Name
+			prevOrder = append(prevOrder, k)
+		}
+	}
+	if len(prevSet) < 2 {
+		return nil
+	}
+
+	currSet := make(map[string]string, len(active))
+	currKeys := make([]string, 0, len(active))
+	currNames := make([]string, 0, len(active))
+	for _, p := range active {
+		k := personKeyForLivePlayer(p)
+		if _, ok := currSet[k]; !ok {
+			currSet[k] = p.Name
+			currKeys = append(currKeys, k)
+			currNames = append(currNames, p.Name)
+		}
+	}
+	if len(currSet) < 2 {
+		return nil
+	}
+
+	shared := 0
+	for k := range currSet {
+		if _, ok := prevSet[k]; ok {
+			shared++
+		}
+	}
+	union := len(prevSet) + len(currSet) - shared
+	jaccard := 0.0
+	if union > 0 {
+		jaccard = float64(shared) / float64(union)
+	}
+	newcomers := len(currSet) - shared
+	departed := len(prevSet) - shared
+
+	var elapsed time.Duration
+	if maxEndMs > 0 {
+		if d := e.now().Sub(time.UnixMilli(maxEndMs)); d > 0 {
+			elapsed = d
+		}
+	}
+
+	reason := ""
+	switch {
+	case shared <= 1 && (newcomers > 0 || departed > 0):
+		reason = "当前房间几乎全员换人，疑似已开新桌"
+	case jaccard < 0.50:
+		if elapsed >= 2*time.Hour {
+			reason = fmt.Sprintf("距上一桌已间隔 %s，且队友变动较大（重合 %d 人）", formatGapDurationCN(elapsed), shared)
+		} else {
+			reason = fmt.Sprintf("当前房间队友变动较大（换下 %d 人、新进 %d 人），疑似已换新桌", departed, newcomers)
+		}
+	case elapsed >= 2*time.Hour && jaccard < 1.0:
+		reason = fmt.Sprintf("距上一桌已间隔 %s，且有队友调整", formatGapDurationCN(elapsed))
+	case elapsed >= 3*time.Hour:
+		reason = fmt.Sprintf("距上一桌已间隔 %s，疑似重新开桌", formatGapDurationCN(elapsed))
+	default:
+		return nil
+	}
+
+	// Build deterministic signature so dismissing applies to this lobby + round count
+	sortedKeys := append([]string(nil), currKeys...)
+	for i := 1; i < len(sortedKeys); i++ {
+		for j := i; j > 0 && sortedKeys[j] < sortedKeys[j-1]; j-- {
+			sortedKeys[j], sortedKeys[j-1] = sortedKeys[j-1], sortedKeys[j]
+		}
+	}
+	sig := fmt.Sprintf("%d|%s", len(e.history), strings.Join(sortedKeys, ","))
+	if e.tableSwitchDismissedSig == sig {
+		return nil
+	}
+
+	prevNames := make([]string, 0, len(prevOrder))
+	for _, k := range prevOrder {
+		prevNames = append(prevNames, prevSet[k])
+	}
+	timeRange := ""
+	if minStartMs > 0 && maxEndMs > 0 {
+		timeRange = fmt.Sprintf("%s–%s", time.UnixMilli(minStartMs).Local().Format("15:04"), time.UnixMilli(maxEndMs).Local().Format("15:04"))
+	} else if len(e.history) > 0 {
+		firstAt := e.history[0].CreatedAt
+		lastAt := e.history[len(e.history)-1].CreatedAt
+		if firstAt != "" && lastAt != "" && firstAt != lastAt {
+			timeRange = firstAt + "–" + lastAt
+		} else {
+			timeRange = lastAt
+		}
+	}
+
+	return &TableSwitchInfo{
+		PrevRounds:    validRounds,
+		PrevTimeRange: timeRange,
+		PrevCrew:      prevNames,
+		CurrCrew:      currNames,
+		Reason:        reason,
+		Signature:     sig,
+	}
+}
+
+// ContinueCurrentTable dismisses the active same-day table-switch prompt so games continue in the same ledger.
+func (e *Engine) ContinueCurrentTable() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if info := e.computeTableSwitchLocked(); info != nil {
+		e.tableSwitchDismissedSig = info.Signature
+		e.persistLocked()
+	}
+}
+
+func formatGapDurationCN(d time.Duration) string {
+	mins := int(d.Minutes())
+	if mins < 60 {
+		if mins <= 1 {
+			return "1 分钟"
+		}
+		return fmt.Sprintf("%d 分钟", mins)
+	}
+	h := mins / 60
+	m := mins % 60
+	if m == 0 {
+		return fmt.Sprintf("%d 小时", h)
+	}
+	return fmt.Sprintf("%d 小时 %d 分", h, m)
 }
 
 // ClearLiveLobby clears the real-time LCU lobby roster (Tab 0) when the user leaves the lobby
@@ -399,6 +634,7 @@ func (e *Engine) RestorePlayerToRound(roundID, playerID string) (*RoundResult, e
 			ChampionID:    sp.ChampionID,
 			ChampionName:  sp.ChampionName,
 			TeamID:        teamID,
+			Floor:         sp.Floor,
 			Factor:        clampFactor(f),
 			AvatarColor:   col,
 		}
@@ -458,7 +694,10 @@ func (e *Engine) RestorePlayerToRound(roundID, playerID string) (*RoundResult, e
 		}
 	}
 
-	histMode := orig.Mode
+	histMode := orig.PickedMode
+	if histMode == "" {
+		histMode = orig.Mode
+	}
 	if histMode == "" {
 		histMode = e.mode
 	}
@@ -471,7 +710,9 @@ func (e *Engine) RestorePlayerToRound(roundID, playerID string) (*RoundResult, e
 	e.mode = histMode
 	e.players = roundPlayers
 	e.hooks = histHooks
-	if extended, ok := buildRestoredGroupsFromOrig(orig, restoredSP, histMode); ok && e.groupsValidForLocked(extended) {
+	if before, ok := orig.LayoutsBeforeExclude[restoredSP.PlayerID]; ok && e.groupsValidForLocked(before) {
+		e.groups = cloneGroupsSlice(before) // exactly as the game was before this player was excluded
+	} else if extended, ok := buildRestoredGroupsFromOrig(orig, restoredSP, histMode); ok && e.groupsValidForLocked(extended) {
 		e.groups = extended
 	} else {
 		e.buildDefaultGroupsLocked(false)
@@ -485,6 +726,11 @@ func (e *Engine) RestorePlayerToRound(roundID, playerID string) (*RoundResult, e
 	rebuilt.CrewSummary = orig.CrewSummary
 	rebuilt.CrewSource = orig.CrewSource
 	rebuilt.ExcludedPlayers = remainingExPlayers
+	rebuilt.LayoutsBeforeExclude = cloneLayouts(orig.LayoutsBeforeExclude)
+	delete(rebuilt.LayoutsBeforeExclude, restoredSP.PlayerID)
+	if len(rebuilt.LayoutsBeforeExclude) == 0 {
+		rebuilt.LayoutsBeforeExclude = nil
+	}
 	rebuilt.ReportText = formatRoundReport(rebuilt)
 	e.history[rIdx] = rebuilt
 	e.activeRoundID = rebuilt.ID
@@ -727,18 +973,24 @@ func buildRestoredGroupsFromOrig(orig RoundResult, restoredSP SettledPlayer, mod
 		return groups, true
 
 	case Mode221:
-		// 2 existing 2-person teams (A, B) + 1 restored 5th player -> C group (单人双倍) preserving A & B!
+		// Two 2-person teams + the restored 5th player: the 212 layout puts the lone doubled seat in
+		// the middle (B), the two teams keep their members as A and C.
 		if len(groups) == 2 && !groups[0].OutsideMain && !groups[1].OutsideMain &&
 			len(groups[0].PlayerIDs) == 2 && len(groups[1].PlayerIDs) == 2 {
-			groups = append(groups, Group{
-				ID:         "C",
-				Label:      "C 组",
+			top, bottom := groups[0], groups[1]
+			if bottom.ID < top.ID {
+				top, bottom = bottom, top
+			}
+			top.ID, top.Label = "A", "A 组"
+			bottom.ID, bottom.Label = "C", "C 组"
+			return []Group{top, {
+				ID:         "B",
+				Label:      "B 组",
 				Subtitle:   "单人双倍",
 				Multiplier: 2,
 				Accent:     true,
 				PlayerIDs:  []string{restoredSP.PlayerID},
-			})
-			return groups, true
+			}, bottom}, true
 		}
 		// If a 3-group round had a player removed from a 2p team (leaving a 1p non-accent team), restore into it.
 		if len(groups) == 3 {

@@ -68,7 +68,7 @@ export function AssistantSetupStrip({
           )}
         </div>
         <span className="text-[11px] text-zinc-400">
-          计分：对英雄伤害 × 个人系数{setup.mode === '2+2+1' ? '，C 组单人 ×2' : ''}
+          计分：对英雄伤害 × 个人系数{setup.mode === '2+2+1' ? '，单人组 ×2' : ''}
         </span>
       </div>
 

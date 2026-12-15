@@ -126,15 +126,16 @@ func hudSetupLines(ds damage.StateSnapshot) (string, string) {
 			return "当前仅你 1 人，等待车友进房", "单排路人局不会自动入账 · 车友进房后自动同步"
 		}
 	}
-	title := "当前模式 " + ModeLabel(ds.Mode)
+	play := playedMode(ds)
+	title := "当前模式 " + ModeLabel(play)
 	if ds.IsDemo {
-		title = "示例数据 · " + ModeLabel(ds.Mode)
+		title = "示例数据 · " + ModeLabel(play)
 	}
 	byID := make(map[string]damage.Player, len(ds.Players))
 	for _, p := range ds.Players {
 		byID[p.ID] = p
 	}
-	if ds.Mode == damage.ModeSolo {
+	if play == damage.ModeSolo {
 		names := make([]string, 0, len(ds.Players))
 		for _, p := range ds.Players {
 			if !p.Excluded {
@@ -183,12 +184,21 @@ func ModeLabel(m damage.Mode) string {
 	case damage.Mode22:
 		return "2+2"
 	case damage.ModeSolo:
-		return "个人赛"
+		return "各自为战"
 	case damage.ModeCustom10:
 		return "十人自定义"
 	default:
-		return "2+2+1"
+		return "212"
 	}
+}
+
+// playedMode is the style the counted players actually play: 212 needs five people and 2+2 four,
+// fewer play 各自为战 whatever was picked.
+func playedMode(ds damage.StateSnapshot) damage.Mode {
+	if ds.EffectiveMode != "" {
+		return ds.EffectiveMode
+	}
+	return ds.Mode
 }
 
 // BuildAssistantSetup converts the current authoritative damage state into the cloud mirror payload.
@@ -203,10 +213,11 @@ func (e *Engine) BuildAssistantSetup() cloud.AssistantSetupPayload {
 		}
 	}
 	isSoloOrEmptyLCU := ds.RosterSource == "lcu" && activeCount < 2
+	play := playedMode(ds)
 	out := cloud.AssistantSetupPayload{
 		Active:       !ds.IsDemo && !ds.Placeholder && len(ds.Players) > 0 && !isSoloOrEmptyLCU,
-		Mode:         string(ds.Mode),
-		ModeLabel:    ModeLabel(ds.Mode),
+		Mode:         string(play),
+		ModeLabel:    ModeLabel(play),
 		Formula:      ds.ModeFormula,
 		GroupsLocked: ds.GroupsLocked,
 		RosterSource: ds.RosterSource,
@@ -238,7 +249,7 @@ func (e *Engine) BuildAssistantSetup() cloud.AssistantSetupPayload {
 			}
 			placed[pid] = true
 			sp := toSetup(p)
-			if ds.Mode != damage.ModeSolo {
+			if play != damage.ModeSolo {
 				sp.Group = g.ID
 				sp.GroupLabel = g.Label
 				if g.Multiplier > 1 {

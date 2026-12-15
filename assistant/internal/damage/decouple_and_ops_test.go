@@ -277,7 +277,9 @@ func TestOvernightLedgerDetectionContinueResetAndLegacyMtimeFallback(t *testing.
 		t.Fatalf("expected legacy file mtime fallback overnight banner, got %+v", ovL)
 	}
 	// Clicking "开启今晚新局" (ResetTonight) clears history and banner!
-	engLegacy.ResetTonight()
+	if err := engLegacy.ResetTonight(); err != nil {
+		t.Fatal(err)
+	}
 	if snap := engLegacy.Snapshot(); snap.OvernightLedger != nil || len(snap.History) != 0 {
 		t.Fatalf("ResetTonight must clear overnight banner and history, got ov=%+v hist=%d", snap.OvernightLedger, len(snap.History))
 	}
@@ -313,7 +315,7 @@ func TestClearLiveLobbyJSONNonNullPlayersAndPlaceholderFalse(t *testing.T) {
 
 func TestHistoricalImportSkipsLiveTab0HooksExplicitRoundIDValidationAndRestorePreservesCustomGroups(t *testing.T) {
 	eng := NewEngine(filepath.Join(t.TempDir(), "hist_hooks_restore.json"))
-	// Tab 0 has a 5-person LCU lobby with custom swapped groups ([me, f2] vs [f1, f3] vs [s5]) and an active hook
+	// Tab 0 has a 5-person LCU lobby with custom swapped groups (A=[me, f2] B=[f1] x2 C=[f3, s5]) and an active hook
 	eng.SyncLobbyMembers(&lcu.LobbySnapshot{
 		QueueID: 2400,
 		Members: []lcu.LobbyMember{
@@ -354,7 +356,7 @@ func TestHistoricalImportSkipsLiveTab0HooksExplicitRoundIDValidationAndRestorePr
 		t.Fatal("expected error for explicit nonexistent roundID in RestorePlayerToRound")
 	}
 
-	// 3. Live 5-player settlement with custom swapped groups ([me, f2], [f1, f3], [s5]), then exclude & restore s5 -> custom A & B preserved!
+	// 3. Live 5-player settlement with the custom swapped 212, then exclude & restore s5 -> the same layout comes back.
 	rLive, err := eng.ApplyMatchIngestWithOptions(cloud.MatchIngestPayload{
 		Source: "lcu", GameID: "LIVE_SWAP_5P", MatchOutcome: "win",
 		Players: []cloud.MatchIngestPlayer{
@@ -386,7 +388,43 @@ func TestHistoricalImportSkipsLiveTab0HooksExplicitRoundIDValidationAndRestorePr
 	aHas := strings.Join(groupMembers["A"], ",")
 	bHas := strings.Join(groupMembers["B"], ",")
 	cHas := strings.Join(groupMembers["C"], ",")
-	if aHas != "me,f2" || bHas != "f1,f3" || cHas != "s5" || groupMult["C"] != 2 {
-		t.Fatalf("expected custom groups preserved (A=me,f2 B=f1,f3 C=s5 x2), got A=%s B=%s C=%s (mult=%d)", aHas, bHas, cHas, groupMult["C"])
+	if aHas != "me,f2" || bHas != "f1" || cHas != "f3,s5" || groupMult["B"] != 2 {
+		t.Fatalf("expected custom groups preserved (A=me,f2 B=f1 x2 C=f3,s5), got A=%s B=%s C=%s (mult=%d)", aHas, bHas, cHas, groupMult["B"])
+	}
+}
+
+// A gaming night that runs past midnight is one ledger: no "昨日账本" prompt at 00:30, rounds after
+// midnight carry the evening's date, and the prompt only appears on the next evening.
+func TestNightPastMidnightStaysOneLedger(t *testing.T) {
+	storePath := filepath.Join(t.TempDir(), "night.json")
+	clock := time.Date(2026, 12, 14, 23, 40, 0, 0, time.Local)
+	eng := NewEngine(storePath)
+	eng.SetNowFunc(func() time.Time { return clock })
+	if err := eng.SetManualRoster([]string{"甲", "乙"}, 0); err != nil {
+		t.Fatal(err)
+	}
+	settle := func() {
+		t.Helper()
+		if _, err := eng.SettleManual(ManualSettleInput{Players: []ManualSettlePlayer{
+			{Name: "甲", RawDamage: 40000}, {Name: "乙", RawDamage: 30000},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	settle()
+
+	clock = time.Date(2026, 12, 15, 0, 30, 0, 0, time.Local) // same night, after midnight
+	if ov := eng.Snapshot().OvernightLedger; ov != nil {
+		t.Fatalf("no overnight prompt in the middle of the night: %+v", ov)
+	}
+	settle()
+	h := eng.Snapshot().History
+	if len(h) != 2 || h[1].SessionDate != "2026-12-14" {
+		t.Fatalf("a round at 00:30 belongs to the 12-14 night, got %+v", h[len(h)-1].SessionDate)
+	}
+
+	clock = time.Date(2026, 12, 15, 19, 10, 0, 0, time.Local) // next evening
+	if ov := eng.Snapshot().OvernightLedger; ov == nil || ov.DateLabel != "昨日" || ov.RoundCount != 2 {
+		t.Fatalf("next evening must offer to start a new ledger, got %+v", ov)
 	}
 }

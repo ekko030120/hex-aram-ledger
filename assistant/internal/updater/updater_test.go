@@ -438,7 +438,7 @@ func TestGitHubFallbackWithDeadFirstMirrorAndShaVerification(t *testing.T) {
 	}))
 	defer officialSrv.Close()
 
-	var deadHits, goodShaHits, goodBinHits atomic.Int32
+	var deadHits, goodShaHits, mirrorShaHits, goodBinHits atomic.Int32
 	var ghSrv *httptest.Server
 	ghSrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -459,16 +459,19 @@ func TestGitHubFallbackWithDeadFirstMirrorAndShaVerification(t *testing.T) {
 					{
 						"name":                 "HexAramAssistant.exe.sha256",
 						"size":                 87,
-						"browser_download_url": "/asset/HexAramAssistant.exe.sha256",
+						"browser_download_url": ghSrv.URL + "/asset/HexAramAssistant.exe.sha256", // direct GitHub URL
 					},
 				},
 			})
-		case "/dead/asset/HexAramAssistant.exe.sha256", "/dead/asset/HexAramAssistant.exe":
+		case "/dead/asset/HexAramAssistant.exe":
 			deadHits.Add(1)
 			w.WriteHeader(http.StatusBadGateway)
-		case "/good/asset/HexAramAssistant.exe.sha256":
+		case "/asset/HexAramAssistant.exe.sha256":
 			goodShaHits.Add(1)
 			_, _ = w.Write([]byte(newSHA + "  HexAramAssistant.exe\n"))
+		case "/dead/asset/HexAramAssistant.exe.sha256", "/good/asset/HexAramAssistant.exe.sha256":
+			mirrorShaHits.Add(1) // the checksum must never be taken from a mirror
+			w.WriteHeader(http.StatusTeapot)
 		case "/good/asset/HexAramAssistant.exe":
 			goodBinHits.Add(1)
 			_, _ = w.Write(newBytes)
@@ -504,8 +507,9 @@ func TestGitHubFallbackWithDeadFirstMirrorAndShaVerification(t *testing.T) {
 	if err != nil || applySnap.Phase != PhaseRestarting {
 		t.Fatalf("ApplySync via GitHub fallback failed: err=%v snap=%+v", err, applySnap)
 	}
-	if deadHits.Load() < 2 || goodShaHits.Load() != 1 || goodBinHits.Load() != 1 {
-		t.Fatalf("expected dead mirror failovers to good mirror, got dead=%d sha=%d bin=%d", deadHits.Load(), goodShaHits.Load(), goodBinHits.Load())
+	if deadHits.Load() < 1 || goodShaHits.Load() != 1 || goodBinHits.Load() != 1 || mirrorShaHits.Load() != 0 {
+		t.Fatalf("expected direct checksum + dead mirror failover to good mirror, got dead=%d sha=%d mirrorSha=%d bin=%d",
+			deadHits.Load(), goodShaHits.Load(), mirrorShaHits.Load(), goodBinHits.Load())
 	}
 	if cur, _ := os.ReadFile(exePath); !bytes.Equal(cur, newBytes) {
 		t.Fatal("expected binary swapped from GitHub fallback")
@@ -643,5 +647,77 @@ func TestOfficialMirrorURLsDoNotGetMutatedWithQueryParams(t *testing.T) {
 	}
 	if cand.downloadURLs[1] != mirrorURL {
 		t.Fatalf("external mirror URL must NOT be mutated with ?v=, got %q", cand.downloadURLs[1])
+	}
+}
+
+// A third-party mirror that serves a forged binary together with a matching forged checksum must
+// never be installed: the checksum is only trusted from GitHub itself (API digest or direct asset).
+func TestGitHubFallbackNeverTrustsAChecksumFromAMirror(t *testing.T) {
+	for _, withDigest := range []bool{false, true} {
+		dir := t.TempDir()
+		exePath := filepath.Join(dir, "HexAramAssistant.exe")
+		origBytes, _ := makeFakePE("v2.2.0", 2048)
+		realBytes, realSHA := makeFakePE("v2.3.0", 3072)
+		evilBytes, evilSHA := makeFakePE("evil", 3072)
+		if err := os.WriteFile(exePath, origBytes, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		officialSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}))
+
+		var mirrorShaHits atomic.Int32
+		ghSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/repos/ekko030120/hex-aram-ledger/releases/latest":
+				exe := map[string]any{"name": "HexAramAssistant.exe", "size": len(realBytes), "browser_download_url": "/asset/HexAramAssistant.exe"}
+				if withDigest {
+					exe["digest"] = "sha256:" + realSHA
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"tag_name": "v2.3.0",
+					"assets": []map[string]any{exe,
+						{"name": "HexAramAssistant.exe.sha256", "browser_download_url": "/asset/HexAramAssistant.exe.sha256"}},
+				})
+			case "/evil/asset/HexAramAssistant.exe.sha256":
+				mirrorShaHits.Add(1)
+				_, _ = w.Write([]byte(evilSHA + "  HexAramAssistant.exe\n"))
+			case "/evil/asset/HexAramAssistant.exe":
+				_, _ = w.Write(evilBytes)
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+
+		mgr := New(Options{CurrentVersion: "2.2.0", ExePath: exePath, DataDir: t.TempDir(), MinBinarySize: 512,
+			OnRelaunch: func(string, bool) error { return nil }})
+		mgr.officialBaseURL = officialSrv.URL
+		mgr.githubAPIBase = ghSrv.URL
+		mgr.githubMirrorPrefixes = []string{ghSrv.URL + "/evil"}
+		mgr.extraTrustedHosts = map[string]bool{strings.ToLower(strings.TrimPrefix(ghSrv.URL, "http://")): true}
+
+		snap := mgr.CheckNow(context.Background())
+		if mirrorShaHits.Load() != 0 {
+			t.Fatalf("digest=%v: checksum was requested from a mirror", withDigest)
+		}
+		if !withDigest {
+			// No checksum from GitHub itself -> no GitHub update at all
+			if snap.UpdateAvailable {
+				t.Fatalf("update offered without a trusted checksum: %+v", snap)
+			}
+		} else {
+			if !snap.UpdateAvailable || snap.SHA256 != realSHA {
+				t.Fatalf("expected the API digest to be used, got %+v", snap)
+			}
+			// The mirror's forged binary fails verification against the GitHub digest
+			if _, err := mgr.ApplySync(context.Background(), false); err == nil {
+				t.Fatal("forged binary from a mirror must be rejected")
+			}
+		}
+		if cur, _ := os.ReadFile(exePath); !bytes.Equal(cur, origBytes) {
+			t.Fatalf("digest=%v: the installed program was replaced", withDigest)
+		}
+		officialSrv.Close()
+		ghSrv.Close()
 	}
 }
