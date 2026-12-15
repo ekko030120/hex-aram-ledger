@@ -3,10 +3,11 @@
 package tray
 
 type Callbacks struct {
-	OnOpenUI      func()
-	OnToggleHUD   func()
-	OnCheckUpdate func()
-	OnQuit        func()
+	OnOpenUI       func()
+	OnBalloonClick func()
+	OnToggleHUD    func()
+	OnCheckUpdate  func()
+	OnQuit         func()
 }
 
 type Tray struct{}

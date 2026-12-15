@@ -73,7 +73,11 @@ func renameWithRetry(src, dst string, attempts int) error {
 			lastErr = err
 		}
 		if i < attempts-1 {
-			time.Sleep(150 * time.Millisecond)
+			wait := time.Duration(50*(i+1)) * time.Millisecond
+			if wait > 250*time.Millisecond {
+				wait = 250 * time.Millisecond
+			}
+			time.Sleep(wait)
 		}
 	}
 	return lastErr
@@ -97,18 +101,18 @@ func SwapExecutable(exePath, stagingPath string) (string, error) {
 		}
 	}
 
-	if err := renameWithRetry(exePath, backupPath, 6); err != nil {
+	if err := renameWithRetry(exePath, backupPath, 12); err != nil {
 		// Retry once with a unique backup name in case backupPath collided transiently.
 		altBackup := fmt.Sprintf("%s.old.%d", exePath, time.Now().UnixNano())
-		if err2 := renameWithRetry(exePath, altBackup, 4); err2 != nil {
+		if err2 := renameWithRetry(exePath, altBackup, 6); err2 != nil {
 			return "", fmt.Errorf("无法备份当前运行程序（可能被安全软件锁定）: %w", err)
 		}
 		backupPath = altBackup
 	}
 
-	if err := renameWithRetry(stagingPath, exePath, 6); err != nil {
+	if err := renameWithRetry(stagingPath, exePath, 15); err != nil {
 		// Critical rollback: restore original executable immediately so the user is never left without the .exe.
-		_ = renameWithRetry(backupPath, exePath, 6)
+		_ = renameWithRetry(backupPath, exePath, 12)
 		return "", fmt.Errorf("写入新版本失败，已自动回滚到原版本: %w", err)
 	}
 
@@ -128,16 +132,26 @@ func RollbackExecutable(exePath, backupPath string) error {
 }
 
 // LaunchNewInstance starts the newly replaced binary directly via OS process creation (zero shell/cmd quoting bugs).
+// Retries briefly if Windows Defender / AV is finishing a real-time scan of the newly swapped binary.
 func LaunchNewInstance(exePath string, args []string) error {
-	cmd := exec.Command(exePath, args...)
-	cmd.Dir = filepath.Dir(exePath)
-	if err := cmd.Start(); err != nil {
-		return err
+	backoffs := []time.Duration{0, 200 * time.Millisecond, 400 * time.Millisecond, 600 * time.Millisecond}
+	var lastErr error
+	for _, wait := range backoffs {
+		if wait > 0 {
+			time.Sleep(wait)
+		}
+		cmd := exec.Command(exePath, args...)
+		cmd.Dir = filepath.Dir(exePath)
+		if err := cmd.Start(); err == nil {
+			if cmd.Process != nil {
+				_ = cmd.Process.Release()
+			}
+			return nil
+		} else {
+			lastErr = err
+		}
 	}
-	if cmd.Process != nil {
-		_ = cmd.Process.Release()
-	}
-	return nil
+	return lastErr
 }
 
 func appliedMarkerPath(dataDir string) string {

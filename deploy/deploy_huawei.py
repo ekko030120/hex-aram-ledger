@@ -188,9 +188,33 @@ if [ -d "$STAGE_DIR/deploy" ]; then
   cp -a "$STAGE_DIR/deploy/." {remote_dir}/deploy/
 fi
 if [ -d "$STAGE_DIR/downloads" ]; then
-  find {remote_dir}/downloads -maxdepth 1 -type f -delete
-  cp -a "$STAGE_DIR/downloads/." {remote_dir}/downloads/
-  chmod 0644 {remote_dir}/downloads/* 2>/dev/null || true
+  # Atomic per-file swap inside downloads dir (preserves Docker bind-mount inode,
+  # zero 404/partial-download window, and updates release.json LAST after binaries are in place).
+  STAGED_NAMES=""
+  for f in "$STAGE_DIR/downloads"/*; do
+    [ -f "$f" ] || continue
+    bn="$(basename "$f")"
+    STAGED_NAMES="$STAGED_NAMES|$bn|"
+    cp -f "$f" {remote_dir}/downloads/".stage_$bn"
+    chmod 0644 {remote_dir}/downloads/".stage_$bn"
+  done
+  for f in "$STAGE_DIR/downloads"/*; do
+    [ -f "$f" ] || continue
+    bn="$(basename "$f")"
+    [ "$bn" = "release.json" ] && continue
+    mv -f {remote_dir}/downloads/".stage_$bn" {remote_dir}/downloads/"$bn"
+  done
+  if [ -f {remote_dir}/downloads/.stage_release.json ]; then
+    mv -f {remote_dir}/downloads/.stage_release.json {remote_dir}/downloads/release.json
+  fi
+  for existing in {remote_dir}/downloads/*; do
+    [ -f "$existing" ] || continue
+    ebn="$(basename "$existing")"
+    case "$STAGED_NAMES" in
+      *"|$ebn|"*) ;;
+      *) rm -f "$existing" ;;
+    esac
+  done
 fi
 for topf in Dockerfile compose.yaml; do
   if [ -f "$STAGE_DIR/$topf" ]; then

@@ -1630,8 +1630,96 @@ describe('Multi-device real-time sync server (HTTP + SSE + persistence + PIN + i
         expect(snap.snapshot.assistantClient?.outdated).toBe(false);
       }
       expect(fs.readFileSync(path.join(dataDir, 'UPD123.json'), 'utf8')).not.toContain('assistantClient');
+
+      // 6. In-place release.json bump to v2.3.0 WITHOUT restarting server: next v2.2.0 heartbeat
+      //    MUST broadcast assistant_client with outdated=true & latestVersion=2.3.0!
+      const exeBytes230 = Buffer.from('MZfake-v230-binary-content-9876543210-longer');
+      const exeSha230 = crypto.createHash('sha256').update(exeBytes230).digest('hex');
+      fs.writeFileSync(path.join(downloadsDir, 'HexAramAssistant.exe'), exeBytes230);
+      fs.writeFileSync(
+        path.join(downloadsDir, 'release.json'),
+        JSON.stringify({
+          version: '2.3.0',
+          filename: 'HexAramAssistant.exe',
+          size: exeBytes230.length,
+          sha256: exeSha230,
+          highlights: 'v2.3.0 新版',
+          notes: ['测试新版广播'],
+        })
+      );
+      const hbRes = await fetch(`${baseUrl}/api/rooms/UPD123/assistant-setup`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent': 'HexAramAssistant/2.2.0 (OfficialReadOnly)',
+          'X-Assistant-Version': '2.2.0',
+        },
+        body: JSON.stringify({
+          active: true,
+          mode: '2+2+1',
+          senderName: '新版房主',
+          players: [{ name: '炫神', group: 'A', multiplier: 1, factorPct: 100 }],
+        }),
+      });
+      expect(hbRes.status).toBe(200);
+      const evNowOutdated = await sse.waitForEvent('assistant_client', 3);
+      const nowOutdatedClient = (evNowOutdated.data as { client: { version: string; outdated: boolean; latestVersion: string } }).client;
+      expect(nowOutdatedClient.version).toBe('2.2.0');
+      expect(nowOutdatedClient.outdated).toBe(true);
+      expect(nowOutdatedClient.latestVersion).toBe('2.3.0');
     } finally {
       sse.close();
     }
+
+    // 7. Early v2.0.0 legacy assistant (which had NO /assistant-setup endpoint) is detected
+    //    IMMEDIATELY when binding a no-PIN room via GET /api/rooms/:code, AND for PIN rooms only
+    //    after passing POST /api/rooms/:code/verify-pin (unauthenticated GET cannot spoof PIN rooms)!
+    const noPinRoom = await createRemoteRoom(baseUrl, {
+      room: createDemoRoom(),
+      roomCode: 'LEG200',
+    });
+    expect(noPinRoom.ok).toBe(true);
+    const sseNoPin = connectSseClient(`${baseUrl}/api/rooms/LEG200/events?clientId=web_nopin`);
+    try {
+      await sseNoPin.waitForEvent('snapshot');
+      const v200Get = await fetch(`${baseUrl}/api/rooms/LEG200`, {
+        headers: { 'User-Agent': 'HexAramAssistant/1.0 (OfficialReadOnly)' },
+      });
+      expect(v200Get.status).toBe(200);
+      const evLobbyLegacy = await sseNoPin.waitForEvent('assistant_client', 1);
+      const lc = (evLobbyLegacy.data as { client: { isLegacy: boolean; outdated: boolean; latestVersion: string } }).client;
+      expect(lc.isLegacy).toBe(true);
+      expect(lc.outdated).toBe(true);
+      expect(lc.latestVersion).toBe('2.3.0');
+    } finally {
+      sseNoPin.close();
+    }
+
+    const pinRoom = await createRemoteRoom(baseUrl, {
+      room: createDemoRoom(),
+      roomCode: 'PIN200',
+      pin: '8888',
+    });
+    expect(pinRoom.ok).toBe(true);
+    // Unauthenticated GET on PIN room must NOT set assistantClient
+    await fetch(`${baseUrl}/api/rooms/PIN200`, {
+      headers: { 'User-Agent': 'HexAramAssistant/1.0 (OfficialReadOnly)' },
+    });
+    const beforePinSnap = await fetchRemoteRoom(baseUrl, 'PIN200');
+    expect(beforePinSnap.ok && beforePinSnap.snapshot.assistantClient).toBeNull();
+    // Valid verify-pin from legacy v2.0.0 DOES record legacy assistant immediately
+    const verifyRes = await fetch(`${baseUrl}/api/rooms/PIN200/verify-pin`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': 'HexAramAssistant/1.0 (OfficialReadOnly)',
+        'X-Room-Pin': '8888',
+      },
+      body: JSON.stringify({}),
+    });
+    expect(verifyRes.status).toBe(200);
+    const afterPinSnap = await fetchRemoteRoom(baseUrl, 'PIN200');
+    expect(afterPinSnap.ok && afterPinSnap.snapshot.assistantClient?.isLegacy).toBe(true);
+    expect(afterPinSnap.ok && afterPinSnap.snapshot.assistantClient?.outdated).toBe(true);
   });
 });

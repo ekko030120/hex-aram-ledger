@@ -677,7 +677,7 @@ describe('New features UI render checks (House Rules, Live Sync + QR, OCR & LCU 
     expect(htmlLegacy).toContain('复制电脑下载链接');
     expect(htmlLegacy).not.toContain('NaN');
 
-    // 3. Dismissed general banner hides cleanly when no web update & no outdated assistant
+    // 3. Dismissed general banner hides cleanly when dismissed >= release version, and reappears for newer version
     const htmlDismissed = renderToStaticMarkup(
       <UpdateNoticeBanner
         desktopRelease={sampleRelease}
@@ -685,6 +685,38 @@ describe('New features UI render checks (House Rules, Live Sync + QR, OCR & LCU 
       />
     );
     expect(htmlDismissed).toBe('');
+
+    const htmlDismissedOlder = renderToStaticMarkup(
+      <UpdateNoticeBanner
+        desktopRelease={{ ...sampleRelease, version: '2.1.0' }}
+        dismissedDesktopVersion="2.2.0"
+      />
+    );
+    expect(htmlDismissedOlder).toBe('');
+
+    const htmlReappearNewer = renderToStaticMarkup(
+      <UpdateNoticeBanner
+        desktopRelease={{ ...sampleRelease, version: '2.3.0' }}
+        dismissedDesktopVersion="2.2.0"
+      />
+    );
+    expect(htmlReappearNewer).toContain('桌面助手新版 v2.3.0 已发布');
+
+    // 3b. Client-side semver outdated fallback catches newly released desktopRelease even before SSE updates assistantClient.outdated
+    const htmlClientDrift = renderToStaticMarkup(
+      <UpdateNoticeBanner
+        desktopRelease={{ ...sampleRelease, version: '2.3.0' }}
+        assistantClient={{
+          version: '2.2.0',
+          isLegacy: false,
+          outdated: false,
+          latestVersion: '2.2.0',
+          seenAt: '2026-12-15T10:05:00Z',
+        }}
+        isViewingSyncedRoom
+      />
+    );
+    expect(htmlClientDrift).toContain('本桌电脑助手版本为 v2.2.0，已发布新版 v2.3.0');
 
     // 4. ReleaseNotesModal displays version, SHA-256, mirrors, and upgrade guidance
     const modalHtml = renderToStaticMarkup(

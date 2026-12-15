@@ -2280,6 +2280,7 @@
       updateModalAutoShownVer: '',
       bootPid: 0,
       bootVersion: '',
+      reloadingForUpdate: false,
       restartPollTimer: null,
       manualSettleMode: '2+2+1',
       hookFormOpen: false,
@@ -4752,10 +4753,20 @@
       if (!state.bootPid && sys.pid) state.bootPid = sys.pid;
       if (!state.bootVersion && sys.version) state.bootVersion = sys.version;
 
+      // Always reload into the newly swapped binary's HTML/JS even if the brief 'restarting' phase was missed
+      // (e.g. while this window was minimized/throttled during an idle auto-update).
+      const backendVerChanged = Boolean(state.bootVersion && sys.version && sys.version !== state.bootVersion);
+      const backendPidChanged = Boolean(state.bootPid > 0 && sys.pid && sys.pid !== state.bootPid);
+      if ((backendVerChanged || backendPidChanged) && !state.reloadingForUpdate) {
+        state.reloadingForUpdate = true;
+        window.location.reload();
+        return;
+      }
+
       const phase = u.phase || 'idle';
       const busy = phase === 'downloading' || phase === 'verifying' || phase === 'applying' || phase === 'restarting';
 
-      if (phase === 'restarting') {
+      if (phase === 'applying' || phase === 'restarting') {
         startRestartReconnectPoll(u.latestVersion || '');
       }
 
@@ -4917,7 +4928,9 @@
           if (u.notes && u.notes.length > 0) {
             bodyHtml += `<ul class="update-notes-list">${u.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>`;
           }
-          if (inMatch && !busy) {
+          if (phase === 'deferred') {
+            bodyHtml += `<div style="padding:8px 10px;border-radius:10px;background:var(--warn-soft);border:1px solid var(--warn-border);font-size:12px;">已开启「空闲时自动更新」：当前处于对局、投票或示例演示中，更新已自动延后，将在空闲后自动完成（也可直接点下方按钮立即更新）。</div>`;
+          } else if (inMatch && !busy) {
             bodyHtml += `<div style="padding:8px 10px;border-radius:10px;background:var(--warn-soft);border:1px solid var(--warn-border);font-size:12px;">检测到当前正在选人或对局中，建议本局结算后再点击更新（配置与今晚战绩会自动保留）。</div>`;
           }
           if (!u.canSelfUpdate && u.selfUpdateHint) {
@@ -4957,7 +4970,9 @@
                   <button type="button" class="btn btn-sm" onclick="skipCurrentUpdate()">跳过此版本</button>
                   <a class="btn btn-sm" href="${esc(manualUrl)}" target="_blank" rel="noopener" style="text-decoration:none;">手动下载</a>
                 </div>
-                <button type="button" class="btn btn-primary" ${u.canSelfUpdate ? '' : 'disabled'} onclick="applyUpdateNow()">立即一键更新并重启</button>
+                ${!u.canSelfUpdate && !sys.isElevated
+                  ? `<button type="button" class="btn btn-primary" onclick="relaunchElevated()">管理员身份重启</button>`
+                  : `<button type="button" class="btn btn-primary" ${u.canSelfUpdate ? '' : 'disabled'} onclick="applyUpdateNow()">立即一键更新并重启</button>`}
               </div>
             `;
           }
@@ -5202,6 +5217,9 @@
       }
       if (params.get('drawer') === '1') {
         toggleSideDrawer(true);
+      }
+      if (params.get('update') === '1') {
+        openUpdateModal();
       }
 
       refreshData({ force: true });

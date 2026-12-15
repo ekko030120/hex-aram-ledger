@@ -24,8 +24,10 @@ import (
 const (
 	DefaultOfficialServer = protocol.DefaultCloudServer
 	DefaultGitHubRepo     = "ekko030120/hex-aram-ledger"
-	defaultMinBinarySize  = 64 * 1024         // 64 KB sanity lower bound for real Go PE binary
-	maxBinarySize         = 128 * 1024 * 1024 // 128 MB hard upper bound
+	defaultMinBinarySize     = 64 * 1024         // 64 KB sanity lower bound for real Go PE binary
+	maxBinarySize            = 128 * 1024 * 1024 // 128 MB hard upper bound
+	defaultAutoRetryCooldown = 30 * time.Minute
+	defaultGitHubAPIBase     = "https://api.github.com"
 )
 
 const (
@@ -116,14 +118,19 @@ type releaseCandidate struct {
 
 // Manager coordinates version discovery, download verification, atomic binary replacement, and relaunch.
 type Manager struct {
-	mu               sync.RWMutex
-	currentVersion   string
-	exePath          string
-	dataDir          string
-	customServerURL  string
-	customAllowedKey string
-	githubRepo       string
-	minBinarySize    int64
+	mu                   sync.RWMutex
+	currentVersion       string
+	exePath              string
+	dataDir              string
+	officialBaseURL      string
+	customServerURL      string
+	customAllowedKey     string
+	githubRepo           string
+	githubAPIBase        string
+	githubMirrorPrefixes []string
+	extraTrustedHosts    map[string]bool
+	minBinarySize        int64
+	autoRetryCooldown    time.Duration
 
 	apiHTTP            *http.Client
 	directAPIHTTP      *http.Client
@@ -154,6 +161,7 @@ type Manager struct {
 	skippedVersion   string
 	notifiedVersion  string
 	autoTriedVersion string
+	autoTriedAt      time.Time
 	justUpdatedFrom  string
 	justUpdatedNotes []string
 }
@@ -183,24 +191,28 @@ func New(opts Options) *Manager {
 	}
 
 	m := &Manager{
-		currentVersion:   strings.TrimSpace(opts.CurrentVersion),
-		exePath:          exePath,
-		dataDir:          strings.TrimSpace(opts.DataDir),
-		customServerURL:  customSrv,
-		customAllowedKey: customHostKey,
-		githubRepo:       repo,
-		minBinarySize:    minSize,
-		onChange:         opts.OnChange,
-		onNewVersion:     opts.OnNewVersion,
-		onLog:            opts.OnLog,
-		onPrefsChanged:   opts.OnPrefsChanged,
-		onRelaunch:       opts.OnRelaunch,
-		onShutdown:       opts.OnShutdown,
-		canAutoInstall:   opts.CanAutoInstall,
-		phase:            PhaseIdle,
-		autoCheck:        opts.AutoCheck,
-		autoInstall:      opts.AutoInstall,
-		skippedVersion:   NormalizeVersion(opts.SkippedVersion),
+		currentVersion:       strings.TrimSpace(opts.CurrentVersion),
+		exePath:              exePath,
+		dataDir:              strings.TrimSpace(opts.DataDir),
+		officialBaseURL:      DefaultOfficialServer,
+		customServerURL:      customSrv,
+		customAllowedKey:     customHostKey,
+		githubRepo:           repo,
+		githubAPIBase:        defaultGitHubAPIBase,
+		githubMirrorPrefixes: []string{"https://gh-proxy.com/", "", "https://ghfast.top/"},
+		minBinarySize:        minSize,
+		autoRetryCooldown:    defaultAutoRetryCooldown,
+		onChange:             opts.OnChange,
+		onNewVersion:         opts.OnNewVersion,
+		onLog:                opts.OnLog,
+		onPrefsChanged:       opts.OnPrefsChanged,
+		onRelaunch:           opts.OnRelaunch,
+		onShutdown:           opts.OnShutdown,
+		canAutoInstall:       opts.CanAutoInstall,
+		phase:                PhaseIdle,
+		autoCheck:            opts.AutoCheck,
+		autoInstall:          opts.AutoInstall,
+		skippedVersion:       NormalizeVersion(opts.SkippedVersion),
 	}
 
 	checkRedirect := func(req *http.Request, via []*http.Request) error {
@@ -346,6 +358,9 @@ func (m *Manager) isAllowedDownloadURL(rawURL string) bool {
 		}
 		return hostLower == m.customAllowedKey
 	}
+	if m.extraTrustedHosts != nil && (scheme == "http" || scheme == "https") && (m.extraTrustedHosts[hostLower] || m.extraTrustedHosts[hostnameLower]) {
+		return true
+	}
 	if scheme != "https" {
 		return false
 	}
@@ -373,6 +388,7 @@ func (m *Manager) doHTTPGet(ctx context.Context, rawURL string, accept string, f
 	if protocol.IsLoopbackURL(rawURL) {
 		return m.loopbackHTTP.Do(req)
 	}
+	proxyURL, _ := cloud.ResolveRemoteProxy(req)
 	primary := m.apiHTTP
 	direct := m.directAPIHTTP
 	if forDownload {
@@ -380,9 +396,18 @@ func (m *Manager) doHTTPGet(ctx context.Context, rawURL string, accept string, f
 		direct = m.directDownloadHTTP
 	}
 	resp, err := primary.Do(req)
-	if err != nil && ctx.Err() == nil {
+	// Only retry direct when a proxy was actually active (avoids double-dialing dead hosts when direct).
+	proxyFailed := proxyURL != nil && ctx.Err() == nil && (err != nil ||
+		(resp != nil && (resp.StatusCode == http.StatusProxyAuthRequired ||
+			resp.StatusCode == http.StatusBadGateway ||
+			resp.StatusCode == http.StatusServiceUnavailable)))
+	if proxyFailed {
 		if directReq, rErr := makeReq(); rErr == nil {
 			if directResp, dErr := direct.Do(directReq); dErr == nil {
+				if resp != nil && resp.Body != nil {
+					_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
+					_ = resp.Body.Close()
+				}
 				return directResp, nil
 			}
 		}
@@ -449,6 +474,7 @@ func (m *Manager) SetPrefs(autoCheck *bool, autoInstall *bool, skippedVersion *s
 		if *autoInstall {
 			// Reset prior auto-try guard so enabling auto-install can immediately act on a pending update.
 			m.autoTriedVersion = ""
+			m.autoTriedAt = time.Time{}
 		}
 	}
 	if skippedVersion != nil {
@@ -498,13 +524,18 @@ func (m *Manager) CheckNow(ctx context.Context) UpdateSnapshot {
 	m.mu.Unlock()
 	m.notifyChange()
 
-	primaryBase := DefaultOfficialServer
+	primaryBase := m.officialBaseURL
+	if primaryBase == "" {
+		primaryBase = DefaultOfficialServer
+	}
 	if m.customServerURL != "" {
 		primaryBase = m.customServerURL
 	}
 
-	cand, err := m.fetchOfficialRelease(ctx, primaryBase)
-	if err != nil && m.customServerURL == "" {
+	officialCtx, officialCancel := context.WithTimeout(ctx, 9*time.Second)
+	cand, err := m.fetchOfficialRelease(officialCtx, primaryBase)
+	officialCancel()
+	if err != nil && m.customServerURL == "" && ctx.Err() == nil {
 		if ghCand, ghErr := m.fetchGitHubRelease(ctx); ghErr == nil {
 			cand = ghCand
 			err = nil
@@ -604,6 +635,10 @@ func (m *Manager) fetchOfficialRelease(ctx context.Context, base string) (*relea
 		return nil, errors.New("版本清单缺少有效的 SHA-256 校验码，已拒绝更新以保证安全")
 	}
 
+	baseHost := ""
+	if bu, bErr := url.Parse(strings.TrimSpace(base)); bErr == nil {
+		baseHost = strings.ToLower(bu.Host)
+	}
 	urls := make([]string, 0, 1+len(d.Mirrors))
 	seen := make(map[string]bool)
 	addURL := func(rawU string) {
@@ -617,8 +652,11 @@ func (m *Manager) fetchOfficialRelease(ctx context.Context, base string) (*relea
 		if !m.isAllowedDownloadURL(u) {
 			return
 		}
-		if !strings.Contains(u, "?") && len(sha) >= 12 {
-			u = u + "?v=" + sha[:12]
+		// Only append ?v= cache-buster to same-origin /downloads/ URLs; leave external mirror URLs untouched.
+		if parsedU, pErr := url.Parse(u); pErr == nil && baseHost != "" && strings.EqualFold(parsedU.Host, baseHost) {
+			if !strings.Contains(u, "?") && len(sha) >= 12 {
+				u = u + "?v=" + sha[:12]
+			}
 		}
 		if !seen[u] {
 			seen[u] = true
@@ -649,13 +687,20 @@ func (m *Manager) fetchOfficialRelease(ctx context.Context, base string) (*relea
 }
 
 func (m *Manager) fetchGitHubRelease(ctx context.Context) (*releaseCandidate, error) {
-	endpoint := fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", m.githubRepo)
-	resp, err := m.doHTTPGet(ctx, endpoint, "application/vnd.github+json", false)
+	apiBase := strings.TrimRight(m.githubAPIBase, "/")
+	if apiBase == "" {
+		apiBase = defaultGitHubAPIBase
+	}
+	endpoint := fmt.Sprintf("%s/repos/%s/releases/latest", apiBase, m.githubRepo)
+	apiCtx, apiCancel := context.WithTimeout(ctx, 8*time.Second)
+	resp, err := m.doHTTPGet(apiCtx, endpoint, "application/vnd.github+json", false)
 	if err != nil {
+		apiCancel()
 		return nil, err
 	}
-	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 512<<10))
+	_ = resp.Body.Close()
+	apiCancel()
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("GitHub API HTTP %d", resp.StatusCode)
 	}
@@ -694,23 +739,38 @@ func (m *Manager) fetchGitHubRelease(ctx context.Context) (*releaseCandidate, er
 		return nil, errors.New("GitHub Release 缺少可执行文件或 SHA-256 校验文件")
 	}
 
-	// Fetch .sha256 companion file (try domestic mirrors first, then direct github)
-	shaCandidates := []string{
-		"https://ghfast.top/" + shaURL,
-		"https://gh-proxy.com/" + shaURL,
-		shaURL,
+	prefixes := m.githubMirrorPrefixes
+	if len(prefixes) == 0 {
+		prefixes = []string{"https://gh-proxy.com/", "", "https://ghfast.top/"}
 	}
-	shaHex := ""
-	for _, su := range shaCandidates {
-		if !m.isAllowedDownloadURL(su) {
-			continue
+	buildCandidates := func(assetURL string) []string {
+		out := make([]string, 0, len(prefixes))
+		seen := make(map[string]bool, len(prefixes))
+		for _, pfx := range prefixes {
+			u := pfx + assetURL
+			if m.isAllowedDownloadURL(u) && !seen[u] {
+				seen[u] = true
+				out = append(out, u)
+			}
 		}
-		sResp, sErr := m.doHTTPGet(ctx, su, "text/plain", false)
+		return out
+	}
+
+	// Fetch .sha256 companion file with per-mirror timeout so one dead proxy never starves healthy channels.
+	shaHex := ""
+	for _, su := range buildCandidates(shaURL) {
+		if ctx.Err() != nil {
+			break
+		}
+		subCtx, subCancel := context.WithTimeout(ctx, 5*time.Second)
+		sResp, sErr := m.doHTTPGet(subCtx, su, "text/plain", false)
 		if sErr != nil {
+			subCancel()
 			continue
 		}
 		sRaw, _ := io.ReadAll(io.LimitReader(sResp.Body, 4<<10))
 		_ = sResp.Body.Close()
+		subCancel()
 		if sResp.StatusCode == http.StatusOK {
 			if match := sha256HexRe.FindStringSubmatch(string(sRaw)); len(match) >= 2 {
 				shaHex = strings.ToLower(match[1])
@@ -722,16 +782,7 @@ func (m *Manager) fetchGitHubRelease(ctx context.Context) (*releaseCandidate, er
 		return nil, errors.New("未能从 GitHub Release 获取有效 SHA-256 校验码")
 	}
 
-	dlCandidates := make([]string, 0, 3)
-	for _, u := range []string{
-		"https://ghfast.top/" + exeURL,
-		"https://gh-proxy.com/" + exeURL,
-		exeURL,
-	} {
-		if m.isAllowedDownloadURL(u) {
-			dlCandidates = append(dlCandidates, u)
-		}
-	}
+	dlCandidates := buildCandidates(exeURL)
 	if len(dlCandidates) == 0 {
 		return nil, errors.New("未找到受信任的 GitHub 下载通道")
 	}
@@ -1078,7 +1129,11 @@ func (m *Manager) TryAutoInstallIfIdle() {
 		return
 	}
 	ver := m.candidate.version
-	if ver == "" || m.skippedVersion == ver || m.autoTriedVersion == ver {
+	cooldown := m.autoRetryCooldown
+	if cooldown <= 0 {
+		cooldown = defaultAutoRetryCooldown
+	}
+	if ver == "" || m.skippedVersion == ver || (m.autoTriedVersion == ver && time.Since(m.autoTriedAt) < cooldown) {
 		m.mu.Unlock()
 		return
 	}
@@ -1102,11 +1157,12 @@ func (m *Manager) TryAutoInstallIfIdle() {
 	}
 
 	m.mu.Lock()
-	if m.autoTriedVersion == ver || m.isBusyLocked() {
+	if (m.autoTriedVersion == ver && time.Since(m.autoTriedAt) < cooldown) || m.isBusyLocked() {
 		m.mu.Unlock()
 		return
 	}
 	m.autoTriedVersion = ver
+	m.autoTriedAt = time.Now()
 	m.mu.Unlock()
 
 	m.logMsg("info", fmt.Sprintf("检测到空闲状态，按「空闲时自动更新」设置开始自动更新至 v%s...", ver))

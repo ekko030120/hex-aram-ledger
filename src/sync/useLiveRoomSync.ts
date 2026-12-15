@@ -338,18 +338,28 @@ export function useLiveRoomSync({
     [serverBaseUrl]
   );
 
-  const applyReleaseManifest = useCallback((manifest: ReleaseManifest | null) => {
-    if (!manifest) return;
-    setReleaseInfo(manifest);
-    const bid = manifest.web?.buildId ?? null;
-    if (bid) {
-      if (initialWebBuildIdRef.current === null) {
-        initialWebBuildIdRef.current = bid;
-      } else if (initialWebBuildIdRef.current !== bid) {
-        setWebUpdateAvailable(true);
+  const applyReleaseManifest = useCallback(
+    (manifest: ReleaseManifest | null, sourceBase: string = '') => {
+      if (!manifest) return;
+      setReleaseInfo(manifest);
+      const bid = manifest.web?.buildId ?? null;
+      const cleanBase = normalizeBaseUrl(sourceBase);
+      const currentOrigin =
+        typeof window !== 'undefined' && window.location?.origin
+          ? window.location.origin.replace(/\/+$/, '')
+          : '';
+      const isSameOrigin =
+        !cleanBase || (Boolean(currentOrigin) && cleanBase === currentOrigin);
+      if (bid && isSameOrigin) {
+        if (initialWebBuildIdRef.current === null) {
+          initialWebBuildIdRef.current = bid;
+        } else if (initialWebBuildIdRef.current !== bid) {
+          setWebUpdateAvailable(true);
+        }
       }
-    }
-  }, []);
+    },
+    []
+  );
 
   const refreshReleaseInfo = useCallback(
     async (customBase?: string) => {
@@ -358,7 +368,7 @@ export function useLiveRoomSync({
       );
       lastReleaseCheckAtRef.current = Date.now();
       const manifest = await fetchReleaseManifest(base);
-      applyReleaseManifest(manifest);
+      applyReleaseManifest(manifest, base);
       return manifest;
     },
     [applyReleaseManifest, serverBaseUrl]
@@ -382,7 +392,7 @@ export function useLiveRoomSync({
         lastReleaseCheckAtRef.current = Date.now();
         setNetworkInfo(net);
         setDownloadArtifacts(downloads);
-        applyReleaseManifest(release);
+        applyReleaseManifest(release, base);
         return true;
       }
       setServerOnline(false);
@@ -780,7 +790,7 @@ export function useLiveRoomSync({
       lastReleaseCheckAtRef.current = Date.now();
       setNetworkInfo(net);
       setDownloadArtifacts(downloads);
-      applyReleaseManifest(release);
+      applyReleaseManifest(release, base);
 
       if (res.snapshot.hostToken) {
         saveHostToken(res.snapshot.roomCode, res.snapshot.hostToken);
@@ -894,7 +904,7 @@ export function useLiveRoomSync({
       lastReleaseCheckAtRef.current = Date.now();
       setNetworkInfo(net);
       setDownloadArtifacts(downloads);
-      applyReleaseManifest(release);
+      applyReleaseManifest(release, base);
 
       lastSyncedRoomJsonRef.current = JSON.stringify(res.snapshot.room);
       activeRoomRef.current = res.snapshot.room;

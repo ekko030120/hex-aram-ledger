@@ -11,7 +11,9 @@ import {
   X,
 } from 'lucide-react';
 import {
+  compareSemver,
   formatReleaseSizeMB,
+  isNewerSemver,
   resolveDesktopDownloadHref,
   resolveDesktopShareDownloadUrl,
 } from '../sync/releaseUtils';
@@ -61,17 +63,30 @@ export const UpdateNoticeBanner: React.FC<UpdateNoticeBannerProps> = ({
   const latestVer = desktopRelease?.available ? desktopRelease.version : '';
   const sizeLabel = formatReleaseSizeMB(desktopRelease?.size);
 
-  const roomOutdatedKey =
-    isViewingSyncedRoom && assistantClient?.outdated
-      ? `${assistantClient.version}->${assistantClient.latestVersion || latestVer}`
-      : '';
+  const effectiveLatestVer =
+    assistantClient?.latestVersion && latestVer
+      ? compareSemver(latestVer, assistantClient.latestVersion) > 0
+        ? latestVer
+        : assistantClient.latestVersion
+      : latestVer || assistantClient?.latestVersion || '';
+  const isAssistantOutdated = Boolean(
+    isViewingSyncedRoom &&
+      assistantClient &&
+      (assistantClient.outdated ||
+        (effectiveLatestVer &&
+          (assistantClient.isLegacy ||
+            isNewerSemver(effectiveLatestVer, assistantClient.version))))
+  );
+  const roomOutdatedKey = isAssistantOutdated && assistantClient
+    ? `${assistantClient.version}->${effectiveLatestVer}`
+    : '';
   const showRoomOutdated =
     Boolean(roomOutdatedKey) && roomAlertDismissedKey !== roomOutdatedKey;
 
   const showDesktopReleaseNotice =
     !showRoomOutdated &&
     Boolean(latestVer) &&
-    dismissedDesktopVersion !== latestVer;
+    (!dismissedDesktopVersion || compareSemver(latestVer, dismissedDesktopVersion) > 0);
 
   if (!webUpdateAvailable && !showRoomOutdated && !showDesktopReleaseNotice) {
     return null;
@@ -126,8 +141,8 @@ export const UpdateNoticeBanner: React.FC<UpdateNoticeBannerProps> = ({
               <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" aria-hidden="true" />
               <span>
                 {assistantClient.isLegacy
-                  ? `检测到本桌电脑助手为旧版本（不支持自动更新），建议升级到 v${assistantClient.latestVersion || latestVer}`
-                  : `本桌电脑助手版本为 v${assistantClient.version}，已发布新版 v${assistantClient.latestVersion || latestVer}`}
+                  ? `检测到本桌电脑助手为旧版本（不支持自动更新），建议升级到 v${effectiveLatestVer}`
+                  : `本桌电脑助手版本为 v${assistantClient.version}，已发布新版 v${effectiveLatestVer}`}
               </span>
             </div>
             <p className="text-[11px] text-amber-100/85 leading-relaxed">
@@ -136,14 +151,14 @@ export const UpdateNoticeBanner: React.FC<UpdateNoticeBannerProps> = ({
                 : '电脑端可直接在桌面助手弹窗内一键热更新，或点击右侧下载覆盖。'}
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 max-w-full min-w-0">
             <a
               href={downloadHref}
               download={desktopRelease?.filename || 'HexAramAssistant.exe'}
               className="px-3 py-1.5 rounded-lg btn-gold font-semibold inline-flex items-center gap-1"
             >
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>下载 v{assistantClient.latestVersion || latestVer}</span>
+              <span>下载 v{effectiveLatestVer}</span>
             </a>
             <button
               type="button"
@@ -205,7 +220,7 @@ export const UpdateNoticeBanner: React.FC<UpdateNoticeBannerProps> = ({
                 : '以前下载过旧版的同学请覆盖下载一次；升级后以后再出新版本都会桌面自动提醒并一键热更新！'}
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 max-w-full min-w-0">
             <a
               href={downloadHref}
               download={desktopRelease.filename || 'HexAramAssistant.exe'}

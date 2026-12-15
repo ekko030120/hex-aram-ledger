@@ -421,3 +421,227 @@ func TestAutoInstallDefersInGameAndTriggersWhenIdle(t *testing.T) {
 		t.Fatal("expected binary updated once idle")
 	}
 }
+
+func TestGitHubFallbackWithDeadFirstMirrorAndShaVerification(t *testing.T) {
+	dir := t.TempDir()
+	dataDir := t.TempDir()
+	exePath := filepath.Join(dir, "HexAramAssistant.exe")
+	origBytes, _ := makeFakePE("v2.2.0", 2048)
+	newBytes, newSHA := makeFakePE("v2.3.0", 3072)
+	if err := os.WriteFile(exePath, origBytes, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Official server returns 503 (down) -> must fall back to GitHub Releases API
+	officialSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer officialSrv.Close()
+
+	var deadHits, goodShaHits, goodBinHits atomic.Int32
+	var ghSrv *httptest.Server
+	ghSrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/ekko030120/hex-aram-ledger/releases/latest":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"tag_name":     "v2.3.0",
+				"name":         "v2.3.0 自动更新测试",
+				"body":         "- 新增线路容错\n- 修复镜像超时",
+				"html_url":     "https://github.com/ekko030120/hex-aram-ledger/releases/tag/v2.3.0",
+				"published_at": "2026-12-15T12:00:00Z",
+				"assets": []map[string]any{
+					{
+						"name":                 "HexAramAssistant.exe",
+						"size":                 len(newBytes),
+						"browser_download_url": "/asset/HexAramAssistant.exe",
+					},
+					{
+						"name":                 "HexAramAssistant.exe.sha256",
+						"size":                 87,
+						"browser_download_url": "/asset/HexAramAssistant.exe.sha256",
+					},
+				},
+			})
+		case "/dead/asset/HexAramAssistant.exe.sha256", "/dead/asset/HexAramAssistant.exe":
+			deadHits.Add(1)
+			w.WriteHeader(http.StatusBadGateway)
+		case "/good/asset/HexAramAssistant.exe.sha256":
+			goodShaHits.Add(1)
+			_, _ = w.Write([]byte(newSHA + "  HexAramAssistant.exe\n"))
+		case "/good/asset/HexAramAssistant.exe":
+			goodBinHits.Add(1)
+			_, _ = w.Write(newBytes)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer ghSrv.Close()
+
+	mgr := New(Options{
+		CurrentVersion: "2.2.0",
+		ExePath:        exePath,
+		DataDir:        dataDir,
+		MinBinarySize:  512,
+		OnRelaunch:     func(string, bool) error { return nil },
+	})
+	mgr.officialBaseURL = officialSrv.URL
+	mgr.githubAPIBase = ghSrv.URL
+	mgr.githubMirrorPrefixes = []string{ghSrv.URL + "/dead", ghSrv.URL + "/good"}
+	mgr.extraTrustedHosts = map[string]bool{
+		strings.ToLower(strings.TrimPrefix(ghSrv.URL, "http://")): true,
+	}
+
+	snap := mgr.CheckNow(context.Background())
+	if !snap.UpdateAvailable || snap.LatestVersion != "2.3.0" || snap.Source != "github" || snap.SHA256 != newSHA {
+		t.Fatalf("expected GitHub fallback candidate v2.3.0, got %+v", snap)
+	}
+	if len(snap.Notes) != 2 {
+		t.Fatalf("expected 2 bullet notes parsed from GitHub body, got %v", snap.Notes)
+	}
+
+	applySnap, err := mgr.ApplySync(context.Background(), false)
+	if err != nil || applySnap.Phase != PhaseRestarting {
+		t.Fatalf("ApplySync via GitHub fallback failed: err=%v snap=%+v", err, applySnap)
+	}
+	if deadHits.Load() < 2 || goodShaHits.Load() != 1 || goodBinHits.Load() != 1 {
+		t.Fatalf("expected dead mirror failovers to good mirror, got dead=%d sha=%d bin=%d", deadHits.Load(), goodShaHits.Load(), goodBinHits.Load())
+	}
+	if cur, _ := os.ReadFile(exePath); !bytes.Equal(cur, newBytes) {
+		t.Fatal("expected binary swapped from GitHub fallback")
+	}
+}
+
+func TestAutoInstallCooldownRetriesAfterTransientError(t *testing.T) {
+	dir := t.TempDir()
+	dataDir := t.TempDir()
+	exePath := filepath.Join(dir, "HexAramAssistant.exe")
+	origBytes, _ := makeFakePE("v2.2.0", 2048)
+	newBytes, newSHA := makeFakePE("v2.3.0", 3072)
+	if err := os.WriteFile(exePath, origBytes, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	var failFirst atomic.Bool
+	failFirst.Store(true)
+	var dlHits atomic.Int32
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/release" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok": true,
+				"desktop": map[string]any{
+					"available":   true,
+					"version":     "2.3.0",
+					"size":        len(newBytes),
+					"sha256":      newSHA,
+					"downloadUrl": srv.URL + "/downloads/HexAramAssistant.exe",
+				},
+			})
+			return
+		}
+		dlHits.Add(1)
+		if failFirst.Load() {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		_, _ = w.Write(newBytes)
+	}))
+	defer srv.Close()
+
+	relaunchDone := make(chan struct{}, 1)
+	mgr := New(Options{
+		CurrentVersion:  "2.2.0",
+		ExePath:         exePath,
+		DataDir:         dataDir,
+		CustomServerURL: srv.URL,
+		AutoCheck:       true,
+		AutoInstall:     true,
+		MinBinarySize:   512,
+		CanAutoInstall:  func() bool { return true },
+		OnRelaunch: func(string, bool) error {
+			relaunchDone <- struct{}{}
+			return nil
+		},
+	})
+	mgr.autoRetryCooldown = 80 * time.Millisecond
+
+	mgr.CheckNow(context.Background())
+
+	// First attempt hits transient HTTP 500 -> enters PhaseError
+	mgr.TryAutoInstallIfIdle()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if mgr.Snapshot().Phase == PhaseError {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if mgr.Snapshot().Phase != PhaseError || dlHits.Load() != 1 {
+		t.Fatalf("expected first auto-install to fail once, phase=%s hits=%d", mgr.Snapshot().Phase, dlHits.Load())
+	}
+
+	// Immediate retry within cooldown MUST be suppressed (no retry storm)
+	mgr.TryAutoInstallIfIdle()
+	time.Sleep(20 * time.Millisecond)
+	if dlHits.Load() != 1 {
+		t.Fatalf("expected cooldown to prevent immediate retry, hits=%d", dlHits.Load())
+	}
+
+	// After cooldown expires and network recovers, TryAutoInstallIfIdle succeeds!
+	failFirst.Store(false)
+	time.Sleep(90 * time.Millisecond)
+	mgr.TryAutoInstallIfIdle()
+	select {
+	case <-relaunchDone:
+	case <-time.After(3 * time.Second):
+		t.Fatalf("expected auto-install to retry and succeed after cooldown, snap=%+v", mgr.Snapshot())
+	}
+	if cur, _ := os.ReadFile(exePath); !bytes.Equal(cur, newBytes) {
+		t.Fatal("expected binary updated on retry after cooldown")
+	}
+}
+
+func TestOfficialMirrorURLsDoNotGetMutatedWithQueryParams(t *testing.T) {
+	_, goodSHA := makeFakePE("v2.3.0", 2048)
+	mirrorURL := "https://gh-proxy.com/https://github.com/ekko030120/hex-aram-ledger/releases/download/v2.3.0/HexAramAssistant.exe"
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok": true,
+			"desktop": map[string]any{
+				"available": true,
+				"version":   "2.3.0",
+				"size":      2048,
+				"sha256":    goodSHA,
+				"url":       "/downloads/HexAramAssistant.exe",
+				"mirrors":   []string{mirrorURL},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	mgr := New(Options{
+		CurrentVersion: "2.2.0",
+		ExePath:        filepath.Join(t.TempDir(), "HexAramAssistant.exe"),
+		DataDir:        t.TempDir(),
+	})
+	mgr.officialBaseURL = srv.URL
+	mgr.extraTrustedHosts = map[string]bool{
+		strings.ToLower(strings.TrimPrefix(srv.URL, "http://")): true,
+	}
+
+	cand, err := mgr.fetchOfficialRelease(context.Background(), srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cand.downloadURLs) != 2 {
+		t.Fatalf("expected 2 download URLs, got %v", cand.downloadURLs)
+	}
+	if !strings.Contains(cand.downloadURLs[0], "?v="+goodSHA[:12]) {
+		t.Fatalf("expected same-origin URL to be cache-busted, got %q", cand.downloadURLs[0])
+	}
+	if cand.downloadURLs[1] != mirrorURL {
+		t.Fatalf("external mirror URL must NOT be mutated with ?v=, got %q", cand.downloadURLs[1])
+	}
+}

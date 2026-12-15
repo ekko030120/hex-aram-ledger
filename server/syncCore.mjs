@@ -963,20 +963,26 @@ export function createSyncServer(options = {}) {
   /** @type {Map<string, any>} */
   const assistantSetupByRoom = new Map();
   /** Ephemeral connected desktop assistant version metadata per room (never persisted to disk). */
-  /** @type {Map<string, { version: string, isLegacy: boolean, senderName: string, seenAt: string }>} */
+  /** @type {Map<string, { version: string, isLegacy: boolean, senderName: string, seenAt: string, lastBroadcast?: { version: string, isLegacy: boolean, outdated: boolean, latestVersion: string } }>} */
   const assistantClientByRoom = new Map();
   /** @type {Map<string, Set<{ res: http.ServerResponse, clientId: string, nickname: string, role: string, connectedAt: string }>>} */
   const sseByRoom = new Map();
   /** @type {Map<string, { mtimeMs: number, size: number, gzip: Buffer }>} */
   const staticGzipCache = new Map();
-  /** @type {Map<string, { mtimeMs: number, size: number, sha256: string }>} */
+  /** @type {Map<string, { mtimeMs: number, ctimeMs: number, ino: number, size: number, sha256: string }>} */
   const downloadShaCache = new Map();
-  let releaseJsonCache = { path: '', mtimeMs: 0, size: 0, data: null };
-  let webBuildCache = { path: '', mtimeMs: 0, size: 0, buildId: null, updatedAt: null };
+  let releaseJsonCache = { path: '', mtimeMs: 0, ctimeMs: 0, ino: 0, size: 0, data: null };
+  let webBuildCache = { path: '', mtimeMs: 0, ctimeMs: 0, ino: 0, size: 0, buildId: null, updatedAt: null };
 
   function getDownloadFileSha256(filePath, stat) {
     const cached = downloadShaCache.get(filePath);
-    if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+    if (
+      cached &&
+      cached.mtimeMs === stat.mtimeMs &&
+      cached.ctimeMs === stat.ctimeMs &&
+      cached.ino === stat.ino &&
+      cached.size === stat.size
+    ) {
       return cached.sha256;
     }
     const hash = crypto.createHash('sha256');
@@ -994,7 +1000,13 @@ export function createSyncServer(options = {}) {
     if (downloadShaCache.size >= 32) {
       downloadShaCache.clear();
     }
-    downloadShaCache.set(filePath, { mtimeMs: stat.mtimeMs, size: stat.size, sha256 });
+    downloadShaCache.set(filePath, {
+      mtimeMs: stat.mtimeMs,
+      ctimeMs: stat.ctimeMs,
+      ino: stat.ino,
+      size: stat.size,
+      sha256,
+    });
     return sha256;
   }
 
@@ -1007,6 +1019,8 @@ export function createSyncServer(options = {}) {
       if (
         releaseJsonCache.path === manifestPath &&
         releaseJsonCache.mtimeMs === stat.mtimeMs &&
+        releaseJsonCache.ctimeMs === stat.ctimeMs &&
+        releaseJsonCache.ino === stat.ino &&
         releaseJsonCache.size === stat.size
       ) {
         return releaseJsonCache.data;
@@ -1017,6 +1031,8 @@ export function createSyncServer(options = {}) {
       releaseJsonCache = {
         path: manifestPath,
         mtimeMs: stat.mtimeMs,
+        ctimeMs: stat.ctimeMs,
+        ino: stat.ino,
         size: stat.size,
         data,
       };
@@ -1035,6 +1051,8 @@ export function createSyncServer(options = {}) {
       if (
         webBuildCache.path === indexPath &&
         webBuildCache.mtimeMs === stat.mtimeMs &&
+        webBuildCache.ctimeMs === stat.ctimeMs &&
+        webBuildCache.ino === stat.ino &&
         webBuildCache.size === stat.size
       ) {
         return {
@@ -1048,6 +1066,8 @@ export function createSyncServer(options = {}) {
       webBuildCache = {
         path: indexPath,
         mtimeMs: stat.mtimeMs,
+        ctimeMs: stat.ctimeMs,
+        ino: stat.ino,
         size: stat.size,
         buildId,
         updatedAt,
@@ -1591,21 +1611,28 @@ export function createSyncServer(options = {}) {
       }
     }
 
-    const prevView = getFreshAssistantClient(roomCode);
+    const prevEntry = assistantClientByRoom.get(roomCode) || null;
+    const prevBroadcast = prevEntry?.lastBroadcast || null;
     const nextEntry = {
       version,
       isLegacy,
-      senderName: clampText(senderName || body?.senderName || '', 40),
+      senderName: clampText(senderName || body?.senderName || prevEntry?.senderName || '', 40),
       seenAt: new Date().toISOString(),
     };
-    assistantClientByRoom.set(roomCode, nextEntry);
     const nextView = buildAssistantClientView(nextEntry);
+    nextEntry.lastBroadcast = {
+      version: nextView.version,
+      isLegacy: nextView.isLegacy,
+      outdated: nextView.outdated,
+      latestVersion: nextView.latestVersion,
+    };
+    assistantClientByRoom.set(roomCode, nextEntry);
     const changed =
-      !prevView ||
-      prevView.version !== nextView.version ||
-      prevView.isLegacy !== nextView.isLegacy ||
-      prevView.outdated !== nextView.outdated ||
-      prevView.latestVersion !== nextView.latestVersion;
+      !prevBroadcast ||
+      prevBroadcast.version !== nextView.version ||
+      prevBroadcast.isLegacy !== nextView.isLegacy ||
+      prevBroadcast.outdated !== nextView.outdated ||
+      prevBroadcast.latestVersion !== nextView.latestVersion;
     if (changed) {
       broadcast(roomCode, 'assistant_client', { roomCode, client: nextView });
     }
@@ -2057,6 +2084,11 @@ export function createSyncServer(options = {}) {
         // GET /api/rooms/:roomCode
         if (method === 'GET' && subPath === '') {
           record.lastActiveAt = new Date().toISOString();
+          // Detect legacy v2.0.0 desktop assistants immediately when they bind a no-PIN room in lobby
+          // (v2.0.0 did not send /assistant-setup, so GET /api/rooms/:code is its first lobby contact).
+          if (!record.pinHash) {
+            recordAssistantClientActivity(roomCode, req, null, '');
+          }
           sendJson(res, 200, buildPublicSnapshot(record));
           return;
         }
@@ -2078,6 +2110,7 @@ export function createSyncServer(options = {}) {
               });
               return;
             }
+            recordAssistantClientActivity(roomCode, req, body, '');
             sendJson(res, 200, { ok: true, hasPin: Boolean(record.pinHash) });
           } catch (err) {
             const code = err?.statusCode || 400;

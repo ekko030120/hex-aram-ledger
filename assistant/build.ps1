@@ -62,10 +62,10 @@ try {
     githubTag            = $githubTag
     releasePageUrl       = "https://github.com/$githubRepo/releases/tag/$githubTag"
     mirrors              = @(
-      "https://ghfast.top/https://github.com/$githubRepo/releases/download/$githubTag/HexAramAssistant.exe",
       "https://gh-proxy.com/https://github.com/$githubRepo/releases/download/$githubTag/HexAramAssistant.exe",
       "https://github.com/$githubRepo/releases/download/$githubTag/HexAramAssistant.exe",
-      "https://github.com/$githubRepo/releases/latest/download/HexAramAssistant.exe"
+      "https://github.com/$githubRepo/releases/latest/download/HexAramAssistant.exe",
+      "https://ghfast.top/https://github.com/$githubRepo/releases/download/$githubTag/HexAramAssistant.exe"
     )
     minAutoUpdateVersion = $minAutoVer
   }

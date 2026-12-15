@@ -49,6 +49,13 @@ func (h *uiHub) broadcast() {
 	h.mu.Unlock()
 }
 
+func (h *uiHub) count() int {
+	h.mu.Lock()
+	n := len(h.subs)
+	h.mu.Unlock()
+	return n
+}
+
 // setupSyncState tracks pushes of the assistant's mode / groups to the bound cloud room.
 type setupSyncState struct {
 	mu          sync.Mutex
@@ -65,6 +72,11 @@ type setupSyncState struct {
 // SubscribeUI returns a channel signalled whenever damage state or client status changes.
 func (e *Engine) SubscribeUI() (<-chan struct{}, func()) {
 	return e.ui.subscribe()
+}
+
+// HasActiveUI reports whether at least one local UI window currently holds an open /api/events stream.
+func (e *Engine) HasActiveUI() bool {
+	return e.ui.count() > 0
 }
 
 // StatusSeq increases whenever the client status (phase, LCU, live data, logs) changes.

@@ -116,10 +116,11 @@ type notifyIconDataW struct {
 }
 
 type Callbacks struct {
-	OnOpenUI      func()
-	OnToggleHUD   func()
-	OnCheckUpdate func()
-	OnQuit        func()
+	OnOpenUI       func()
+	OnBalloonClick func()
+	OnToggleHUD    func()
+	OnCheckUpdate  func()
+	OnQuit         func()
 }
 
 type Tray struct {
@@ -205,9 +206,9 @@ func (t *Tray) runLoop() {
 	t.mu.Lock()
 	t.hwnd = hwnd
 	t.mu.Unlock()
-	close(t.ready)
 
 	if hwnd == 0 {
+		close(t.ready)
 		return
 	}
 
@@ -230,6 +231,8 @@ func (t *Tray) runLoop() {
 	t.mu.Unlock()
 
 	_, _, _ = procShellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(&nid)))
+	// Signal ready only AFTER NIM_ADD completes so immediate ShowBalloon calls never race on nid.HWnd==0.
+	close(t.ready)
 	defer procShellNotifyIconW.Call(nimDelete, uintptr(unsafe.Pointer(&nid)))
 
 	var m msg
@@ -272,6 +275,7 @@ func (t *Tray) ShowBalloon(title, message string) {
 		return
 	}
 	nid.UFlags = nifInfo
+	nid.UVersion = 10000
 	nid.DwInfoFlags = niifInfo
 	copyUTF16Bounded(nid.SzInfoTitle[:], title)
 	copyUTF16Bounded(nid.SzInfo[:], message)
@@ -308,9 +312,18 @@ func trayWndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 		return 0
 	case wmTrayEvent:
 		switch lParam {
-		case wmLButtonUp, ninBalloonUserClick:
+		case wmLButtonUp:
 			if tr != nil && tr.cb.OnOpenUI != nil {
 				go tr.cb.OnOpenUI()
+			}
+			return 0
+		case ninBalloonUserClick:
+			if tr != nil {
+				if tr.cb.OnBalloonClick != nil {
+					go tr.cb.OnBalloonClick()
+				} else if tr.cb.OnOpenUI != nil {
+					go tr.cb.OnOpenUI()
+				}
 			}
 			return 0
 		case wmRButtonUp:

@@ -1169,7 +1169,7 @@ func (e *Engine) runUpdateLoop(ctx context.Context) {
 		if !e.upd.Snapshot().AutoCheck {
 			return
 		}
-		cCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		cCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
 		defer cancel()
 		e.upd.CheckNow(cCtx)
 		e.upd.TryAutoInstallIfIdle()

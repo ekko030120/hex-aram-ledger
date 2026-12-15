@@ -243,6 +243,20 @@ func buildUIQuery(light bool, tab int, backdropMode int) string {
 	return "?" + encoded
 }
 
+func appendQueryParam(rawURL, key, value string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		if strings.Contains(rawURL, "?") {
+			return rawURL + "&" + url.QueryEscape(key) + "=" + url.QueryEscape(value)
+		}
+		return rawURL + "?" + url.QueryEscape(key) + "=" + url.QueryEscape(value)
+	}
+	q := u.Query()
+	q.Set(key, value)
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
 func buildHandler(ctx context.Context, eng *engine.Engine, actualPort int, cancel context.CancelFunc) http.Handler {
 	return buildHandlerWithUIHook(ctx, eng, actualPort, cancel, nil)
 }
@@ -994,7 +1008,7 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
 			return
 		}
-		uCtx, uCancel := context.WithTimeout(ctx, 15*time.Second)
+		uCtx, uCancel := context.WithTimeout(ctx, 25*time.Second)
 		defer uCancel()
 		snap := eng.Updater().CheckNow(uCtx)
 		writeJSON(w, http.StatusOK, snap)
@@ -1064,6 +1078,7 @@ func main() {
 		flagHUD          = flag.Bool("hud", false, "Show native always-on-top HUD overlay on startup")
 		flagRelaunch     = flag.Bool("relaunch", false, "Internal flag: skip single-instance handoff when relaunching elevated or updated")
 		flagWaitUIRec    = flag.Bool("wait-ui-reconnect", false, "Internal flag: wait briefly for an existing UI window to reload before opening a new window")
+		flagSilentRel    = flag.Bool("silent-relaunch", false, "Internal flag: stay quietly in system tray after background idle auto-update")
 		flagUpdateURL    = flag.String("update-url", "", "Advanced: override update server origin (origin-pinned)")
 		flagNoAutoUpdate = flag.Bool("no-auto-update", false, "Disable automatic background update checks")
 		flagRegProto     = flag.Bool("register-protocol", false, "Register hexaram:// protocol in HKCU and exit")
@@ -1243,28 +1258,51 @@ func main() {
 	var tr *tray.Tray
 	if !*flagHeadless {
 		tr = tray.Start(tray.Callbacks{
-			OnOpenUI:    func() { openAppWindow(uiURL) },
+			OnOpenUI: func() { openAppWindow(uiURL) },
+			OnBalloonClick: func() {
+				if eng.Updater().Snapshot().UpdateAvailable {
+					openAppWindow(appendQueryParam(uiURL, "update", "1"))
+					return
+				}
+				openAppWindow(uiURL)
+			},
 			OnToggleHUD: func() { eng.ToggleHUD() },
 			OnCheckUpdate: func() {
 				go func() {
-					cCtx, cCancel := context.WithTimeout(ctx, 15*time.Second)
+					cCtx, cCancel := context.WithTimeout(ctx, 25*time.Second)
 					defer cCancel()
 					snap := eng.Updater().CheckNow(cCtx)
-					if snap.UpdateAvailable && tr != nil {
+					if snap.UpdateAvailable && snap.LatestVersion != "" {
+						openAppWindow(appendQueryParam(uiURL, "update", "1"))
+					} else if snap.Phase == updater.PhaseError {
+						if tr != nil {
+							msg := snap.Error
+							if msg == "" {
+								msg = "请检查网络连接后重试。"
+							}
+							tr.ShowBalloon("检查更新失败", msg)
+						}
+					} else if tr != nil {
 						tr.ShowBalloon(
-							fmt.Sprintf("发现海克斯助手新版本 v%s", snap.LatestVersion),
-							"点击此通知打开窗口一键更新，配置与今晚战绩零丢失。",
+							fmt.Sprintf("当前已是最新版本 v%s", snap.CurrentVersion),
+							"后续发布新版本会自动提醒并支持一键热更新。",
 						)
 					}
-					openAppWindow(uiURL)
 				}()
 			},
 			OnQuit: func() { cancel() },
 		})
 		defer tr.Close()
-		if *flagWaitUIRec {
+		if *flagSilentRel {
+			if justFrom := eng.Updater().Snapshot().JustUpdatedFrom; justFrom != "" && tr != nil {
+				tr.ShowBalloon(
+					fmt.Sprintf("海克斯助手已自动更新至 v%s", engine.AppVersion),
+					fmt.Sprintf("已从 v%s 完成校验并静默重启，左键托盘图标随时打开控制台。", justFrom),
+				)
+			}
+		} else if *flagWaitUIRec {
 			go func() {
-				deadline := time.Now().Add(2500 * time.Millisecond)
+				deadline := time.Now().Add(4000 * time.Millisecond)
 				for time.Now().Before(deadline) {
 					if uiConnected.Load() {
 						return
@@ -1290,7 +1328,11 @@ func main() {
 			snap := eng.Snapshot()
 			args := []string{"--relaunch", "--port", strconv.Itoa(actualPort)}
 			if !reopenWindow && !*flagHeadless {
-				args = append(args, "--wait-ui-reconnect")
+				if !eng.HasActiveUI() {
+					args = append(args, "--silent-relaunch")
+				} else {
+					args = append(args, "--wait-ui-reconnect")
+				}
 			}
 			if *flagHeadless {
 				args = append(args, "--headless")

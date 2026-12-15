@@ -15,6 +15,7 @@ import {
   HouseRuleProfile,
   Room,
 } from '../engine/types';
+import { resolveDesktopDownloadHref } from '../sync/releaseUtils';
 import {
   DesktopReleaseInfo,
   DownloadArtifactInfo,
@@ -54,6 +55,7 @@ interface HeaderBarProps {
   onOpenLiveSync?: () => void;
   downloadArtifacts?: DownloadArtifactInfo[];
   desktopRelease?: DesktopReleaseInfo | null;
+  serverBaseUrl?: string;
 }
 
 const CORE_TABS: Array<{ key: AppTabKey; label: string; icon: React.ReactNode }> = [
@@ -86,16 +88,17 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   onOpenLiveSync,
   downloadArtifacts = [],
   desktopRelease = null,
+  serverBaseUrl = '',
 }) => {
   const desktopExe = downloadArtifacts.find((f) =>
     f.filename.toLowerCase().endsWith('.exe')
   );
   const desktopVersion = desktopRelease?.version || desktopExe?.version || '';
-  const desktopExeHref = desktopRelease?.available && desktopRelease.downloadUrl
-    ? desktopRelease.downloadUrl
-    : desktopExe
-    ? `${desktopExe.url}${desktopExe.sha256 ? `?v=${desktopExe.sha256.slice(0, 12)}` : ''}`
-    : '/downloads/HexAramAssistant.exe';
+  const desktopExeHref = resolveDesktopDownloadHref({
+    desktopRelease,
+    downloadArtifacts,
+    baseUrl: serverBaseUrl,
+  });
   const desktopSizeBytes = desktopRelease?.size || desktopExe?.size || 0;
   const desktopExeSizeMb = desktopSizeBytes > 0
     ? `${(desktopSizeBytes / (1024 * 1024)).toFixed(1)}MB`

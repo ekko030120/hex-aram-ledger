@@ -28,6 +28,7 @@ import {
   HouseRuleProfile,
   Room,
 } from '../engine/types';
+import { resolveDesktopDownloadHref } from '../sync/releaseUtils';
 import {
   buildInviteMessage,
   buildShareOriginCandidates,
@@ -95,6 +96,7 @@ interface LobbyTabProps {
   onOpenLiveSyncModal: () => void;
   downloadArtifacts?: DownloadArtifactInfo[];
   desktopRelease?: DesktopReleaseInfo | null;
+  serverBaseUrl?: string;
   onOpenReleaseNotes?: () => void;
 }
 
@@ -135,6 +137,7 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
   onOpenLiveSyncModal,
   downloadArtifacts = [],
   desktopRelease = null,
+  serverBaseUrl = '',
   onOpenReleaseNotes,
 }) => {
   const desktopExe = downloadArtifacts.find((f) =>
@@ -142,12 +145,11 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
   );
   const desktopVersion = desktopRelease?.version || desktopExe?.version || '';
   const desktopSha256 = desktopRelease?.sha256 || desktopExe?.sha256 || '';
-  const desktopExeHref =
-    desktopRelease?.available && desktopRelease.downloadUrl
-      ? desktopRelease.downloadUrl
-      : desktopExe
-      ? `${desktopExe.url}${desktopExe.sha256 ? `?v=${desktopExe.sha256.slice(0, 12)}` : ''}`
-      : '/downloads/HexAramAssistant.exe';
+  const desktopExeHref = resolveDesktopDownloadHref({
+    desktopRelease,
+    downloadArtifacts,
+    baseUrl: serverBaseUrl,
+  });
   const desktopSizeBytes = desktopRelease?.size || desktopExe?.size || 0;
   const desktopExeSizeMb = desktopSizeBytes > 0
     ? `${(desktopSizeBytes / (1024 * 1024)).toFixed(2)} MB`
@@ -406,7 +408,7 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
             自动读取本机 LOL 大厅与赛后精准伤害 · 2+2+1 / 个人赛 / 十人自定义 · 系数 &gt;2/3 投票 · 游戏内置顶 HUD · 内置新版本自动提醒与一键热更新
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 max-w-full min-w-0">
           {onOpenReleaseNotes && (
             <button
               type="button"
@@ -419,10 +421,10 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
           <a
             href={desktopExeHref}
             download={desktopRelease?.filename || desktopExe?.filename || 'HexAramAssistant.exe'}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl btn-gold text-xs font-semibold shrink-0"
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl btn-gold text-xs font-semibold max-w-full"
           >
-            <Download className="w-4 h-4" aria-hidden="true" />
-            <span>
+            <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span className="truncate">
               下载 HexAramAssistant.exe{desktopVersion ? ` (v${desktopVersion})` : ''}
             </span>
           </a>

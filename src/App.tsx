@@ -634,6 +634,7 @@ export function App() {
         onOpenLiveSync={() => setLiveSyncOpen(true)}
         downloadArtifacts={liveSync.downloadArtifacts}
         desktopRelease={liveSync.releaseInfo?.desktop ?? null}
+        serverBaseUrl={liveSync.serverBaseUrl}
       />
 
       <main
@@ -940,6 +941,7 @@ export function App() {
             onOpenLiveSyncModal={() => setLiveSyncOpen(true)}
             downloadArtifacts={liveSync.downloadArtifacts}
             desktopRelease={liveSync.releaseInfo?.desktop ?? null}
+            serverBaseUrl={liveSync.serverBaseUrl}
             onOpenReleaseNotes={() => setReleaseNotesOpen(true)}
           />
         )}

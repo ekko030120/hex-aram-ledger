@@ -435,3 +435,25 @@ func TestUpdateHTTPAPIsAndCSRFProtection(t *testing.T) {
 		t.Fatalf("expected updated prefs reflected in /api/status, got: %s", stRec.Body.String())
 	}
 }
+
+func TestAppendQueryParamAndActiveUISubscriberTracking(t *testing.T) {
+	if got := appendQueryParam("http://127.0.0.1:24680/", "update", "1"); got != "http://127.0.0.1:24680/?update=1" {
+		t.Fatalf("unexpected url without query: %q", got)
+	}
+	if got := appendQueryParam("http://127.0.0.1:24680/?theme=light", "update", "1"); !strings.Contains(got, "theme=light") || !strings.Contains(got, "update=1") {
+		t.Fatalf("unexpected url with existing query: %q", got)
+	}
+
+	eng := engine.New(engine.Options{ConfigDir: t.TempDir()})
+	if eng.HasActiveUI() {
+		t.Fatal("expected HasActiveUI false before any /api/events subscriber")
+	}
+	_, unsub := eng.SubscribeUI()
+	if !eng.HasActiveUI() {
+		t.Fatal("expected HasActiveUI true while subscriber is connected")
+	}
+	unsub()
+	if eng.HasActiveUI() {
+		t.Fatal("expected HasActiveUI false after subscriber disconnects")
+	}
+}
