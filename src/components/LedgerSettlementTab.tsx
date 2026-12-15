@@ -28,6 +28,10 @@ import {
   renderSettlementCardToCanvas,
 } from '../engine/export';
 import {
+  formatHookRatioLabel,
+  normalizeHookRatio,
+} from '../engine/roundEngine';
+import {
   buildMidGameCheckoutPayments,
   computeRoomLedger,
   solveMinimalTransfers,
@@ -635,12 +639,24 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
                     className="p-2.5 rounded-xl surface-recessed flex flex-wrap items-center justify-between gap-2 text-xs"
                   >
                     <div>
-                      <div className="font-semibold text-zinc-100 flex items-center gap-1.5">
+                      <div className="font-semibold text-zinc-100 flex flex-wrap items-center gap-1.5">
                         <span>{nameOf(hs.hook.playerAId)}</span>
                         <span className="text-[#e8cb8a] tabular-nums">
                           {hs.winsA} - {hs.winsB}
                         </span>
                         <span>{nameOf(hs.hook.playerBId)}</span>
+                        {(normalizeHookRatio(hs.hook.scoreRatioA) !== 1 ||
+                          normalizeHookRatio(hs.hook.scoreRatioB) !== 1) && (
+                          <span className="px-1.5 py-0.2 rounded text-[10px] bg-[#d8b56c]/16 text-[#f2dfb0] tabular-nums">
+                            伤害 {formatHookRatioLabel(hs.hook.scoreRatioA, hs.hook.scoreRatioB)}
+                          </span>
+                        )}
+                        {(normalizeHookRatio(hs.hook.payoutRatioA) !== 1 ||
+                          normalizeHookRatio(hs.hook.payoutRatioB) !== 1) && (
+                          <span className="px-1.5 py-0.2 rounded text-[10px] bg-emerald-500/15 text-emerald-200 tabular-nums">
+                            赔率 {formatHookRatioLabel(hs.hook.payoutRatioA, hs.hook.payoutRatioB)}
+                          </span>
+                        )}
                         {!hs.hook.active && (
                           <span className="px-1.5 py-0.2 rounded text-[10px] bg-white/[0.06] text-zinc-400">
                             已暂停

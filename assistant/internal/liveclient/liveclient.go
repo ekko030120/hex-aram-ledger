@@ -151,8 +151,9 @@ func displayPlayerName(p LivePlayer) string {
 	if name == "" {
 		name = strings.TrimSpace(p.RiotID)
 	}
+	// Never fall back to p.ChampionName (e.g. "卡莎") — leave empty so FloorSnapshot / roster alias resolves the player's true name.
 	if name == "" {
-		name = p.ChampionName
+		return ""
 	}
 	if p.RiotIDTagLine != "" && !strings.Contains(name, "#") {
 		return name + "#" + strings.TrimSpace(p.RiotIDTagLine)
@@ -362,6 +363,14 @@ func BuildTelemetry(
 		floor := 0
 		if localTeam == "" || p.Team == localTeam {
 			floor = floors.ResolveFloor("", 0, dispName, 0, p.ChampionName)
+			if dispName == "" && floor > 0 && floors != nil {
+				for _, fe := range floors.Entries {
+					if fe.Floor == floor && strings.TrimSpace(fe.SummonerName) != "" {
+						dispName = strings.TrimSpace(fe.SummonerName)
+						break
+					}
+				}
+			}
 		}
 
 		side := ""

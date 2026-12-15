@@ -752,6 +752,300 @@
     }
     .solo-perk-box strong { color: var(--accent); font-variant-numeric: tabular-nums; }
 
+    /* Mode Formula Strip & Roster Utilities */
+    .formula-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 12px;
+      padding: 8px 13px;
+      border-radius: 11px;
+      background: var(--bg-recess);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--text-sec);
+    }
+    .formula-bar strong { color: var(--accent); font-weight: 700; }
+    .group-card.outside-card {
+      border-style: dashed;
+      border-color: var(--accent-border);
+      background: linear-gradient(165deg, var(--bg-recess), var(--bg-elevated));
+    }
+    .solo-roster-card {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 16px;
+      box-shadow: var(--shadow-card);
+      backdrop-filter: blur(14px);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .solo-roster-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(min(295px, 100%), 1fr));
+      gap: 10px;
+    }
+    .row-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      flex-shrink: 0;
+    }
+    .mini-icon-btn {
+      height: 27px;
+      min-width: 27px;
+      padding: 0 7px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--bg-solid);
+      color: var(--text-sec);
+      font-size: 11.5px;
+      font-weight: 600;
+      font-family: inherit;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      transition: all 0.14s ease;
+      white-space: nowrap;
+    }
+    .mini-icon-btn:hover { border-color: var(--accent-border); color: var(--text); }
+    .mini-icon-btn.danger-soft:hover { border-color: rgba(224,108,117,0.45); color: var(--danger); background: var(--danger-soft); }
+    .inline-rename-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      width: 100%;
+    }
+    .inline-rename-row input {
+      padding: 5px 8px;
+      font-size: 12.5px;
+      height: 29px;
+      flex: 1;
+      min-width: 90px;
+    }
+    .champ-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 6px;
+      border-radius: 6px;
+      font-size: 10.5px;
+      font-weight: 600;
+      background: var(--bg-solid);
+      border: 1px solid var(--border);
+      color: var(--text-sec);
+      white-space: nowrap;
+    }
+    .roster-footer-strip {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 12px;
+      padding: 8px 12px;
+      border-radius: 12px;
+      background: var(--bg-recess);
+      border: 1px solid var(--border);
+      font-size: 12px;
+    }
+    .excluded-pills {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      color: var(--text-sec);
+    }
+    .excluded-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: var(--warn-soft);
+      border: 1px dashed var(--warn-border);
+      color: var(--text);
+      font-size: 11.5px;
+      cursor: pointer;
+      font-family: inherit;
+    }
+    .excluded-chip:hover { border-style: solid; border-color: var(--accent); }
+    .add-player-inline {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .add-player-inline input {
+      width: 140px;
+      height: 29px;
+      padding: 4px 9px;
+      font-size: 12px;
+    }
+
+    /* Independent 1v1 Side Hooks ("把挂") Panel */
+    .hooks-panel {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: 15px;
+      padding: 13px 16px;
+      box-shadow: var(--shadow-card);
+      backdrop-filter: blur(12px);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .hooks-list { display: flex; flex-direction: column; gap: 8px; }
+    .hook-card {
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: var(--bg-recess);
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .hook-card.paused { opacity: 0.62; border-style: dashed; }
+    .hook-card.settled-card {
+      background: var(--bg-elevated);
+      border-color: var(--accent-border);
+    }
+    .hook-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .hook-matchup {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 7px;
+      font-weight: 700;
+      font-size: 13px;
+    }
+    .ratio-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      color: var(--accent);
+      font-size: 11.5px;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+    }
+    .h2h-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--ok-soft);
+      border: 1px solid var(--ok-border);
+      color: var(--ok);
+      font-size: 11px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+    .hook-formula {
+      font-size: 11.5px;
+      color: var(--text-sec);
+      font-variant-numeric: tabular-nums;
+      line-height: 1.45;
+    }
+    .hook-form {
+      padding: 12px;
+      border-radius: 12px;
+      background: var(--bg-recess);
+      border: 1px solid var(--accent-border);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .hook-form-grid {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      align-items: center;
+      gap: 8px;
+    }
+    @media (max-width: 680px) {
+      .hook-form-grid { grid-template-columns: 1fr; }
+    }
+    select {
+      width: 100%;
+      background: var(--bg-solid);
+      border: 1px solid var(--border-strong);
+      color: var(--text);
+      border-radius: 9px;
+      padding: 7px 10px;
+      font-size: 12.5px;
+      font-family: inherit;
+      outline: none;
+    }
+    select:focus { border-color: var(--accent); }
+    .ratio-custom-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .ratio-num-inp {
+      width: 72px !important;
+      padding: 5px 8px !important;
+      text-align: center;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+    .hook-preview-box {
+      padding: 8px 10px;
+      border-radius: 9px;
+      background: var(--accent-soft);
+      border: 1px dashed var(--accent-border);
+      font-size: 12px;
+      color: var(--text);
+    }
+    .outside-strip {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      padding: 9px 13px;
+      border-radius: 12px;
+      background: var(--bg-recess);
+      border: 1px dashed var(--accent-border);
+      font-size: 12px;
+      color: var(--text-sec);
+    }
+    .solo-rank-card {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 10px 15px;
+      box-shadow: var(--shadow-card);
+      backdrop-filter: blur(12px);
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .solo-rank-card.winner { border-color: var(--accent-border); box-shadow: var(--accent-glow); }
+    .solo-rank-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .solo-rank-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
     /* Non-blocking Bottom Factor & Vote Drawer */
     .bottom-drawer {
       position: fixed;
@@ -1378,33 +1672,60 @@
       <section class="tab-pane active" id="pane0">
         <div class="stage-header">
           <div class="stage-left">
-            <h1 class="stage-title">本局分组与系数</h1>
+            <h1 class="stage-title" id="matchStageTitle">本局分组与系数</h1>
             <div class="mode-switch" role="group" aria-label="对局模式">
               <button type="button" class="mode-pill" data-mode="2+2+1" onclick="changeMode('2+2+1')">2+2+1</button>
+              <button type="button" class="mode-pill" data-mode="2+2" onclick="changeMode('2+2')">2+2</button>
               <button type="button" class="mode-pill" data-mode="solo" onclick="changeMode('solo')">个人赛</button>
               <button type="button" class="mode-pill" data-mode="custom10" onclick="changeMode('custom10')">十人自定义</button>
             </div>
           </div>
-          <div class="btn-row">
+          <div class="btn-row" id="groupActionBtns">
             <button type="button" class="btn" id="unlockBtn" onclick="unlockGroups()">解除锁定</button>
-            <button type="button" class="btn btn-primary" onclick="shuffleGroups()">重新抽签</button>
+            <button type="button" class="btn btn-primary" id="shuffleBtn" onclick="shuffleGroups()">重新抽签</button>
           </div>
+        </div>
+
+        <div class="formula-bar" id="modeFormulaBar">
+          <span><strong>计分口径：</strong><span id="modeFormulaText">加载中...</span></span>
+          <span class="sub-tag">点玩家名旁 ✏️ 可自定义主播/好友昵称 · 路人点「路人」即不计入</span>
         </div>
 
         <div class="steps-bar" id="stepsBar">
           <div class="step-chip" data-step="1"><span class="step-num">1</span><span>大厅自动同步</span></div>
-          <div class="step-chip" data-step="2"><span class="step-num">2</span><span>系数投票</span></div>
-          <div class="step-chip" data-step="3"><span class="step-num">3</span><span>抽签定组</span></div>
+          <div class="step-chip" data-step="2"><span class="step-num">2</span><span>昵称 / 系数</span></div>
+          <div class="step-chip" data-step="3"><span class="step-num">3</span><span id="step3Label">抽签定组</span></div>
           <div class="step-chip" data-step="4"><span class="step-num">4</span><span>赛后自动结算</span></div>
         </div>
 
         <div id="swapHint" style="display:none;font-size:12px;color:var(--accent);padding:0 2px;">
-          分组已解锁：点击任意两位召唤师即可快速互换分组，或点击右上角「重新抽签」。
+          分组已解锁：点击任意两位召唤师即可快速互换分组（含场外把挂位），或点击右上角「重新抽签」。
         </div>
 
         <section class="live-telemetry-panel" id="liveTelemetryPanel" aria-label="对局实时动态"></section>
 
         <div id="groupsContainer" class="groups-grid-3"></div>
+
+        <div class="roster-footer-strip" id="rosterFooterStrip">
+          <div class="excluded-pills" id="excludedPillsWrap"></div>
+          <div class="add-player-inline" id="addPlayerWrap">
+            <input type="text" id="quickAddPlayerInput" maxlength="24" placeholder="临时加人（主播/好友名）" onkeydown="if (event.key === 'Enter') quickAddPlayer()" />
+            <button type="button" class="btn btn-sm" onclick="quickAddPlayer()">+ 添加玩家</button>
+          </div>
+        </div>
+
+        <!-- Independent 1v1 Side Hooks ("把挂") Panel -->
+        <section class="hooks-panel" id="hooksPanel" aria-label="独立把挂">
+          <div class="panel-head" style="margin-bottom:0;">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span class="panel-title">⚔️ 独立把挂（1v1 单挑 · 不限分组）</span>
+              <span class="sub-tag" id="hooksSubHint">可任意两人单挑（含场外位），自由设几比几伤害比</span>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" id="toggleHookFormBtn" onclick="openHookForm()">+ 新增把挂</button>
+          </div>
+          <div id="hookFormWrap"></div>
+          <div id="hooksListWrap" class="hooks-list"></div>
+        </section>
       </section>
 
       <!-- TAB 1: 结算 -->
@@ -1444,6 +1765,14 @@
             <span class="sub-tag">按胜场 · 胜率 · 场均实际伤害排序</span>
           </div>
           <div id="lbTableWrap"></div>
+        </div>
+
+        <div class="panel" id="lbHooksPanel" style="display:none;">
+          <div class="panel-head">
+            <span class="panel-title">⚔️ 今晚独立把挂战绩（几比几累计）</span>
+            <span class="sub-tag">独立于主盘胜场，透明记录每组把挂比分</span>
+          </div>
+          <div id="lbHooksWrap" class="hooks-list"></div>
         </div>
 
         <div class="panel">
@@ -1514,7 +1843,8 @@
         <div class="side-sec-title"><span>快速体验示例 / 手动名单</span></div>
         <div class="btn-row">
           <button type="button" class="btn btn-sm" onclick="loadDemo('5p')">5人 2+2+1</button>
-          <button type="button" class="btn btn-sm" onclick="loadDemo('solo')">个人赛示例</button>
+          <button type="button" class="btn btn-sm" onclick="loadDemo('2+2')">2+2+把挂</button>
+          <button type="button" class="btn btn-sm" onclick="loadDemo('solo')">4人个人赛</button>
           <button type="button" class="btn btn-sm" onclick="loadDemo('10p')">10人自定义</button>
           <button type="button" class="btn btn-sm" onclick="loadDemo('remake')">重开示例</button>
         </div>
@@ -1627,8 +1957,47 @@
       hasSeenRealState: false,
       knownRealRoundIds: new Set(),
       autoSwitchSettle: true,
-      elevating: false
+      elevating: false,
+      renamingPlayerId: null,
+      hookFormOpen: false,
+      editingHookId: null,
+      hookDraft: {
+        playerAId: '',
+        playerBId: '',
+        ratioA: 100,
+        ratioB: 150,
+        usePersonalFactor: false,
+        note: ''
+      }
     };
+
+    function fmtRatioNum(hundredths) {
+      const r = Math.max(10, Math.min(1000, Math.round(Number(hundredths) || 100)));
+      if (r % 100 === 0) return String(r / 100);
+      if (r % 10 === 0) return (r / 100).toFixed(1);
+      return (r / 100).toFixed(2);
+    }
+
+    function fmtHookRatio(rA, rB) {
+      return `${fmtRatioNum(rA)} : ${fmtRatioNum(rB)}`;
+    }
+
+    function buildHookPreviewText(nameA, nameB, rA, rB, usePersonal) {
+      const a = Math.max(10, Math.min(1000, Math.round(Number(rA) || 100)));
+      const b = Math.max(10, Math.min(1000, Math.round(Number(rB) || 100)));
+      const base = usePersonal ? '个人计分(原始×个人系数)' : '原始伤害';
+      const sA = fmtRatioNum(a);
+      const sB = fmtRatioNum(b);
+      if (a === b) {
+        return `1 : 1 平手直比 · ${nameA} 与 ${nameB} 按${base}高者胜`;
+      }
+      if (b > a) {
+        const mult = (b / a).toFixed(2);
+        return `${nameA}(${base}×${sA}) vs ${nameB}(${base}×${sB}) · 等价于 ${nameA} 需超过 ${nameB} 的 ${mult} 倍才胜`;
+      }
+      const mult = (a / b).toFixed(2);
+      return `${nameA}(${base}×${sA}) vs ${nameB}(${base}×${sB}) · 等价于 ${nameB} 需超过 ${nameA} 的 ${mult} 倍才胜`;
+    }
 
     const CHAMP_BADGE_COLORS = ['#D97757', '#5BB98C', '#6B9BD2', '#C99A4E', '#A97BD6', '#D46E8A'];
 
@@ -1755,9 +2124,9 @@
       return state.damage.groups.find(g => (g.playerIds || []).includes(playerId)) || null;
     }
 
-    function renderAll() {
+    function renderAll(isPoll = false) {
       renderTopStatus();
-      renderTabMatch();
+      renderTabMatch(isPoll);
       renderFactorDrawer();
       renderTabSettlement();
       renderTabLeaderboard();
@@ -1794,7 +2163,7 @@
       const txt = document.getElementById('lcuPillText');
       const uac = document.getElementById('uacStrip');
       const dot = document.getElementById('manageDot');
-      const count = dmg?.players?.length || 0;
+      const count = (dmg?.players || []).filter(p => !p.excluded).length;
 
       pill.classList.remove('ok', 'warn');
       uac.classList.remove('show');
@@ -1942,7 +2311,7 @@
       panel.classList.add('show');
     }
 
-    function renderTabMatch() {
+    function renderTabMatch(isPoll = false) {
       const dmg = state.damage;
       if (!dmg) return;
 
@@ -1960,10 +2329,30 @@
         btn.classList.toggle('active', btn.dataset.mode === dmg.mode);
       });
 
+      const isSoloMode = dmg.mode === 'solo';
+      const stageTitle = document.getElementById('matchStageTitle');
+      if (stageTitle) {
+        stageTitle.textContent = isSoloMode
+          ? '个人赛参战名单与系数'
+          : dmg.mode === '2+2'
+          ? '2+2 分组与独立把挂'
+          : '本局分组与系数';
+      }
+      const step3Lbl = document.getElementById('step3Label');
+      if (step3Lbl) step3Lbl.textContent = isSoloMode ? '独立参战就绪' : '抽签定组';
+
+      const formulaTextEl = document.getElementById('modeFormulaText');
+      if (formulaTextEl) {
+        formulaTextEl.textContent = dmg.modeFormula || '原始对英雄伤害 × 个人系数';
+      }
+
+      const groupActionBtns = document.getElementById('groupActionBtns');
+      if (groupActionBtns) groupActionBtns.style.display = isSoloMode ? 'none' : 'flex';
+
       const unlockBtn = document.getElementById('unlockBtn');
       unlockBtn.textContent = dmg.groupsLocked ? '解除锁定' : '已解锁分组';
       unlockBtn.disabled = !dmg.groupsLocked;
-      document.getElementById('swapHint').style.display = dmg.groupsLocked ? 'none' : 'block';
+      document.getElementById('swapHint').style.display = (!isSoloMode && !dmg.groupsLocked) ? 'block' : 'none';
 
       const step = dmg.currentStep || 1;
       document.querySelectorAll('#stepsBar .step-chip').forEach(el => {
@@ -1972,68 +2361,287 @@
         el.classList.toggle('current', n === step);
       });
 
+      const allPlayers = dmg.players || [];
+      const activePlayers = allPlayers.filter(p => !p.excluded);
+      const excludedPlayers = allPlayers.filter(p => p.excluded);
       const pMap = {};
-      (dmg.players || []).forEach(p => { pMap[p.id] = p; });
+      allPlayers.forEach(p => { pMap[p.id] = p; });
 
-      const container = document.getElementById('groupsContainer');
-      container.className = dmg.mode === 'custom10'
-        ? 'groups-grid-2'
-        : dmg.mode === 'solo'
-        ? 'groups-grid-solo'
-        : 'groups-grid-3';
-
-      container.innerHTML = (dmg.groups || []).map(g => {
-        const isSoloDouble = g.multiplier > 1;
-        const players = (g.playerIds || []).map(id => pMap[id]).filter(Boolean);
-        const rowsHtml = players.map(p => {
+      // Skip rebuilding groupsContainer during background 2s poll while user is typing a custom nickname
+      if (!(isPoll && state.renamingPlayerId)) {
+        const renderPlayerRowHtml = (p, isSoloDouble, allowSwap) => {
           const isBoosted = (p.factor || 100) > 100 || isSoloDouble;
           const factorLabel = `系数 ${fmtFactor(p.factor)}×`;
           const normKey = String(p.name || '').split('#')[0].trim().toLowerCase();
           const liveChamp = liveChampByNorm[normKey] || p.championName || '';
-          const swapCls = !dmg.groupsLocked
+          const isRenaming = state.renamingPlayerId === p.id;
+          const swapCls = (allowSwap && !dmg.groupsLocked && !isRenaming)
             ? ('swap-ready' + (state.swapSourceId === p.id ? ' swap-selected' : ''))
             : '';
+
+          if (isRenaming) {
+            const canRestore = Boolean(p.gameName && p.customName && p.gameName !== p.name);
+            return `
+              <div class="player-row" style="border-color:var(--accent);background:var(--accent-soft);">
+                <div class="inline-rename-row">
+                  <input type="text" id="inlineRenameInput" maxlength="24" value="${esc(p.name)}" placeholder="输入主播/自定义昵称" onkeydown="onRenameInputKey(event, '${esc(p.id)}')" />
+                  <button type="button" class="btn btn-primary btn-sm" data-action="rename-save" data-pid="${esc(p.id)}">保存</button>
+                  ${canRestore ? `<button type="button" class="btn btn-sm" data-action="rename-restore" data-pid="${esc(p.id)}" title="还原为原游戏ID：${esc(p.gameName)}">还原</button>` : ''}
+                  <button type="button" class="btn btn-sm" data-action="rename-cancel">取消</button>
+                </div>
+              </div>
+            `;
+          }
+
+          const origHint = (p.gameName && p.customName && p.gameName !== p.name)
+            ? `原ID：${p.gameName}`
+            : '';
+          const canExclude = activePlayers.length > 2;
           return `
-            <div class="player-row ${swapCls}" data-action="player-row" data-pid="${esc(p.id)}">
+            <div class="player-row ${swapCls}" ${allowSwap ? `data-action="player-row" data-pid="${esc(p.id)}"` : ''}>
               <div class="player-left">
                 ${renderAvatar(p)}
                 <div class="p-meta">
                   <div class="p-name">
-                    <span title="${esc(p.name)}">${esc(p.name)}</span>
+                    <span title="${esc(origHint ? `${p.name}（${origHint}）` : p.name)}">${esc(p.name)}</span>
                     ${p.isHost ? '<span class="crown" title="房主">👑</span>' : ''}
+                    ${p.customName && p.gameName && p.customName !== p.gameName ? `<span class="sub-tag" style="font-size:10.5px;" title="${esc(origHint)}">(已改名)</span>` : ''}
                   </div>
                   <div class="p-sub">
                     <span class="factor-chip ${isBoosted ? 'boosted' : ''}">${factorLabel}</span>
-                    ${liveChamp ? `<span>${esc(liveChamp)}</span>` : ''}
+                    ${liveChamp ? `<span class="champ-pill" title="当前使用英雄">${esc(liveChamp)}</span>` : ''}
                   </div>
                 </div>
               </div>
-              <button type="button" class="btn btn-sm" data-action="open-factor" data-pid="${esc(p.id)}">调系数</button>
+              <div class="row-actions">
+                <button type="button" class="mini-icon-btn" data-action="rename-start" data-pid="${esc(p.id)}" title="自定义主播/好友昵称">✏️</button>
+                <button type="button" class="mini-icon-btn" data-action="open-factor" data-pid="${esc(p.id)}" title="调整个人系数">调系数</button>
+                ${canExclude ? `<button type="button" class="mini-icon-btn danger-soft" data-action="exclude-player" data-pid="${esc(p.id)}" title="标记为路人不算（不计入分组与结算）">路人</button>` : ''}
+              </div>
+            </div>
+          `;
+        };
+
+        const container = document.getElementById('groupsContainer');
+        if (isSoloMode) {
+          container.className = '';
+          const soloRows = activePlayers.map(p => renderPlayerRowHtml(p, false, false)).join('');
+          container.innerHTML = `
+            <div class="solo-roster-card">
+              <div class="group-head" style="padding-bottom:8px;">
+                <div class="group-name">
+                  <span>个人赛参战名单</span>
+                  <span class="factor-chip boosted">共 ${activePlayers.length} 人 · 不分组</span>
+                </div>
+                <span class="sub-tag">赛后直接按个人计分 #1 ~ #${Math.max(1, activePlayers.length)} 排行</span>
+              </div>
+              <div class="solo-roster-grid">${soloRows || '<div class="sub-tag">等待加入参战玩家...</div>'}</div>
+            </div>
+          `;
+        } else {
+          const groups = dmg.groups || [];
+          container.className = dmg.mode === 'custom10'
+            ? 'groups-grid-2'
+            : groups.length <= 2
+            ? 'groups-grid-2'
+            : 'groups-grid-3';
+
+          container.innerHTML = groups.map(g => {
+            const isSoloDouble = g.multiplier > 1;
+            const isOutside = Boolean(g.outsideMain);
+            const players = (g.playerIds || []).map(id => pMap[id]).filter(Boolean);
+            const rowsHtml = players.map(p => renderPlayerRowHtml(p, isSoloDouble, true)).join('');
+
+            const perkBox = isSoloDouble && players.length === 1
+              ? `<div class="solo-perk-box">
+                   <span>单人迎战双人组，最终计分自动翻倍</span>
+                   <strong>总计 ×${fmtFactor((players[0].factor || 100) * 2)}</strong>
+                 </div>`
+              : isOutside
+              ? `<div class="solo-perk-box" style="background:var(--bg-recess);border-color:var(--border-strong);">
+                   <span>不计入 A/B 组主盘，可在下方绑定任意把挂</span>
+                   <button type="button" class="btn btn-sm" style="height:24px;padding:0 8px;font-size:11px;" onclick="openHookFormForPlayer('${esc(players[0]?.id || '')}')">+ 绑定把挂</button>
+                 </div>`
+              : '';
+
+            return `
+              <div class="group-card ${g.accent ? 'accent-card' : ''} ${isOutside ? 'outside-card' : ''}">
+                <div class="group-head">
+                  <div class="group-name">
+                    <span>${esc(g.label)}</span>
+                    ${isSoloDouble ? '<span class="mult-tag">×2 单人双倍</span>' : ''}
+                    ${isOutside ? '<span class="factor-chip boosted">不计主盘</span>' : ''}
+                  </div>
+                  <span class="sub-tag">${esc(g.subtitle || (players.length + ' 人'))}</span>
+                </div>
+                <div class="player-list">${rowsHtml || '<div class="sub-tag">等待加入...</div>'}</div>
+                ${perkBox}
+              </div>
+            `;
+          }).join('');
+        }
+      }
+
+      // Render excluded strangers bar & add-player input
+      const exWrap = document.getElementById('excludedPillsWrap');
+      if (exWrap) {
+        if (excludedPlayers.length > 0) {
+          exWrap.innerHTML = `<span style="font-weight:600;">已排除路人（不计分组与结算）：</span>` +
+            excludedPlayers.map(p =>
+              `<button type="button" class="excluded-chip" data-action="restore-player" data-pid="${esc(p.id)}" title="点击恢复参与本局">${esc(p.name)} <strong style="color:var(--accent);">↺ 恢复</strong></button>`
+            ).join('');
+        } else {
+          exWrap.innerHTML = `<span class="sub-tag">当前共 ${activePlayers.length} 位参战玩家 · 如 4 人排到路人，点行末「路人」即可排除</span>`;
+        }
+      }
+      const addWrap = document.getElementById('addPlayerWrap');
+      if (addWrap) addWrap.style.display = allPlayers.length >= 10 ? 'none' : 'inline-flex';
+
+      // Render Side Hooks ("把挂") list
+      renderHooksSection(dmg, pMap, activePlayers);
+    }
+
+    function renderHooksSection(dmg, pMap, activePlayers) {
+      const listWrap = document.getElementById('hooksListWrap');
+      if (!listWrap) return;
+      const hooks = dmg.hooks || [];
+      const h2hByHookId = {};
+      ((dmg.leaderboard && dmg.leaderboard.hookEntries) || []).forEach(he => {
+        if (he.hookId) h2hByHookId[he.hookId] = he;
+      });
+
+      const groupLabelByPid = {};
+      (dmg.groups || []).forEach(g => {
+        (g.playerIds || []).forEach(pid => {
+          groupLabelByPid[pid] = g.outsideMain ? '场外位' : g.label;
+        });
+      });
+
+      if (hooks.length === 0) {
+        listWrap.innerHTML = '<div class="sub-tag" style="padding:2px 2px 4px;">暂未设置独立把挂。点击右上角「+ 新增把挂」即可为任意两位玩家（含 2+2 场外位）绑定 1v1 伤害比（如 1 : 1、1 : 1.5、1 : 2）。</div>';
+      } else {
+        listWrap.innerHTML = hooks.map(h => {
+          const pA = pMap[h.playerAId];
+          const pB = pMap[h.playerBId];
+          if (!pA || !pB) return '';
+          const invalidEx = pA.excluded || pB.excluded;
+          const ratioLbl = fmtHookRatio(h.ratioA, h.ratioB);
+          const ruleText = buildHookPreviewText(pA.name, pB.name, h.ratioA, h.ratioB, h.usePersonalFactor);
+          const he = h2hByHookId[h.id];
+          const grpA = dmg.mode !== 'solo' && groupLabelByPid[pA.id] ? `<span class="sub-tag" style="font-size:11px;">(${esc(groupLabelByPid[pA.id])})</span>` : '';
+          const grpB = dmg.mode !== 'solo' && groupLabelByPid[pB.id] ? `<span class="sub-tag" style="font-size:11px;">(${esc(groupLabelByPid[pB.id])})</span>` : '';
+          return `
+            <div class="hook-card ${(!h.active || invalidEx) ? 'paused' : ''}">
+              <div class="hook-top">
+                <div class="hook-matchup">
+                  <span>${esc(pA.name)} ${grpA}</span>
+                  <span class="sub-tag">vs</span>
+                  <span>${esc(pB.name)} ${grpB}</span>
+                  <span class="ratio-badge">${esc(ratioLbl)}</span>
+                  ${h.usePersonalFactor ? '<span class="factor-chip">叠加个人系数</span>' : ''}
+                  ${he ? `<span class="h2h-badge">今晚 ${esc(he.scoreLabel)}</span>` : ''}
+                  ${!h.active ? '<span class="sub-tag">已暂停</span>' : ''}
+                  ${invalidEx ? '<span class="ban-tag">含已排除路人</span>' : ''}
+                  ${h.note ? `<span class="sub-tag">· ${esc(h.note)}</span>` : ''}
+                </div>
+                <div class="row-actions">
+                  <button type="button" class="mini-icon-btn" data-action="hook-swap" data-hid="${esc(h.id)}" title="对调双方">⇄ 对调</button>
+                  <button type="button" class="mini-icon-btn" data-action="hook-edit" data-hid="${esc(h.id)}">改比例</button>
+                  <button type="button" class="mini-icon-btn" data-action="hook-toggle" data-hid="${esc(h.id)}">${h.active ? '暂停' : '启用'}</button>
+                  <button type="button" class="mini-icon-btn danger-soft" data-action="hook-delete" data-hid="${esc(h.id)}">删除</button>
+                </div>
+              </div>
+              <div class="hook-formula">计算公式：${esc(ruleText)}</div>
             </div>
           `;
         }).join('');
+      }
+    }
 
-        const perkBox = isSoloDouble && players.length === 1
-          ? `<div class="solo-perk-box">
-               <span>单人迎战双人组，最终计分自动翻倍</span>
-               <strong>总计 ×${fmtFactor((players[0].factor || 100) * 2)}</strong>
-             </div>`
-          : '';
-
-        return `
-          <div class="group-card ${g.accent ? 'accent-card' : ''}">
-            <div class="group-head">
-              <div class="group-name">
-                <span>${esc(g.label)}</span>
-                ${isSoloDouble ? '<span class="mult-tag">×2 单人双倍</span>' : ''}
-              </div>
-              <span class="sub-tag">${esc(g.subtitle || (players.length + ' 人'))}</span>
-            </div>
-            <div class="player-list">${rowsHtml || '<div class="sub-tag">等待加入...</div>'}</div>
-            ${perkBox}
-          </div>
-        `;
+    function renderHookForm() {
+      const wrap = document.getElementById('hookFormWrap');
+      const toggleBtn = document.getElementById('toggleHookFormBtn');
+      if (!wrap) return;
+      if (!state.hookFormOpen) {
+        wrap.innerHTML = '';
+        if (toggleBtn) toggleBtn.textContent = '+ 新增把挂';
+        return;
+      }
+      if (toggleBtn) toggleBtn.textContent = '收起编辑';
+      const activePlayers = (state.damage?.players || []).filter(p => !p.excluded);
+      if (activePlayers.length < 2) {
+        wrap.innerHTML = '<div class="sub-tag">至少需要 2 位有效参战玩家才能新增把挂。</div>';
+        return;
+      }
+      const d = state.hookDraft;
+      if (!activePlayers.some(p => p.id === d.playerAId)) d.playerAId = activePlayers[0].id;
+      if (!activePlayers.some(p => p.id === d.playerBId) || d.playerBId === d.playerAId) {
+        d.playerBId = (activePlayers.find(p => p.id !== d.playerAId) || activePlayers[0]).id;
+      }
+      const groupLabelByPid = {};
+      (state.damage?.groups || []).forEach(g => {
+        (g.playerIds || []).forEach(pid => {
+          groupLabelByPid[pid] = g.outsideMain ? '场外位' : g.label;
+        });
+      });
+      const optsFor = (selectedId) => activePlayers.map(p => {
+        const gTag = state.damage?.mode !== 'solo' && groupLabelByPid[p.id] ? ` · ${groupLabelByPid[p.id]}` : '';
+        return `<option value="${esc(p.id)}" ${p.id === selectedId ? 'selected' : ''}>${esc(p.name)}${esc(gTag)}</option>`;
       }).join('');
+
+      const presets = [
+        [100, 100], [100, 120], [100, 150], [100, 200], [150, 100], [200, 100]
+      ];
+      const pA = activePlayers.find(p => p.id === d.playerAId) || activePlayers[0];
+      const pB = activePlayers.find(p => p.id === d.playerBId) || activePlayers[1];
+      const preview = buildHookPreviewText(pA.name, pB.name, d.ratioA, d.ratioB, d.usePersonalFactor);
+
+      wrap.innerHTML = `
+        <div class="hook-form">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <strong style="font-size:13px;">${state.editingHookId ? '修改把挂（对象 / 几比几比例）' : '新建独立把挂（不限分组，自由指定对手）'}</strong>
+            <button type="button" class="btn btn-sm" onclick="closeHookForm()">取消</button>
+          </div>
+          <div class="hook-form-grid">
+            <div>
+              <div class="sub-tag" style="margin-bottom:4px;">玩家 A</div>
+              <select id="hookSelA" onchange="onHookFormChange()">${optsFor(d.playerAId)}</select>
+            </div>
+            <div style="text-align:center;padding-top:16px;">
+              <button type="button" class="mini-icon-btn" onclick="swapHookDraft()" title="对调 A / B">⇄</button>
+            </div>
+            <div>
+              <div class="sub-tag" style="margin-bottom:4px;">玩家 B（对手）</div>
+              <select id="hookSelB" onchange="onHookFormChange()">${optsFor(d.playerBId)}</select>
+            </div>
+          </div>
+
+          <div class="ratio-custom-row">
+            <span class="sub-tag" style="font-weight:700;">几比几伤害比：</span>
+            <input type="number" class="ratio-num-inp" id="hookRatioAInp" min="0.1" max="10" step="0.1" value="${esc(fmtRatioNum(d.ratioA))}" oninput="onHookFormChange()" />
+            <strong>:</strong>
+            <input type="number" class="ratio-num-inp" id="hookRatioBInp" min="0.1" max="10" step="0.1" value="${esc(fmtRatioNum(d.ratioB))}" oninput="onHookFormChange()" />
+            <div class="preset-row">
+              ${presets.map(([a, b]) => `<button type="button" class="preset-chip ${d.ratioA === a && d.ratioB === b ? 'active' : ''}" onclick="setHookDraftRatio(${a}, ${b})">${fmtHookRatio(a, b)}</button>`).join('')}
+            </div>
+          </div>
+
+          <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;">
+            <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text-sec);cursor:pointer;">
+              <input type="checkbox" id="hookUsePersonalChk" ${d.usePersonalFactor ? 'checked' : ''} onchange="onHookFormChange()" style="width:auto;accent-color:var(--accent);" />
+              <span>叠加个人系数（默认关闭，仅按原始伤害 × 几比几）</span>
+            </label>
+            <input type="text" id="hookNoteInp" maxlength="24" value="${esc(d.note || '')}" placeholder="备注（可选，如 场外把挂）" oninput="onHookFormChange()" style="width:200px;height:30px;padding:4px 9px;font-size:12px;" />
+          </div>
+
+          <div class="hook-preview-box" id="hookPreviewText">📐 ${esc(preview)}</div>
+
+          <div class="btn-row" style="justify-content:flex-end;">
+            <button type="button" class="btn btn-sm" onclick="closeHookForm()">取消</button>
+            <button type="button" class="btn btn-primary btn-sm" onclick="saveHookForm()">${state.editingHookId ? '保存修改' : '确认添加把挂'}</button>
+          </div>
+        </div>
+      `;
     }
 
     function openFactorDrawer(playerId) {
@@ -2262,7 +2870,8 @@
       }
 
       copyBtn.disabled = false;
-      title.textContent = `第 ${r.roundNumber} 局 · 伤害结算`;
+      const modeName = r.mode === 'solo' ? '个人赛排行' : r.mode === '2+2' ? '2+2 伤害结算' : r.mode === 'custom10' ? '十人自定义结算' : '伤害结算';
+      title.textContent = `第 ${r.roundNumber} 局 · ${modeName}`;
       sub.textContent = `${r.queueName || '海克斯大乱斗'} · 时长 ${fmtDur(r.durationSec)} · ${r.createdAt || ''}`;
 
       if (r.isRemake) {
@@ -2276,6 +2885,139 @@
             </div>
           </div>
         `;
+        return;
+      }
+
+      const infoMetaHtml = (r.formulaSummary || (r.excludedNames && r.excludedNames.length)) ? `
+        <div class="formula-bar" style="margin-bottom:10px;">
+          ${r.formulaSummary ? `<span><strong>计分口径：</strong>${esc(r.formulaSummary)}</span>` : '<span></span>'}
+          ${(r.excludedNames && r.excludedNames.length)
+            ? `<span class="factor-chip" style="background:var(--warn-soft);color:var(--warn);border:1px dashed var(--warn-border);">已排除路人：${esc(r.excludedNames.join('、'))}</span>`
+            : ''}
+        </div>
+      ` : '';
+
+      const hooksHtml = (r.hookResults && r.hookResults.length) ? `
+        <div class="hooks-panel" style="margin-top:12px;">
+          <div class="panel-head" style="margin-bottom:0;">
+            <span class="panel-title">⚔️ 本局独立把挂结算（几比几透明计算）</span>
+            <span class="sub-tag">独立于主盘胜负，按约定比例逐条验算</span>
+          </div>
+          <div class="hooks-list">
+            ${r.hookResults.map(hk => {
+              const isDraw = !hk.winnerId || hk.winnerId === 'draw';
+              const winBadge = isDraw
+                ? '<span class="factor-chip">平局</span>'
+                : `<span class="factor-chip boosted">🏆 ${esc(hk.winnerName)} 胜</span>`;
+              return `
+                <div class="hook-card settled-card">
+                  <div class="hook-top">
+                    <div class="hook-matchup">
+                      <span>${esc(hk.playerAName)} vs ${esc(hk.playerBName)}</span>
+                      <span class="ratio-badge">${esc(hk.ratioLabel)}</span>
+                      ${hk.usePersonalFactor ? '<span class="factor-chip">含个人系数</span>' : ''}
+                      ${hk.note ? `<span class="sub-tag">· ${esc(hk.note)}</span>` : ''}
+                    </div>
+                    ${winBadge}
+                  </div>
+                  <div class="hook-formula" style="color:var(--text);font-weight:600;">${esc(hk.formulaText)}</div>
+                  <div class="hook-formula">${esc(hk.ruleSummary)}</div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      ` : '';
+
+      // Direct individual ranking view for ModeSolo (个人赛不按分组结算，直接 #1..#N 排行)
+      if (r.mode === 'solo' && r.soloRanking && r.soloRanking.length) {
+        const winners = r.soloRanking.filter(sr => sr.isWinner);
+        const top = winners[0] || r.soloRanking[0];
+        const heroAvatars = winners.map(sr =>
+          renderAvatar(sr.player, 'avatar-lg', sr.player.championName, sr.player.championId)
+        ).join('');
+        const winnerNames = winners.map(sr =>
+          `${sr.player.name}${sr.player.championName ? '(' + sr.player.championName + ')' : ''}`
+        ).join(' · ');
+
+        const heroHtml = `
+          <div class="hero-winner">
+            <div class="hero-left">
+              <div class="hero-avatars">${heroAvatars}</div>
+              <div>
+                <div class="hero-kicker">🏆 个人赛第 1 名 · 共 ${r.soloRanking.length} 人独立排行</div>
+                <div class="hero-name">${esc(winnerNames)}</div>
+                <div class="hero-sub">原始伤害 ${fmtNum(top.player.rawDamage)}（占比 ${top.rawSharePct.toFixed(1)}%）× 系数 ${fmtFactor(top.player.personalFactor)} → 计分占比 ${top.scoredSharePct.toFixed(1)}%</div>
+              </div>
+            </div>
+            <div class="hero-score-box">
+              <div class="hero-score-label">个人最终计分</div>
+              <div class="hero-score-num">${fmtNum(top.player.scoredDamage)}</div>
+            </div>
+          </div>
+        `;
+
+        const legendHtml = `
+          <div class="bar-legend" style="margin:8px 0;">
+            <div class="legend-items">
+              <span><span class="legend-dot" style="background:var(--bar-raw);"></span>个人原始伤害占比</span>
+              <span><span class="legend-dot" style="background:var(--accent);"></span>个人系数后计分占比</span>
+            </div>
+            <span>同刻度横条（满格 ${r.scaleMaxPct || 50}%）</span>
+          </div>
+        `;
+
+        const canKickStranger = r.soloRanking.length > 2;
+        const soloCardsHtml = r.soloRanking.map(sr => {
+          const p = sr.player;
+          const banHtml = (p.bannedAugments || []).map(b =>
+            `<span class="ban-tag">禁选海克斯：${esc(b.cnName)}</span>`
+          ).join('');
+          const rankCls = sr.rank === 1 ? 'r1' : sr.rank === 2 ? 'r2' : '';
+          const gapText = sr.gapToFirst > 0 ? `距第 1 名差 ${fmtNum(sr.gapToFirst)}` : '本局第 1 名';
+          return `
+            <div class="solo-rank-card ${sr.isWinner ? 'winner' : ''}">
+              <div class="solo-rank-top">
+                <div class="solo-rank-left">
+                  <span class="rank-badge ${rankCls}">#${sr.rank}</span>
+                  ${renderAvatar(p, 'avatar-sm', '', state.sys?.lcuStatus === 'connected' ? p.championId : 0)}
+                  <div style="min-width:0;">
+                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:700;font-size:14px;">
+                      <span>${esc(p.name)}</span>
+                      ${p.championName ? `<span class="champ-pill">${esc(p.championName)}</span>` : ''}
+                      <span class="sub-tag">${p.kills}/${p.deaths}/${p.assists}</span>
+                      ${sr.isWinner ? '<span class="factor-chip boosted">🏆 第 1 名</span>' : ''}
+                      ${banHtml}
+                    </div>
+                    <div style="font-size:11.5px;color:var(--text-sec);font-variant-numeric:tabular-nums;">
+                      原始 ${fmtNum(p.rawDamage)} × 个人系数 ${fmtFactor(p.personalFactor)} = <strong style="color:var(--text);">${fmtNum(p.scoredDamage)}</strong> · ${esc(gapText)}
+                    </div>
+                  </div>
+                </div>
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <div class="settle-nums">
+                    <span class="settle-scored-num" style="color:${sr.isWinner ? 'var(--accent)' : 'var(--text)'};">${fmtNum(p.scoredDamage)}</span>
+                  </div>
+                  ${canKickStranger ? `<button type="button" class="mini-icon-btn danger-soft" data-action="exclude-round-player" data-rid="${esc(r.id)}" data-pid="${esc(p.playerId)}" title="将该玩家标记为路人并重算本局排行">路人重算</button>` : ''}
+                </div>
+              </div>
+              <div class="dual-bars">
+                <div class="dual-row">
+                  <span class="dual-lbl">原始伤害占比</span>
+                  <div class="dual-track"><div class="dual-fill-raw" style="width:${sr.rawBarPct}%;"></div></div>
+                  <span class="dual-pct">${sr.rawSharePct.toFixed(1)}%</span>
+                </div>
+                <div class="dual-row">
+                  <span class="dual-lbl">个人计分占比</span>
+                  <div class="dual-track"><div class="dual-fill-scored" style="width:${sr.scoredBarPct}%;"></div></div>
+                  <span class="dual-pct accent">${sr.scoredSharePct.toFixed(1)}%</span>
+                </div>
+              </div>
+            </div>
+          `;
+        }).join('');
+
+        body.innerHTML = infoMetaHtml + heroHtml + legendHtml + `<div class="settle-stack">${soloCardsHtml}</div>` + hooksHtml;
         return;
       }
 
@@ -2307,7 +3049,7 @@
       ` : '';
 
       const legendHtml = `
-        <div class="bar-legend">
+        <div class="bar-legend" style="margin:8px 0;">
           <div class="legend-items">
             <span><span class="legend-dot" style="background:var(--bar-raw);"></span>原始对英雄伤害占比</span>
             <span><span class="legend-dot" style="background:var(--accent);"></span>系数 / 双倍后最终计分占比</span>
@@ -2315,6 +3057,9 @@
           <span>同刻度横条（满格 ${r.scaleMaxPct || 50}%）</span>
         </div>
       `;
+
+      const totalSettledPlayers = (r.groups || []).reduce((acc, g) => acc + (g.players || []).length, 0);
+      const canKickTeamStranger = r.mode !== 'custom10' && totalSettledPlayers > 2;
 
       const cardsHtml = (r.groups || []).map((g, idx) => {
         const playersHtml = (g.players || []).map(p => {
@@ -2332,6 +3077,7 @@
                 <div style="font-size:11px;color:var(--text-sec);">原始 ${fmtNum(p.rawDamage)} × ${multStr} = <strong style="color:var(--text);">${fmtNum(p.scoredDamage)}</strong></div>
               </div>
               ${banHtml}
+              ${canKickTeamStranger ? `<button type="button" class="mini-icon-btn danger-soft" style="height:22px;padding:0 5px;font-size:10.5px;" data-action="exclude-round-player" data-rid="${esc(r.id)}" data-pid="${esc(p.playerId)}" title="将该玩家标为路人并重算本局">×路人</button>` : ''}
             </div>
           `;
         }).join('');
@@ -2369,7 +3115,16 @@
         `;
       }).join('');
 
-      body.innerHTML = heroHtml + legendHtml + `<div class="settle-stack">${cardsHtml}</div>`;
+      const outsideHtml = (r.outsidePlayers && r.outsidePlayers.length) ? `
+        <div class="outside-strip" style="margin-top:10px;">
+          <strong style="color:var(--text);">场外把挂位（不计主盘）：</strong>
+          ${r.outsidePlayers.map(op =>
+            `<span class="sp-pill" style="padding:3px 9px;">${esc(op.name)}${op.championName ? ` (${esc(op.championName)})` : ''} · 原始 <strong>${fmtNum(op.rawDamage)}</strong></span>`
+          ).join('')}
+        </div>
+      ` : '';
+
+      body.innerHTML = infoMetaHtml + heroHtml + legendHtml + `<div class="settle-stack">${cardsHtml}</div>` + outsideHtml + hooksHtml;
     }
 
     function renderTabLeaderboard() {
@@ -2441,6 +3196,33 @@
         `;
       }
 
+      const lbHooksPanel = document.getElementById('lbHooksPanel');
+      const lbHooksWrap = document.getElementById('lbHooksWrap');
+      if (lbHooksPanel && lbHooksWrap) {
+        const heList = lb.hookEntries || [];
+        if (heList.length === 0) {
+          lbHooksPanel.style.display = 'none';
+          lbHooksWrap.innerHTML = '';
+        } else {
+          lbHooksPanel.style.display = 'block';
+          lbHooksWrap.innerHTML = heList.map(he => `
+            <div class="hook-card">
+              <div class="hook-top">
+                <div class="hook-matchup">
+                  <span>${esc(he.playerAName)} vs ${esc(he.playerBName)}</span>
+                  <span class="ratio-badge">${esc(he.ratioLabel)}</span>
+                  ${he.note ? `<span class="sub-tag">· ${esc(he.note)}</span>` : ''}
+                </div>
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <span class="h2h-badge" style="font-size:12.5px;">${esc(he.scoreLabel)}</span>
+                  <span class="sub-tag">共 ${he.rounds} 局 · <strong style="color:var(--text);">${esc(he.leaderText)}</strong></span>
+                </div>
+              </div>
+            </div>
+          `).join('');
+        }
+      }
+
       const histList = document.getElementById('historyList');
       const hist = [...(dmg.history || [])].reverse();
       if (hist.length === 0) {
@@ -2460,13 +3242,15 @@
             `;
           }
           const topScore = r.groups?.[0]?.scoredDamage || 0;
-          const modeTxt = r.mode === 'solo' ? '个人赛' : r.mode === 'custom10' ? '十人自定义' : '2+2+1';
+          const modeTxt = r.mode === 'solo' ? '个人赛' : r.mode === '2+2' ? '2+2' : r.mode === 'custom10' ? '十人自定义' : '2+2+1';
+          const hkCount = (r.hookResults || []).length;
           return `
             <div class="history-item" data-action="inspect-round" data-rid="${esc(r.id)}">
               <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
                 <strong>第 ${r.roundNumber} 局</strong>
                 <span class="sub-tag">${esc(r.createdAt || '')} · ${modeTxt}</span>
-                <span class="factor-chip boosted">🏆 ${esc((r.winnerLabels || []).join(' / '))}</span>
+                <span class="factor-chip boosted">🏆 ${r.mode === 'solo' ? '#1 ' : ''}${esc((r.winnerLabels || []).join(' / '))}</span>
+                ${hkCount > 0 ? `<span class="ratio-badge">把挂×${hkCount}</span>` : ''}
               </div>
               <div style="font-variant-numeric:tabular-nums;font-weight:700;">${fmtNum(topScore)} <span class="sub-tag">→</span></div>
             </div>
@@ -2624,17 +3408,279 @@
     }
 
     function openSettleModal() {
-      const players = state.damage?.players || [];
-      document.getElementById('settleInputs').innerHTML = players.map(p => `
+      const allPlayers = state.damage?.players || [];
+      const activePlayers = allPlayers.filter(p => !p.excluded);
+      const excludedPlayers = allPlayers.filter(p => p.excluded);
+      const outsideIds = new Set();
+      (state.damage?.groups || []).forEach(g => {
+        if (g.outsideMain) (g.playerIds || []).forEach(id => outsideIds.add(id));
+      });
+      let html = activePlayers.map(p => `
         <div class="settle-input-row">
-          <div style="display:flex;align-items:center;gap:8px;font-weight:600;">
+          <div style="display:flex;align-items:center;gap:8px;font-weight:600;min-width:0;">
             ${renderAvatar(p, 'avatar-sm')}
-            <span>${esc(p.name)}</span>
+            <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(p.name)}</span>
+            ${outsideIds.has(p.id) ? '<span class="factor-chip" style="font-size:10px;">场外把挂</span>' : ''}
           </div>
           <input type="number" min="0" step="100" data-pid="${esc(p.id)}" placeholder="对英雄伤害" />
         </div>
       `).join('');
+      if (excludedPlayers.length > 0) {
+        html += `<div class="sub-tag" style="padding-top:4px;">已排除路人（无需录入）：${esc(excludedPlayers.map(p => p.name).join('、'))}</div>`;
+      }
+      document.getElementById('settleInputs').innerHTML = html;
       document.getElementById('settleModal').classList.add('open');
+    }
+
+    // --- Custom Rename, Stranger Exclusion, Add Player & Side Hook Actions ---
+    function startRenamePlayer(playerId) {
+      state.renamingPlayerId = playerId;
+      renderTabMatch(false);
+      setTimeout(() => {
+        const inp = document.getElementById('inlineRenameInput');
+        if (inp) { inp.focus(); inp.select(); }
+      }, 20);
+    }
+
+    function cancelRenamePlayer() {
+      state.renamingPlayerId = null;
+      renderTabMatch(false);
+    }
+
+    function onRenameInputKey(ev, playerId) {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        saveRenamePlayer(playerId);
+      } else if (ev.key === 'Escape') {
+        ev.preventDefault();
+        cancelRenamePlayer();
+      }
+    }
+
+    async function saveRenamePlayer(playerId, forceEmpty = false) {
+      const inp = document.getElementById('inlineRenameInput');
+      const name = forceEmpty ? '' : (inp ? inp.value.trim() : '');
+      if (!forceEmpty && !name) {
+        showToast('昵称不能为空');
+        return;
+      }
+      try {
+        state.damage = await postJSON('/api/damage/player/rename', { playerId, name });
+        state.renamingPlayerId = null;
+        renderAll(false);
+        if (state.hookFormOpen) renderHookForm();
+        showToast(forceEmpty ? '已还原为原游戏 ID' : `已改名为「${name}」`);
+      } catch (e) { showToast(e.message); }
+    }
+
+    async function togglePlayerExcluded(playerId, excluded, recomputeRoundId = '') {
+      try {
+        state.swapSourceId = null;
+        state.renamingPlayerId = null;
+        state.damage = await postJSON('/api/damage/player/exclude', { playerId, excluded, recomputeRoundId });
+        renderAll(false);
+        if (state.hookFormOpen) renderHookForm();
+        if (excluded && recomputeRoundId) {
+          showToast('已将该路人排除并重新计算本局排行');
+        } else {
+          showToast(excluded ? '已标记为路人（不计入分组与结算）' : '已恢复参与分组与结算');
+        }
+      } catch (e) { showToast(e.message); }
+    }
+
+    async function quickAddPlayer() {
+      const inp = document.getElementById('quickAddPlayerInput');
+      const name = inp ? inp.value.trim() : '';
+      if (!name) {
+        showToast('请先输入玩家或主播昵称');
+        if (inp) inp.focus();
+        return;
+      }
+      try {
+        state.damage = await postJSON('/api/damage/player/add', { name });
+        if (inp) inp.value = '';
+        renderAll(false);
+        if (state.hookFormOpen) renderHookForm();
+        showToast(`已添加「${name}」到参战名单`);
+      } catch (e) { showToast(e.message); }
+    }
+
+    function openHookForm(editHookId = null) {
+      if (!editHookId && state.hookFormOpen && !state.editingHookId) {
+        closeHookForm();
+        return;
+      }
+      const activePlayers = (state.damage?.players || []).filter(p => !p.excluded);
+      if (activePlayers.length < 2) {
+        showToast('至少需要 2 位有效参战玩家');
+        return;
+      }
+      if (editHookId) {
+        const hk = (state.damage?.hooks || []).find(h => h.id === editHookId);
+        if (!hk) return;
+        state.editingHookId = hk.id;
+        state.hookDraft = {
+          playerAId: hk.playerAId,
+          playerBId: hk.playerBId,
+          ratioA: hk.ratioA || 100,
+          ratioB: hk.ratioB || 100,
+          usePersonalFactor: Boolean(hk.usePersonalFactor),
+          note: hk.note || ''
+        };
+      } else {
+        state.editingHookId = null;
+        // Prefer pre-selecting an outside bench player if in 2+2 mode
+        const outsideGroup = (state.damage?.groups || []).find(g => g.outsideMain && g.playerIds?.length);
+        const defaultA = (outsideGroup && outsideGroup.playerIds[0]) || activePlayers[0].id;
+        const defaultB = (activePlayers.find(p => p.id !== defaultA) || activePlayers[0]).id;
+        state.hookDraft = {
+          playerAId: defaultA,
+          playerBId: defaultB,
+          ratioA: 100,
+          ratioB: 100,
+          usePersonalFactor: false,
+          note: outsideGroup ? '场外独立单挑' : ''
+        };
+      }
+      state.hookFormOpen = true;
+      renderHookForm();
+    }
+
+    function openHookFormForPlayer(playerId) {
+      openHookForm(null);
+      if (playerId) {
+        const activePlayers = (state.damage?.players || []).filter(p => !p.excluded);
+        state.hookDraft.playerAId = playerId;
+        const other = activePlayers.find(p => p.id !== playerId);
+        if (other) state.hookDraft.playerBId = other.id;
+        renderHookForm();
+      }
+      const panel = document.getElementById('hooksPanel');
+      if (panel) panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+
+    function closeHookForm() {
+      state.hookFormOpen = false;
+      state.editingHookId = null;
+      renderHookForm();
+    }
+
+    function setHookDraftRatio(rA, rB) {
+      state.hookDraft.ratioA = rA;
+      state.hookDraft.ratioB = rB;
+      renderHookForm();
+    }
+
+    function swapHookDraft() {
+      const tmpP = state.hookDraft.playerAId;
+      state.hookDraft.playerAId = state.hookDraft.playerBId;
+      state.hookDraft.playerBId = tmpP;
+      const tmpR = state.hookDraft.ratioA;
+      state.hookDraft.ratioA = state.hookDraft.ratioB;
+      state.hookDraft.ratioB = tmpR;
+      renderHookForm();
+    }
+
+    function onHookFormChange() {
+      const selA = document.getElementById('hookSelA');
+      const selB = document.getElementById('hookSelB');
+      const rAInp = document.getElementById('hookRatioAInp');
+      const rBInp = document.getElementById('hookRatioBInp');
+      const useChk = document.getElementById('hookUsePersonalChk');
+      const noteInp = document.getElementById('hookNoteInp');
+      if (selA) state.hookDraft.playerAId = selA.value;
+      if (selB) state.hookDraft.playerBId = selB.value;
+      if (rAInp) {
+        const v = Math.round(Number(rAInp.value) * 100);
+        if (v >= 10 && v <= 1000) state.hookDraft.ratioA = v;
+      }
+      if (rBInp) {
+        const v = Math.round(Number(rBInp.value) * 100);
+        if (v >= 10 && v <= 1000) state.hookDraft.ratioB = v;
+      }
+      if (useChk) state.hookDraft.usePersonalFactor = useChk.checked;
+      if (noteInp) state.hookDraft.note = noteInp.value;
+
+      const activePlayers = (state.damage?.players || []).filter(p => !p.excluded);
+      const pA = activePlayers.find(p => p.id === state.hookDraft.playerAId);
+      const pB = activePlayers.find(p => p.id === state.hookDraft.playerBId);
+      const prevEl = document.getElementById('hookPreviewText');
+      if (prevEl && pA && pB) {
+        prevEl.textContent = '📐 ' + buildHookPreviewText(pA.name, pB.name, state.hookDraft.ratioA, state.hookDraft.ratioB, state.hookDraft.usePersonalFactor);
+      }
+    }
+
+    async function saveHookForm() {
+      onHookFormChange();
+      const d = state.hookDraft;
+      if (!d.playerAId || !d.playerBId || d.playerAId === d.playerBId) {
+        showToast('请选择两位不同的参战玩家');
+        return;
+      }
+      try {
+        if (state.editingHookId) {
+          state.damage = await postJSON('/api/damage/hook/update', {
+            hookId: state.editingHookId,
+            playerAId: d.playerAId,
+            playerBId: d.playerBId,
+            ratioA: d.ratioA,
+            ratioB: d.ratioB,
+            usePersonalFactor: d.usePersonalFactor,
+            note: d.note
+          });
+          showToast('已更新把挂设置');
+        } else {
+          state.damage = await postJSON('/api/damage/hook/add', {
+            playerAId: d.playerAId,
+            playerBId: d.playerBId,
+            ratioA: d.ratioA,
+            ratioB: d.ratioB,
+            usePersonalFactor: d.usePersonalFactor,
+            note: d.note
+          });
+          showToast('已添加独立把挂，赛后自动按比例结算');
+        }
+        closeHookForm();
+        renderAll(false);
+      } catch (e) { showToast(e.message); }
+    }
+
+    async function swapExistingHook(hookId) {
+      const hk = (state.damage?.hooks || []).find(h => h.id === hookId);
+      if (!hk) return;
+      try {
+        state.damage = await postJSON('/api/damage/hook/update', {
+          hookId,
+          playerAId: hk.playerBId,
+          playerBId: hk.playerAId,
+          ratioA: hk.ratioB,
+          ratioB: hk.ratioA
+        });
+        renderAll(false);
+        showToast('已对调把挂双方与比例');
+      } catch (e) { showToast(e.message); }
+    }
+
+    async function toggleHookActive(hookId) {
+      const hk = (state.damage?.hooks || []).find(h => h.id === hookId);
+      if (!hk) return;
+      try {
+        state.damage = await postJSON('/api/damage/hook/update', {
+          hookId,
+          active: !hk.active
+        });
+        renderAll(false);
+        showToast(hk.active ? '已暂停该条把挂' : '已重新启用该条把挂');
+      } catch (e) { showToast(e.message); }
+    }
+
+    async function deleteHook(hookId) {
+      try {
+        state.damage = await postJSON('/api/damage/hook/delete', { hookId });
+        if (state.editingHookId === hookId) closeHookForm();
+        renderAll(false);
+        showToast('已删除该条把挂');
+      } catch (e) { showToast(e.message); }
     }
 
     function closeSettleModal() {
@@ -2904,7 +3950,7 @@
           }
           state.damage = nextDamage;
         }
-        renderAll();
+        renderAll(true);
       } catch {}
     }
 
@@ -2916,6 +3962,39 @@
       if (act === 'open-factor') {
         ev.stopPropagation();
         openFactorDrawer(el.dataset.pid);
+      } else if (act === 'rename-start') {
+        ev.stopPropagation();
+        startRenamePlayer(el.dataset.pid);
+      } else if (act === 'rename-save') {
+        ev.stopPropagation();
+        saveRenamePlayer(el.dataset.pid, false);
+      } else if (act === 'rename-restore') {
+        ev.stopPropagation();
+        saveRenamePlayer(el.dataset.pid, true);
+      } else if (act === 'rename-cancel') {
+        ev.stopPropagation();
+        cancelRenamePlayer();
+      } else if (act === 'exclude-player') {
+        ev.stopPropagation();
+        togglePlayerExcluded(el.dataset.pid, true);
+      } else if (act === 'restore-player') {
+        ev.stopPropagation();
+        togglePlayerExcluded(el.dataset.pid, false);
+      } else if (act === 'exclude-round-player') {
+        ev.stopPropagation();
+        togglePlayerExcluded(el.dataset.pid, true, el.dataset.rid);
+      } else if (act === 'hook-swap') {
+        ev.stopPropagation();
+        swapExistingHook(el.dataset.hid);
+      } else if (act === 'hook-edit') {
+        ev.stopPropagation();
+        openHookForm(el.dataset.hid);
+      } else if (act === 'hook-toggle') {
+        ev.stopPropagation();
+        toggleHookActive(el.dataset.hid);
+      } else if (act === 'hook-delete') {
+        ev.stopPropagation();
+        deleteHook(el.dataset.hid);
       } else if (act === 'player-row') {
         onPlayerRowClick(el.dataset.pid);
       } else if (act === 'cast-vote') {
@@ -2927,12 +4006,16 @@
 
     document.addEventListener('keydown', (ev) => {
       if (ev.key !== 'Escape') return;
-      if (document.getElementById('settleModal').classList.contains('open')) {
+      if (state.renamingPlayerId) {
+        cancelRenamePlayer();
+      } else if (document.getElementById('settleModal').classList.contains('open')) {
         closeSettleModal();
       } else if (state.sideDrawerOpen) {
         toggleSideDrawer(false);
       } else if (document.getElementById('factorDrawer').classList.contains('open')) {
         closeFactorDrawer();
+      } else if (state.hookFormOpen) {
+        closeHookForm();
       }
     });
 

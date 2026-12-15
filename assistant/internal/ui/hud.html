@@ -144,15 +144,36 @@
           badge.textContent = '提前重开 · 作废';
           body.innerHTML = '<div style="padding:4px 0 6px;color:#F4F2EC;font-weight:700;">本局已判定提前重开 · 自动作废</div>' +
             '<div style="color:#BDB9AE;line-height:1.5;">不计入今晚场次与胜场，已通过的个人系数原样保留。</div>';
-        } else if (dmg && dmg.activeRound && !dmg.activeRound.isRemake && dmg.activeRound.groups && dmg.activeRound.groups.length) {
+        } else if (dmg && dmg.activeRound && !dmg.activeRound.isRemake && ((dmg.activeRound.soloRanking && dmg.activeRound.soloRanking.length) || (dmg.activeRound.groups && dmg.activeRound.groups.length))) {
           const r = dmg.activeRound;
-          badge.textContent = '第 ' + r.roundNumber + ' 局结算';
-          body.innerHTML = '<table><thead><tr><th>分组</th><th class="num">原始伤害</th><th class="num">最终计分</th></tr></thead><tbody>' +
-            r.groups.map(g =>
-              '<tr><td>' + (g.isWinner ? '🏆 ' : '') + esc(g.label) + fmtMult(g.multiplier) + '</td>' +
-              '<td class="num">' + Math.round(g.rawDamage || 0).toLocaleString() + '</td>' +
-              '<td class="num ' + (g.isWinner ? 'accent' : '') + '">' + Math.round(g.scoredDamage || 0).toLocaleString() + '</td></tr>'
-            ).join('') + '</tbody></table>';
+          const isSolo = r.mode === 'solo' && r.soloRanking && r.soloRanking.length;
+          badge.textContent = isSolo ? ('第 ' + r.roundNumber + ' 局 · 个人排行') : ('第 ' + r.roundNumber + ' 局结算');
+          let html = '';
+          if (isSolo) {
+            html = '<table><thead><tr><th>个人排行</th><th class="num">原始伤害</th><th class="num">最终计分</th></tr></thead><tbody>' +
+              r.soloRanking.map(sr => {
+                const p = sr.player || {};
+                const champ = p.championName ? ' (' + p.championName + ')' : '';
+                return '<tr><td>' + (sr.isWinner ? '🏆 ' : '#' + sr.rank + ' ') + esc(p.name) + esc(champ) + '</td>' +
+                  '<td class="num">' + Math.round(p.rawDamage || 0).toLocaleString() + '</td>' +
+                  '<td class="num ' + (sr.isWinner ? 'accent' : '') + '">' + Math.round(p.scoredDamage || 0).toLocaleString() + '</td></tr>';
+              }).join('') + '</tbody></table>';
+          } else {
+            html = '<table><thead><tr><th>分组</th><th class="num">原始伤害</th><th class="num">最终计分</th></tr></thead><tbody>' +
+              r.groups.map(g =>
+                '<tr><td>' + (g.isWinner ? '🏆 ' : '') + esc(g.label) + fmtMult(g.multiplier) + '</td>' +
+                '<td class="num">' + Math.round(g.rawDamage || 0).toLocaleString() + '</td>' +
+                '<td class="num ' + (g.isWinner ? 'accent' : '') + '">' + Math.round(g.scoredDamage || 0).toLocaleString() + '</td></tr>'
+              ).join('') + '</tbody></table>';
+          }
+          if (r.hookResults && r.hookResults.length) {
+            html += '<div style="margin-top:8px;padding-top:6px;border-top:1px dashed rgba(255,255,255,0.1);font-size:11.5px;color:#BDB9AE;">' +
+              r.hookResults.map(hk => {
+                const win = hk.winnerId === 'draw' ? '平局' : (hk.winnerName + ' 胜');
+                return '<div>⚔️ 把挂(' + esc(hk.ratioLabel) + ')：' + esc(hk.playerAName) + ' vs ' + esc(hk.playerBName) + ' → <span class="accent">' + esc(win) + '</span></div>';
+              }).join('') + '</div>';
+          }
+          body.innerHTML = html;
         } else {
           badge.textContent = d.lcuStatus === 'connected' ? 'LOL 已连接' : '待机中';
           body.textContent = d.lcuStatus === 'elevation_required'

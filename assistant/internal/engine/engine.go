@@ -276,6 +276,11 @@ func (e *Engine) saveConfigLocked() {
 	_ = os.WriteFile(e.configPath, raw, 0o600)
 }
 
+// RefreshHUD triggers an immediate native HUD redraw after damage-engine updates.
+func (e *Engine) RefreshHUD() {
+	e.syncHUD()
+}
+
 func (e *Engine) syncHUD() {
 	dsnap := e.damage.Snapshot()
 	winnerSummary := ""
@@ -288,7 +293,19 @@ func (e *Engine) syncHUD() {
 			if len(ar.Groups) > 0 {
 				topScore = ar.Groups[0].ScoredDamage
 			}
-			winnerSummary = fmt.Sprintf("🏆 胜出：%s · 计分 %d", strings.Join(ar.WinnerLabels, " / "), topScore)
+			if ar.Mode == damage.ModeSolo {
+				winnerSummary = fmt.Sprintf("🏆 个人第1：%s · 计分 %d", strings.Join(ar.WinnerLabels, " / "), topScore)
+			} else {
+				winnerSummary = fmt.Sprintf("🏆 胜出：%s · 计分 %d", strings.Join(ar.WinnerLabels, " / "), topScore)
+			}
+			if len(ar.HookResults) > 0 {
+				hk := ar.HookResults[0]
+				hkWin := hk.WinnerName
+				if hk.WinnerID != "" && hk.WinnerID != "draw" {
+					hkWin += "胜"
+				}
+				winnerSummary += fmt.Sprintf(" | 把挂(%s) %s", hk.RatioLabel, hkWin)
+			}
 		}
 		if len(ar.BannedAugments) > 0 {
 			parts := make([]string, 0, len(ar.BannedAugments))
@@ -307,6 +324,24 @@ func (e *Engine) syncHUD() {
 		}
 		bannedAlert = "⚠ 禁选海克斯：" + strings.Join(parts, "、")
 	}
+	var hudIngest *cloud.MatchIngestPayload
+	if e.lastIngest != nil {
+		cp := *e.lastIngest
+		if len(e.lastIngest.Players) > 0 {
+			cp.Players = make([]cloud.MatchIngestPlayer, 0, len(e.lastIngest.Players))
+			for _, ip := range e.lastIngest.Players {
+				resolved, isEx, matched := e.damage.ResolvePlayerDisplayName(ip.PUUID, 0, ip.SummonerName, ip.Floor, ip.ChampionName)
+				if isEx {
+					continue
+				}
+				if matched && resolved != "" {
+					ip.SummonerName = resolved
+				}
+				cp.Players = append(cp.Players, ip)
+			}
+		}
+		hudIngest = &cp
+	}
 	st := hud.HUDState{
 		RoomCode:      e.cfg.RoomCode,
 		LCUStatus:     string(e.lcuStatus),
@@ -315,7 +350,7 @@ func (e *Engine) syncHUD() {
 		WinnerSummary: winnerSummary,
 		BannedAlert:   bannedAlert,
 		Live:          e.liveTelemetry,
-		LastIngest:    e.lastIngest,
+		LastIngest:    hudIngest,
 	}
 	if e.lcuStatus == lcu.StatusConnected {
 		st.StatusDetail = fmt.Sprintf("已连上本机 LOL 客户端 (端口 %d)", e.lcuPort)
@@ -1470,9 +1505,12 @@ func (e *Engine) captureChampSelect(ctx context.Context, client *lcu.Client, ses
 
 	players := make([]cloud.LiveTelemetryPlayer, 0, len(snap.Entries))
 	for _, entry := range snap.Entries {
-		name := entry.SummonerName
+		resolved, isEx, _ := e.damage.ResolvePlayerDisplayName(entry.PUUID, entry.SummonerID, entry.SummonerName, entry.Floor, entry.ChampionName)
+		name := resolved
 		if name == "" {
-			name = fmt.Sprintf("%d楼队友", entry.Floor)
+			name = fmt.Sprintf("%d楼", entry.Floor)
+		} else if isEx && !strings.Contains(name, "路人") {
+			name = name + " (路人不算)"
 		}
 		players = append(players, cloud.LiveTelemetryPlayer{
 			SummonerName: name,
@@ -1547,6 +1585,7 @@ func (e *Engine) applyLiveClientData(ctx context.Context, data *liveclient.AllGa
 	e.mu.RUnlock()
 
 	tel := liveclient.BuildTelemetry(data, floors, includeAll, sender)
+	e.damage.ApplyAliasesToLiveTelemetry(&tel)
 	telCopy := tel
 	e.mu.Lock()
 	e.liveActive = true

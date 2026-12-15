@@ -1205,5 +1205,126 @@ describe('additional edge cases & adversarial checks', () => {
     expect(resDual.dual212Summary!.blue).toHaveLength(3);
     expect(resDual.dual212Summary!.red).toHaveLength(3);
   });
+
+  it('settles 2+2 with OUT outside side-hook seat and asymmetric score/payout ratios with strict zero-sum', () => {
+    const players = makePlayers(5);
+    const rules = makeRuleSnapshot((r) => {
+      r.main.mode = 'mode_212';
+      r.main.baseStakeCents = 20000; // A(2) vs B(2), losing duo splits 20000 -> 10000 each
+    });
+    const hooks: PersistentHook[] = [
+      {
+        id: 'hk_out_ratio',
+        playerAId: 'p5', // OUT bench player
+        playerBId: 'p1', // Team A player
+        stakeCents: 10000,
+        metric: 'inherit',
+        active: true,
+        createdAt: new Date().toISOString(),
+        note: '场外把挂',
+        scoreRatioA: 1,
+        scoreRatioB: 1.5, // p5*1 vs p1*1.5 -> p5 must beat p1*1.5
+        payoutRatioA: 2, // p5 puts up 2x (loses 20000)
+        payoutRatioB: 1, // p1 puts up 1x (loses 10000)
+      },
+    ];
+
+    // Round 1:
+    // A = p1(40,000) + p2(35,000) = 75,000 vs B = p3(42,000) + p4(38,000) = 80,000 -> B wins main (+10,000 each, A -10,000 each)
+    // p5 (OUT) = 61,000 -> MUST have mainCents === 0!
+    // Hook: p5 61,000*1 = 61,000 vs p1 40,000*1.5 = 60,000 -> p5 wins! p1 pays p5 round(10000 * 1) = 10,000!
+    const round1Input = {
+      id: 'r_22_out_1',
+      roundNumber: 1,
+      createdAt: new Date().toISOString(),
+      matchOutcome: 'win' as const,
+      variantTags: [],
+      note: '',
+      voidScope: 'none' as const,
+      luckySeed: 7,
+      ruleSnapshot: { ...rules, persistentHooksSnapshot: hooks },
+      playerStats: makeStats(
+        [40000, 35000, 42000, 38000, 61000],
+        [
+          { team212: 'A' },
+          { team212: 'A' },
+          { team212: 'B' },
+          { team212: 'B' },
+          { team212: 'OUT' },
+        ]
+      ),
+      persistentHookEntries: [],
+      adhocHooks: [
+        {
+          id: 'ah_ratio',
+          label: '临挂让伤',
+          challengerId: 'p2',
+          opponentIds: ['p3'],
+          stakePerOpponentCents: 10000,
+          resolution: 'metric' as const,
+          scoreRatioA: 1.5, // p2 35,000 * 1.5 = 52,500 > p3 42,000 * 1 -> p2 wins!
+          scoreRatioB: 1,
+          payoutRatioA: 1,
+          payoutRatioB: 2, // p3 pays p2 round(10000 * 2) = 20,000
+        },
+      ],
+      bonusFines: [],
+      sideBets: [],
+    };
+    const r1 = calculateRoundSettlement(round1Input, players, hooks);
+    expect(r1.zeroSumCheckCents).toBe(0);
+    expect(r1.team212Summary).toHaveLength(2); // Strictly A & B; OUT is outside main!
+    const bdById = new Map(r1.playerBreakdowns.map((b) => [b.playerId, b]));
+    expect(bdById.get('p5')?.mainCents).toBe(0);
+    expect(bdById.get('p5')?.persistentHookCents).toBe(10000);
+    expect(bdById.get('p1')?.mainCents).toBe(-10000);
+    expect(bdById.get('p1')?.persistentHookCents).toBe(-10000);
+    expect(bdById.get('p2')?.adhocHookCents).toBe(20000);
+    expect(bdById.get('p3')?.adhocHookCents).toBe(-20000);
+    expect(r1.persistentHookResults[0].winnerId).toBe('p5');
+    expect(r1.persistentHookResults[0].payoutCents).toBe(10000);
+    expect(r1.persistentHookResults[0].formulaNote).toContain('伤害比 1 : 1.5');
+    expect(r1.persistentHookResults[0].formulaNote).toContain('赔率 2 : 1');
+
+    // Round 2: p1 wins hook (45,000*1.5 = 67,500 > 60,000*1) -> p5 pays p1 round(10000 * 2) = 20,000!
+    const round2Input = {
+      ...round1Input,
+      id: 'r_22_out_2',
+      roundNumber: 2,
+      adhocHooks: [],
+      playerStats: makeStats(
+        [45000, 35000, 30000, 30000, 60000],
+        [
+          { team212: 'A' },
+          { team212: 'A' },
+          { team212: 'B' },
+          { team212: 'B' },
+          { team212: 'OUT' },
+        ]
+      ),
+    };
+    const r2 = calculateRoundSettlement(round2Input, players, hooks);
+    expect(r2.zeroSumCheckCents).toBe(0);
+    expect(r2.persistentHookResults[0].winnerId).toBe('p1');
+    expect(r2.persistentHookResults[0].payoutCents).toBe(20000);
+
+    // Room ledger must reflect asymmetric payout net accurately: p5 won +10,000 in R1 and lost -20,000 in R2 => netAtoBCents = -10,000!
+    const room = createDemoRoom();
+    room.players = players;
+    room.persistentHooks = hooks;
+    room.settlementPayments = [];
+    room.rounds = [
+      { ...round1Input, result: r1 },
+      { ...round2Input, result: r2 },
+    ];
+    const ledger = computeRoomLedger(room);
+    expect(ledger.gameNetZeroSumCents).toBe(0);
+    expect(ledger.hookStats[0].winsA).toBe(1);
+    expect(ledger.hookStats[0].winsB).toBe(1);
+    expect(ledger.hookStats[0].netAtoBCents).toBe(-10000);
+
+    const report = generateWeChatReport(room, 'both');
+    expect(report).toContain('伤害1:1.5/赔率2:1');
+  });
 });
 

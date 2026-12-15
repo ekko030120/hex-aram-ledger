@@ -696,3 +696,297 @@ func TestStaleLCURosterReplacedOnDisjointMatchWhilePreservingManualRoster(t *tes
 		t.Fatalf("manual roster nickname must be preserved on ingest, got %q", got)
 	}
 }
+
+func TestCustomNicknamePersistsAcrossLCUSyncIngestLiveTelemetryAndRestore(t *testing.T) {
+	dir := t.TempDir()
+	store := filepath.Join(dir, "session.json")
+	eng := NewEngine(store)
+
+	// 1. Real LCU lobby syncs 5 players
+	eng.SyncLobbyMembers(&lcu.LobbySnapshot{
+		QueueID: 2400,
+		Members: []lcu.LobbyMember{
+			{PUUID: "u1", SummonerID: 101, DisplayName: "Riot_Host", TagLine: "1111", IsLeader: true},
+			{PUUID: "u2", SummonerID: 102, DisplayName: "Riot_P2", TagLine: "2222"},
+			{PUUID: "u3", SummonerID: 103, DisplayName: "Riot_P3", TagLine: "3333"},
+			{PUUID: "u4", SummonerID: 104, DisplayName: "Riot_P4", TagLine: "4444"},
+			{PUUID: "u5", SummonerID: 105, DisplayName: "Riot_P5", TagLine: "5555"},
+		},
+	})
+
+	// 2. Rename u1 & u2 to streamer nicknames
+	if err := eng.RenamePlayer("u1", "大司马"); err != nil {
+		t.Fatalf("RenamePlayer u1 failed: %v", err)
+	}
+	if err := eng.RenamePlayer("u2", "姿态"); err != nil {
+		t.Fatalf("RenamePlayer u2 failed: %v", err)
+	}
+	// Duplicate custom name must be rejected
+	if err := eng.RenamePlayer("u3", "姿态"); err == nil {
+		t.Fatal("expected duplicate nickname error")
+	}
+
+	// 3. Subsequent LCU lobby poll MUST preserve custom names (never overwrite back to Riot_Host!)
+	eng.SyncLobbyMembers(&lcu.LobbySnapshot{
+		QueueID: 2400,
+		Members: []lcu.LobbyMember{
+			{PUUID: "u1", SummonerID: 101, DisplayName: "Riot_Host", TagLine: "1111", IsLeader: true},
+			{PUUID: "u2", SummonerID: 102, DisplayName: "Riot_P2", TagLine: "2222"},
+			{PUUID: "u3", SummonerID: 103, DisplayName: "Riot_P3", TagLine: "3333"},
+			{PUUID: "u4", SummonerID: 104, DisplayName: "Riot_P4", TagLine: "4444"},
+			{PUUID: "u5", SummonerID: 105, DisplayName: "Riot_P5", TagLine: "5555"},
+		},
+	})
+	snap := eng.Snapshot()
+	if snap.Players[0].Name != "大司马" || snap.Players[0].GameName != "Riot_Host" {
+		t.Fatalf("expected custom name preserved with GameName intact, got %+v", snap.Players[0])
+	}
+
+	// 4. LiveClient telemetry with Riot ID or empty streamer-mode name must resolve to custom names, NEVER "卡莎"
+	tel := cloud.LiveTelemetryPayload{
+		Active: true,
+		Phase:  "InProgress",
+		Players: []cloud.LiveTelemetryPlayer{
+			{SummonerName: "Riot_Host#1111", ChampionName: "卡莎", Floor: 1},
+			{SummonerName: "", ChampionName: "杰斯", Floor: 2}, // streamer mode empty name -> floor 2 -> 姿态
+		},
+	}
+	eng.ApplyAliasesToLiveTelemetry(&tel)
+	if tel.Players[0].SummonerName != "大司马" {
+		t.Fatalf("expected live telemetry p0 resolved to 大司马, got %q", tel.Players[0].SummonerName)
+	}
+	if tel.Players[1].SummonerName != "姿态" {
+		t.Fatalf("expected empty-name live telemetry p1 resolved to 姿态 (not champion/1楼队友), got %q", tel.Players[1].SummonerName)
+	}
+
+	// 5. Post-game ingest matches by PUUID/GameName and settles under custom name
+	rr, err := eng.ApplyMatchIngest(cloud.MatchIngestPayload{
+		Source:       "lcu",
+		GameID:       "ALIAS_G1",
+		MatchOutcome: "win",
+		Players: []cloud.MatchIngestPlayer{
+			{PUUID: "u1", SummonerName: "Riot_Host#1111", ChampionName: "卡莎", Damage: 62000},
+			{PUUID: "u2", SummonerName: "Riot_P2#2222", ChampionName: "杰斯", Damage: 51000},
+			{PUUID: "u3", SummonerName: "Riot_P3#3333", ChampionName: "拉克丝", Damage: 40000},
+			{PUUID: "u4", SummonerName: "Riot_P4#4444", ChampionName: "泽丽", Damage: 38000},
+			{PUUID: "u5", SummonerName: "Riot_P5#5555", ChampionName: "吉格斯", Damage: 35000},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(rr.ReportText, "大司马[卡莎]") {
+		t.Fatalf("expected report to display custom name + champion separately, got:\n%s", rr.ReportText)
+	}
+
+	// 6. Reloading from disk preserves custom names & alias memory, and passing empty name restores original Riot GameName
+	reloaded := NewEngine(store)
+	if reloaded.Snapshot().Players[0].Name != "大司马" {
+		t.Fatalf("expected reloaded custom name 大司马, got %q", reloaded.Snapshot().Players[0].Name)
+	}
+	if err := reloaded.RenamePlayer("u1", ""); err != nil {
+		t.Fatalf("restore GameName failed: %v", err)
+	}
+	if got := reloaded.Snapshot().Players[0].Name; got != "Riot_Host" {
+		t.Fatalf("expected restored GameName Riot_Host, got %q", got)
+	}
+}
+
+func TestSoloFourFriendsExcludesFifthRandomStrangerAndPostMatchRecompute(t *testing.T) {
+	eng := NewEngine(filepath.Join(t.TempDir(), "solo4.json"))
+	// 4 friends queue together in LCU lobby
+	eng.SyncLobbyMembers(&lcu.LobbySnapshot{
+		QueueID: 2400,
+		Members: []lcu.LobbyMember{
+			{PUUID: "f1", DisplayName: "主播A", IsLeader: true},
+			{PUUID: "f2", DisplayName: "好友B"},
+			{PUUID: "f3", DisplayName: "好友C"},
+			{PUUID: "f4", DisplayName: "好友D"},
+		},
+	})
+	if err := eng.SetMode(ModeSolo); err != nil {
+		t.Fatal(err)
+	}
+
+	// Match ends with 5 teammates (4 friends + 1 matched random stranger "路人甲" who dealt 99,999 damage!)
+	rr, err := eng.ApplyMatchIngest(cloud.MatchIngestPayload{
+		Source:       "lcu",
+		GameID:       "SOLO_4P_G1",
+		MatchOutcome: "win",
+		Players: []cloud.MatchIngestPlayer{
+			{PUUID: "stranger-99", SummonerName: "路人甲#9999", ChampionName: "吉格斯", Damage: 99999},
+			{PUUID: "f1", SummonerName: "主播A#1001", ChampionName: "杰斯", Damage: 58000},
+			{PUUID: "f2", SummonerName: "好友B#1002", ChampionName: "卡莎", Damage: 64000},
+			{PUUID: "f3", SummonerName: "好友C#1003", ChampionName: "泽丽", Damage: 49000},
+			{PUUID: "f4", SummonerName: "好友D#1004", ChampionName: "拉克丝", Damage: 42000},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Must produce direct 4-person solo ranking WITHOUT the 99,999 random stranger and WITHOUT "个人 #" labels!
+	if len(rr.SoloRanking) != 4 {
+		t.Fatalf("expected 4 ranked solo players, got %d (%+v)", len(rr.SoloRanking), rr.SoloRanking)
+	}
+	if rr.SoloRanking[0].Player.Name != "好友B" || rr.SoloRanking[0].Rank != 1 || !rr.SoloRanking[0].IsWinner {
+		t.Fatalf("expected #1 好友B, got %+v", rr.SoloRanking[0])
+	}
+	if rr.SoloRanking[1].Player.Name != "主播A" || rr.SoloRanking[1].GapToFirst != 6000 {
+		t.Fatalf("expected #2 主播A gap 6000, got %+v", rr.SoloRanking[1])
+	}
+	if len(rr.WinnerLabels) != 1 || rr.WinnerLabels[0] != "好友B" {
+		t.Fatalf("expected real winner name '好友B' (never '个人 #2'), got %+v", rr.WinnerLabels)
+	}
+	if strings.Contains(rr.ReportText, "个人 #") {
+		t.Fatalf("solo report must never contain fake group label '个人 #', got:\n%s", rr.ReportText)
+	}
+	if len(rr.ExcludedNames) != 1 || rr.ExcludedNames[0] != "路人甲" {
+		t.Fatalf("expected unmatched 5th stranger recorded in ExcludedNames, got %+v", rr.ExcludedNames)
+	}
+
+	// Now test post-match exclusion: suppose 5 players were settled and user clicks "路人重算" on f4 ("好友D")
+	rebuilt, err := eng.ExcludePlayerFromRound(rr.ID, "f4")
+	if err != nil {
+		t.Fatalf("ExcludePlayerFromRound failed: %v", err)
+	}
+	if len(rebuilt.SoloRanking) != 3 {
+		t.Fatalf("expected 3 solo players after post-match exclusion, got %d", len(rebuilt.SoloRanking))
+	}
+	for _, sr := range rebuilt.SoloRanking {
+		if sr.Player.PlayerID == "f4" {
+			t.Fatal("excluded player f4 must no longer appear in solo ranking")
+		}
+	}
+}
+
+func TestMode22OutsideBenchAndSideHooksWithAsymmetricRatiosAndLeaderboard(t *testing.T) {
+	eng := NewEngine(filepath.Join(t.TempDir(), "mode22.json"))
+	if err := eng.SetManualRoster([]string{"主播阿乐", "老陈", "阿伟", "小胖", "小林"}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.SetMode(Mode22); err != nil {
+		t.Fatal(err)
+	}
+
+	snap := eng.Snapshot()
+	if len(snap.Groups) != 3 || snap.Groups[0].ID != "A" || snap.Groups[1].ID != "B" || snap.Groups[2].ID != "OUT" || !snap.Groups[2].OutsideMain {
+		t.Fatalf("expected 5p Mode22 groups A(2), B(2), OUT(1, OutsideMain=true), got %+v", snap.Groups)
+	}
+
+	pIDs := make([]string, len(snap.Players))
+	for i, p := range snap.Players {
+		pIDs[i] = p.ID
+	}
+	// Add side hook between 场外把挂位 小林 (pIDs[4]) and A组 主播阿乐 (pIDs[0]) with ratio 1 : 1.5 (100 : 150)
+	hk1, err := eng.AddHook(pIDs[4], pIDs[0], 100, 150, false, "场外独立把挂")
+	if err != nil {
+		t.Fatalf("AddHook hk1 failed: %v", err)
+	}
+	// Add second cross-team hook 老陈 (A) vs 阿伟 (B) at 1 : 1
+	hk2, err := eng.AddHook(pIDs[1], pIDs[2], 100, 100, false, "跨组平手")
+	if err != nil {
+		t.Fatalf("AddHook hk2 failed: %v", err)
+	}
+
+	// Round 1:
+	// Main 2+2: A = 40,000 + 35,000 = 75,000 vs B = 38,000 + 41,000 = 79,000 -> B组 wins!
+	// Outside 小林 = 61,000 (must NOT be added to A or B!)
+	// Hook 1 (1 : 1.5): 小林 61,000 * 1 = 61,000 vs 主播阿乐 40,000 * 1.5 = 60,000 -> 小林 wins!
+	// Hook 2 (1 : 1):   老陈 35,000 vs 阿伟 38,000 -> 阿伟 wins!
+	r1, err := eng.SettleManual(ManualSettleInput{
+		Players: []ManualSettlePlayer{
+			{PlayerID: pIDs[0], RawDamage: 40000},
+			{PlayerID: pIDs[1], RawDamage: 35000},
+			{PlayerID: pIDs[2], RawDamage: 38000},
+			{PlayerID: pIDs[3], RawDamage: 41000},
+			{PlayerID: pIDs[4], RawDamage: 61000},
+		},
+	})
+	if err != nil {
+		t.Fatalf("SettleManual r1 failed: %v", err)
+	}
+	if len(r1.Groups) != 2 || len(r1.OutsidePlayers) != 1 || r1.OutsidePlayers[0].Name != "小林" {
+		t.Fatalf("expected 2 main groups + 1 outside player 小林, got groups=%d outside=%+v", len(r1.Groups), r1.OutsidePlayers)
+	}
+	if r1.Groups[0].Label != "B 组" || r1.Groups[0].ScoredDamage != 79000 || r1.TotalRawDamage != 154000 {
+		t.Fatalf("expected B组 win 79000 & main totalRaw 154000 (excluding outside 小林), got %+v totalRaw=%d", r1.Groups[0], r1.TotalRawDamage)
+	}
+	if len(r1.HookResults) != 2 {
+		t.Fatalf("expected 2 settled hooks, got %+v", r1.HookResults)
+	}
+	if r1.HookResults[0].HookID != hk1.ID || r1.HookResults[0].WinnerID != pIDs[4] || r1.HookResults[0].RatioLabel != "1 : 1.5" {
+		t.Fatalf("expected hk1 won by 小林 at 1 : 1.5, got %+v", r1.HookResults[0])
+	}
+	if !strings.Contains(r1.HookResults[0].FormulaText, "61,000") || !strings.Contains(r1.HookResults[0].FormulaText, "60,000") {
+		t.Fatalf("expected transparent numeric hook formula, got %q", r1.HookResults[0].FormulaText)
+	}
+	if r1.HookResults[1].HookID != hk2.ID || r1.HookResults[1].WinnerID != pIDs[2] {
+		t.Fatalf("expected hk2 won by 阿伟, got %+v", r1.HookResults[1])
+	}
+
+	// Round 2: 主播阿乐 45,000 * 1.5 = 67,500 beats 小林 60,000 * 1 = 60,000 -> hk1 cumulative becomes 1 : 1!
+	_, err = eng.SettleManual(ManualSettleInput{
+		Players: []ManualSettlePlayer{
+			{PlayerID: pIDs[0], RawDamage: 45000},
+			{PlayerID: pIDs[1], RawDamage: 44000},
+			{PlayerID: pIDs[2], RawDamage: 30000},
+			{PlayerID: pIDs[3], RawDamage: 31000},
+			{PlayerID: pIDs[4], RawDamage: 60000},
+		},
+	})
+	if err != nil {
+		t.Fatalf("SettleManual r2 failed: %v", err)
+	}
+
+	// Exact unrounded ratio comparison check (no rounding bias on 1 : 3 ratio)
+	if cmp := CompareHookScores(10000, 100, 100, 3333, 100, 300, false); cmp <= 0 {
+		t.Fatalf("expected 10000*100 > 3333*300 (1,000,000 vs 999,900), got %d", cmp)
+	}
+	if cmp := CompareHookScores(30000, 100, 100, 20000, 100, 150, false); cmp != 0 {
+		t.Fatalf("expected exact tie 30000*1 == 20000*1.5, got %d", cmp)
+	}
+
+	lb := eng.Snapshot().Leaderboard
+	if len(lb.HookEntries) != 2 {
+		t.Fatalf("expected 2 hook leaderboard entries, got %+v", lb.HookEntries)
+	}
+	if lb.HookEntries[0].ScoreLabel != "1 : 1" || lb.HookEntries[0].LeaderText != "双方战平" {
+		t.Fatalf("expected hk1 cumulative 1 : 1 tie, got %+v", lb.HookEntries[0])
+	}
+	if !strings.Contains(lb.LeaderboardText, "今晚独立把挂战绩") {
+		t.Fatalf("expected leaderboard text to include hook tally, got:\n%s", lb.LeaderboardText)
+	}
+}
+
+func TestFourPlayerMode221FormsFairSymmetric2v2(t *testing.T) {
+	eng := NewEngine(filepath.Join(t.TempDir(), "four.json"))
+	if err := eng.SetManualRoster([]string{"甲", "乙", "丙", "丁"}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.SetMode(Mode221); err != nil {
+		t.Fatal(err)
+	}
+	snap := eng.Snapshot()
+	if len(snap.Groups) != 2 || len(snap.Groups[0].PlayerIDs) != 2 || len(snap.Groups[1].PlayerIDs) != 2 || snap.Groups[0].Multiplier != 1 || snap.Groups[1].Multiplier != 1 {
+		t.Fatalf("4 players in 2+2+1 must form fair symmetric 2v2 (1x each), got %+v", snap.Groups)
+	}
+}
+
+func TestDemo22PresetCompliantAndValid(t *testing.T) {
+	eng := NewEngine(filepath.Join(t.TempDir(), "demo22.json"))
+	if err := eng.LoadDemoPreset("2+2"); err != nil {
+		t.Fatalf("LoadDemoPreset(2+2) failed: %v", err)
+	}
+	snap := eng.Snapshot()
+	if snap.Mode != Mode22 || len(snap.Hooks) < 1 || snap.ActiveRound == nil || len(snap.ActiveRound.HookResults) < 1 {
+		t.Fatalf("expected rich 2+2 demo preset with settled hooks, got mode=%s hooks=%d", snap.Mode, len(snap.Hooks))
+	}
+	forbidden := []string{"赌", "下注", "转账", "牧场", "买马", "底注", "鸡", "羊", "牛", "红包", "抽水", "筹码"}
+	combined := snap.ActiveRound.ReportText + "\n" + snap.Leaderboard.LeaderboardText + "\n" + snap.ModeFormula
+	for _, bad := range forbidden {
+		if strings.Contains(combined, bad) {
+			t.Fatalf("2+2 demo contains forbidden term %q:\n%s", bad, combined)
+		}
+	}
+}

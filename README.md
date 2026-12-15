@@ -3,13 +3,13 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-d97757.svg)](LICENSE)
 [![Release](https://img.shields.io/badge/Release-v2.0.0-5bb98c.svg)](https://github.com/ekko030120/hex-aram-ledger/releases/tag/v2.0.0)
 [![Live Web](https://img.shields.io/badge/在线牧场账本-hd.thewzy.com-d8b56c.svg)](https://hd.thewzy.com)
-[![Windows](https://img.shields.io/badge/Windows_10/11_64位-7.81_MB_免安装-3b82f6.svg)](https://hd.thewzy.com/downloads/HexAramAssistant.exe)
+[![Windows](https://img.shields.io/badge/Windows_10/11_64位-8.02_MB_免安装-3b82f6.svg)](https://hd.thewzy.com/downloads/HexAramAssistant.exe)
 [![Bilibili](https://img.shields.io/badge/B站实机演示-BV1QzUFzxEwN-fb7299.svg)](https://www.bilibili.com/video/BV1QzUFzxEwN)
 
 专为《英雄联盟》**极地大乱斗 / 海克斯大乱斗（ARAM）**熟人开黑打造的开源免费一体化工具：
 
 - **网页端「海克斯牧场账本」**（[https://hd.thewzy.com](https://hd.thewzy.com) · 适配手机 / 平板 / 电脑 / 微信浏览器）：完整支持 **鸡 / 羊 / 牛 / 馒头** 牧场单位、**5 位数伤害算牛牛 & `21111` 神龙炸弹**、**跨局把挂大比分**、**中途下桌提前结清**、**Bitmask DP 全局最少次转账**与**公网多桌扫码实时联机**。
-- **Windows 端「三标签自动抓伤害助手」**（`HexAramAssistant.exe` · 仅 `7.81 MB` 纯 Go 零依赖单文件免安装）：**`对局 / 结算 / 总榜`** 一目了然，支持大厅自动同步、**`2+2+1` 单人双倍**、严格 **`>2/3` 系数投票**、**同刻度双层伤害占比条**、**暗/浅双主题**、**游戏内原生置顶 HUD** 与 **WeGame 免管理员自动抓伤害**，自动适配各种屏幕分辨率/DPI/代理环境，也可一键推送至云端牧场账本。
+- **Windows 端「三标签自动抓伤害助手」**（`HexAramAssistant.exe` · 仅 `8.02 MB` 纯 Go 零依赖单文件免安装）：**`对局 / 结算 / 总榜`** 一目了然，支持大厅自动同步、**自定义主播/好友昵称**、**`2+2+1` 单人双倍**、**`2+2` 场外独立把挂（几比几透明计算）**、**个人赛直接按个人排行（4 人开黑一键排除路人）**、严格 **`>2/3` 系数投票**、**同刻度双层伤害占比条**、**暗/浅双主题**、**游戏内原生置顶 HUD** 与 **WeGame 免管理员自动抓伤害**，自动适配各种屏幕分辨率/DPI/代理环境，也可一键推送至云端牧场账本。
 
 > **安全与开源声明**：Windows 助手严格仅调用 Riot 官方本机只读接口（LCU + `127.0.0.1:2999`），**零内存读取、零游戏修改、零注入**，仅静态依赖系统 `kernel32.dll`（无需安装 Python / Node / .NET / WebView2），全部源码基于 MIT 协议公开可审计。
 
@@ -28,12 +28,12 @@
 | 入口 / 下载线路 | 地址 | 说明 |
 | :--- | :--- | :--- |
 | **在线牧场账本（公网多桌联机）** | [https://hd.thewzy.com](https://hd.thewzy.com) | 电脑 / 手机 / 微信打开即用，扫码建桌实时 SSE 同步 |
-| **Windows 助手官网直连（推荐）** | [HexAramAssistant.exe](https://hd.thewzy.com/downloads/HexAramAssistant.exe) | 华为云高速直连（最新构建）· **`7.81 MB`**（`8,189,952` bytes）· 免安装双击即用 · [SHA-256 校验](https://hd.thewzy.com/downloads/HexAramAssistant.exe.sha256) |
+| **Windows 助手官网直连（推荐）** | [HexAramAssistant.exe](https://hd.thewzy.com/downloads/HexAramAssistant.exe) | 华为云高速直连（最新构建）· **`8.02 MB`**（`8,404,480` bytes）· 免安装双击即用 · [SHA-256 校验](https://hd.thewzy.com/downloads/HexAramAssistant.exe.sha256) |
 | **GitHub 加速镜像 1（ghfast）** | [ghfast.top/…/v2.0.0/HexAramAssistant.exe](https://ghfast.top/https://github.com/ekko030120/hex-aram-ledger/releases/download/v2.0.0/HexAramAssistant.exe) | 国内高速加速下载通道 |
 | **GitHub 加速镜像 2（gh-proxy）** | [gh-proxy.com/…/v2.0.0/HexAramAssistant.exe](https://gh-proxy.com/https://github.com/ekko030120/hex-aram-ledger/releases/download/v2.0.0/HexAramAssistant.exe) | 备用国内加速通道 |
 | **GitHub 官方 Release** | [v2.0.0 Release 页面](https://github.com/ekko030120/hex-aram-ledger/releases/tag/v2.0.0) | 原始归档与版本更新日志 |
 
-- **官网直连最新构建 SHA-256**：`fd1cfcca2b782026d785fe09814a2a1d08f4ae013ef1ed3d8f21eb40ca4ed5a4`
+- **官网直连最新构建 SHA-256**：`ab8a1df19feee6ec43debbebac9aabb7c24330898de8016f2755cf4e9f5ec194`
 - **PowerShell 校验命令**：`Get-FileHash .\HexAramAssistant.exe -Algorithm SHA256`
 
 ---
@@ -47,7 +47,7 @@
 
 ### 场景 B：Windows 桌面端自动抓伤害（下载双击即用）
 1. 下载 **[HexAramAssistant.exe](https://hd.thewzy.com/downloads/HexAramAssistant.exe)**（任意中文/英文路径均可，无需解压与安装），直接双击启动。
-2. 英雄联盟（国服 WeGame / 外服 Riot 客户端）进大厅后自动同步名单；选择 **`2+2+1`** / **`个人赛`** / **`十人自定义`** 一键抽签锁定，需要调整个人倍率时点击 **「调系数」** 发起严格 `>2/3` 投票。
+2. 英雄联盟（国服 WeGame / 外服 Riot 客户端）进大厅后自动同步名单（支持点击 `✏️` 自定义主播/好友昵称，4 人匹配路人可一键排除）；选择 **`2+2+1`** / **`2+2`**（支持场外把挂与几比几透明计算） / **`个人赛`**（结算直接按个人排行） / **`十人自定义`**，需要调整个人倍率时点击 **「调系数」** 发起严格 `>2/3` 投票。
 3. 对局结束瞬间自动抓取精准对英雄伤害并展示双层占比条与今晚总榜；如需和手机端牧场账本联动，点右上角 **「管理」** 填入云端 6 位房号即可自动推送（不绑定亦可 100% 离线单机使用）。
 
 ---
@@ -90,7 +90,7 @@
    - 支持「`0=10` 扑克口径」与「`0=0` 纯数字口径」、两两通比 `C(N,2)` / 庄闲制 / 最大通吃自由切换；附带 **伤害尾数炸金花**（末 3 位豹子/顺子/对子）与 **虚拟拼手气拆包模拟器**。
 4. **全套海克斯开黑玩法 & 跨局把挂**：
    - 主盘支持 **4 抓 1 拼手气**、**保三 / 2 抓 2**、**212 楼层分组（3F 单人双倍）**、**10 人自定义 5v5**、**战犯 / 卧底** 与 **仅副盘**；支持输局 ×2、五杀赏金、禁炸海克斯违约罚款、观战买马与「主盘作废 · 把挂照结」。
-   - **跨局把挂大比分**：自动记录宿敌 1v1 伤害/KDA/经济把挂大比分，独立入账不断档。
+   - **跨局把挂大比分 & 场外把挂**：支持 2+2 场外把挂位（不计主盘）、自定义伤害比与筹码赔率比（几比几透明公式预览）及跨局宿敌大比分。
 5. **中途下桌结清 & Bitmask DP 全局最少次转账**：
    - 有人中途先走？点击右侧 **「提前结清」** 自动结清离场并标记已下桌，余下车友继续开黑无缝衔接。
    - 局末采用 **精确状态压缩动态规划（Exact Bitmask DP）** 将多方应收应付化简为全局最少转账笔数，支持 **一键复制微信战报** 与 **生成高清结算战报图**。
@@ -100,9 +100,9 @@
 ### 二、极简三标签 Windows 桌面助手（`HexAramAssistant.exe`）
 
 1. **三标签极简布局，3 秒上手**：
-   - **`对局`**：实时同步本机大厅成员（LCU WebSocket `lol-lobby/v2/lobby`），一键切换 **`2+2+1`（A 组 2 人 / B 组 2 人 / C 组 ×2 单人双倍）**、**`个人赛`**、**`十人自定义（5v5 蓝红阵营）`** 并随机抽签锁定。
-   - **`结算`**：赛后瞬间自动抓取精准对英雄伤害，Hero 胜者横幅 + **同刻度双层横条**直观对比「原始伤害占比」vs「系数 / 单人双倍后最终计分占比」；自动识别 3 分钟提前重开（Remake），作废不计胜场且保留已通过个人系数。
-   - **`总榜`**：3 张顶部 KPI 卡片（今晚有效局数 / 胜场领跑 / 单局最高伤害）+ 召唤师排名表 + 历史回看 + 一键复制战报。
+   - **`对局`**：实时同步本机大厅成员（LCU WebSocket `lol-lobby/v2/lobby`），支持一键自定义主播/好友昵称（持久化且不被选人/局中英雄名顶替）与 4 人开黑一键排除路人；一键切换 **`2+2+1`（A 组 2 人 / B 组 2 人 / C 组 ×2 单人双倍）**、**`2+2`（A/B 组 2v2 + 场外把挂位）**、**`个人赛`（不分组）**、**`十人自定义（5v5 蓝红阵营）`**；下方内置 **独立把挂（1v1 单挑）**，不限分组自由指定对手并明晰写清 **几比几** 计算公式。
+   - **`结算`**：赛后瞬间自动抓取精准对英雄伤害，**个人赛直接按个人 `#1 ~ #N` 独立排行**（支持赛后一键「路人重算」），分组模式展示 Hero 胜者横幅 + **同刻度双层横条** + 场外把挂成员 + 每条独立把挂的 **几比几完整算式**；自动识别 3 分钟提前重开（Remake），作废不计胜场且保留已通过个人系数。
+   - **`总榜`**：3 张顶部 KPI 卡片（今晚有效局数 / 胜场领跑 / 单局最高伤害）+ 召唤师排名表 + **今晚独立把挂战绩（几比几累计）** + 历史回看 + 一键复制战报。
 2. **公平透明的个人系数投票（严格 `>2/3`）**：
    - `1.00×` ~ `5.00×` 整数百分位精确运算；非阻塞底部抽屉支持滑块、快捷预设与单人双倍综合倍率实时预览。
    - 门槛 `needed = floor(voters * 2 / 3) + 1`：房主自动赞成、非房主当事人自动回避、赞成上限不足 `>2/3` 时**提前自动否决**。
@@ -127,7 +127,8 @@
 # 5 人 2+2+1 完整示例（含 4 局历史与单人双倍反超结算）
 .\HexAramAssistant.exe --demo
 
-# 个人赛 / 十人自定义 5v5 示例
+# 2+2 + 场外独立把挂（几比几透明计算） / 4人个人赛(+1路人排除) / 十人自定义 5v5 示例
+.\HexAramAssistant.exe --demo-22
 .\HexAramAssistant.exe --demo-solo
 .\HexAramAssistant.exe --demo-10
 

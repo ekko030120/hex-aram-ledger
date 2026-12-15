@@ -949,6 +949,16 @@ export function App() {
             onOpenLiveSync={() => setLiveSyncOpen(true)}
             onQuickAddPlayer={handleQuickAddPlayer}
             onQuickFillFiveSeats={handleQuickFillFiveSeats}
+            onRenamePlayer={(playerId, newName) => {
+              const target = activeRoom.players.find((p) => p.id === playerId);
+              const clean = newName.trim();
+              if (!target || !clean) return;
+              store.upsertPlayer({ ...target, name: clean });
+              showToast(`已改名为「${clean}」`);
+            }}
+            onAddHook={store.addPersistentHook}
+            onUpdateHook={store.updatePersistentHook}
+            onDeleteHook={store.deletePersistentHook}
             pendingIngests={liveSync.pendingIngests}
             liveTelemetry={liveSync.isActiveRoomSynced ? liveSync.liveTelemetry : null}
             downloadArtifacts={liveSync.downloadArtifacts}

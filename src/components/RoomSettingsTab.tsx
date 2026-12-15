@@ -18,6 +18,10 @@ import {
   toCents,
 } from '../engine/currency';
 import { AVATAR_COLORS } from '../engine/demoData';
+import {
+  formatHookRatioLabel,
+  normalizeHookRatio,
+} from '../engine/roundEngine';
 import { computeRoomLedger } from '../engine/settlement';
 import {
   DEFAULT_UNIT_PRESETS,
@@ -178,6 +182,10 @@ export const RoomSettingsTab: React.FC<RoomSettingsTabProps> = ({
   }, [hookStakeInput]);
 
   const [hookMetric, setHookMetric] = useState<MetricType | 'inherit'>('inherit');
+  const [hookScoreRatioA, setHookScoreRatioA] = useState('1');
+  const [hookScoreRatioB, setHookScoreRatioB] = useState('1');
+  const [hookPayoutRatioA, setHookPayoutRatioA] = useState('1');
+  const [hookPayoutRatioB, setHookPayoutRatioB] = useState('1');
   const [hookNote, setHookNote] = useState('');
   const [hookBatchFeedback, setHookBatchFeedback] = useState<{
     roomId: string;
@@ -274,6 +282,10 @@ export const RoomSettingsTab: React.FC<RoomSettingsTabProps> = ({
     ) {
       return;
     }
+    const srA = normalizeHookRatio(Number(hookScoreRatioA));
+    const srB = normalizeHookRatio(Number(hookScoreRatioB));
+    const prA = normalizeHookRatio(Number(hookPayoutRatioA));
+    const prB = normalizeHookRatio(Number(hookPayoutRatioB));
     onAddHook({
       id: `hook_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
       playerAId: hookA,
@@ -283,6 +295,10 @@ export const RoomSettingsTab: React.FC<RoomSettingsTabProps> = ({
       active: true,
       createdAt: new Date().toISOString(),
       note: hookNote.trim() || undefined,
+      scoreRatioA: srA,
+      scoreRatioB: srB,
+      payoutRatioA: prA,
+      payoutRatioB: prB,
     });
     setHookNote('');
     setHookBatchFeedback(null);
@@ -309,6 +325,10 @@ export const RoomSettingsTab: React.FC<RoomSettingsTabProps> = ({
         stakeCents: hookStakeCents,
         metric: hookMetric,
         note: hookNote,
+        scoreRatioA: normalizeHookRatio(Number(hookScoreRatioA)),
+        scoreRatioB: normalizeHookRatio(Number(hookScoreRatioB)),
+        payoutRatioA: normalizeHookRatio(Number(hookPayoutRatioA)),
+        payoutRatioB: normalizeHookRatio(Number(hookPayoutRatioB)),
       });
 
     if (created.length === 0) {
@@ -905,6 +925,73 @@ export const RoomSettingsTab: React.FC<RoomSettingsTabProps> = ({
                   placeholder="备注(可选)…"
                   className="w-28 px-2 py-1.5 rounded-lg input-luxe"
                 />
+                <div className="w-full flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-1 border-t border-white/[0.06] text-[11px]">
+                  <span className="inline-flex items-center gap-1">
+                    <span className="text-zinc-400">伤害比(几比几):</span>
+                    <input
+                      type="number"
+                      min={0.1}
+                      max={10}
+                      step={0.1}
+                      aria-label="设置伤害比A"
+                      value={hookScoreRatioA}
+                      onChange={(e) => setHookScoreRatioA(e.target.value)}
+                      className="w-12 px-1 py-0.5 rounded input-luxe text-center text-[#f2dfb0] tabular-nums"
+                    />
+                    <span>:</span>
+                    <input
+                      type="number"
+                      min={0.1}
+                      max={10}
+                      step={0.1}
+                      aria-label="设置伤害比B"
+                      value={hookScoreRatioB}
+                      onChange={(e) => setHookScoreRatioB(e.target.value)}
+                      className="w-12 px-1 py-0.5 rounded input-luxe text-center text-[#f2dfb0] tabular-nums"
+                    />
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="text-zinc-400">筹码赔率(A押:B押):</span>
+                    <input
+                      type="number"
+                      min={0.1}
+                      max={10}
+                      step={0.1}
+                      aria-label="设置赔率比A"
+                      value={hookPayoutRatioA}
+                      onChange={(e) => setHookPayoutRatioA(e.target.value)}
+                      className="w-12 px-1 py-0.5 rounded input-luxe text-center text-emerald-300 tabular-nums"
+                    />
+                    <span>:</span>
+                    <input
+                      type="number"
+                      min={0.1}
+                      max={10}
+                      step={0.1}
+                      aria-label="设置赔率比B"
+                      value={hookPayoutRatioB}
+                      onChange={(e) => setHookPayoutRatioB(e.target.value)}
+                      className="w-12 px-1 py-0.5 rounded input-luxe text-center text-emerald-300 tabular-nums"
+                    />
+                  </span>
+                  {hookA && hookB && hookStakeCents >= 1 && (
+                    <span className="text-zinc-400">
+                      ({nameOf(hookA)}胜收{' '}
+                      {formatRanch(
+                        Math.round(hookStakeCents * normalizeHookRatio(Number(hookPayoutRatioB))),
+                        room.unitPreset,
+                        { withEmoji: false }
+                      )}{' '}
+                      / {nameOf(hookB)}胜收{' '}
+                      {formatRanch(
+                        Math.round(hookStakeCents * normalizeHookRatio(Number(hookPayoutRatioA))),
+                        room.unitPreset,
+                        { withEmoji: false }
+                      )}
+                      )
+                    </span>
+                  )}
+                </div>
                 <button
                   type="submit"
                   disabled={
@@ -972,10 +1059,22 @@ export const RoomSettingsTab: React.FC<RoomSettingsTabProps> = ({
                         }`}
                       >
                         <div className="space-y-1">
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <span className="font-semibold text-zinc-100">
                               {nameOf(h.playerAId)} vs {nameOf(h.playerBId)}
                             </span>
+                            {(normalizeHookRatio(h.scoreRatioA) !== 1 ||
+                              normalizeHookRatio(h.scoreRatioB) !== 1) && (
+                              <span className="px-1.5 py-0.2 rounded bg-[#d8b56c]/16 text-[#f2dfb0] text-[10px] font-semibold tabular-nums">
+                                伤害 {formatHookRatioLabel(h.scoreRatioA, h.scoreRatioB)}
+                              </span>
+                            )}
+                            {(normalizeHookRatio(h.payoutRatioA) !== 1 ||
+                              normalizeHookRatio(h.payoutRatioB) !== 1) && (
+                              <span className="px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-200 text-[10px] font-semibold tabular-nums">
+                                赔率 {formatHookRatioLabel(h.payoutRatioA, h.payoutRatioB)}
+                              </span>
+                            )}
                             <span className="text-zinc-400 tabular-nums">
                               比分 {hs ? `${hs.winsA}-${hs.winsB}` : '0-0'}
                             </span>

@@ -149,6 +149,10 @@ export interface BuildBatchHooksOptions {
   stakeCents: number;
   metric: MetricType | 'inherit';
   note?: string;
+  scoreRatioA?: number;
+  scoreRatioB?: number;
+  payoutRatioA?: number;
+  payoutRatioB?: number;
   now?: string;
   idPrefix?: string;
 }
@@ -205,6 +209,10 @@ export function buildBatchHooksForChallenger(
       active: true,
       createdAt: now,
       note: trimmedNote,
+      ...(options.scoreRatioA ? { scoreRatioA: options.scoreRatioA } : {}),
+      ...(options.scoreRatioB ? { scoreRatioB: options.scoreRatioB } : {}),
+      ...(options.payoutRatioA ? { payoutRatioA: options.payoutRatioA } : {}),
+      ...(options.payoutRatioB ? { payoutRatioB: options.payoutRatioB } : {}),
     });
   });
 

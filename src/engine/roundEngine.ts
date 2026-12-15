@@ -64,6 +64,23 @@ export function emitPoolTransfers(
   return transfers;
 }
 
+export function normalizeHookRatio(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    return 1;
+  }
+  return Math.max(0.1, Math.min(10, Math.round(value * 100) / 100));
+}
+
+export function formatHookRatioNum(value: number): string {
+  const r = normalizeHookRatio(value);
+  if (Math.abs(r - Math.round(r)) < 1e-9) return String(Math.round(r));
+  return r.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
+}
+
+export function formatHookRatioLabel(a: number | undefined, b: number | undefined): string {
+  return `${formatHookRatioNum(normalizeHookRatio(a))} : ${formatHookRatioNum(normalizeHookRatio(b))}`;
+}
+
 function settle212Subset(
   subsetStats: RoundPlayerStats[],
   scoreMap: Map<string, number>,
@@ -81,18 +98,20 @@ function settle212Subset(
   }>;
   tiedVoided: boolean;
 } {
-  if (subsetStats.length < 2) {
+  // Exclude 'OUT' (场外把挂位) players from 2+2 / 2+1+2 main pot grouping so they stay purely in side hooks
+  const activeSubset = subsetStats.filter((s) => s.team212 !== 'OUT');
+  if (activeSubset.length < 2) {
     return { transfers: [], summary: [], tiedVoided: false };
   }
 
   // Assign default teams if unset: 5p -> A,A,B,C,C (1+2F, 3F, 4+5F); 4p -> A,A,B,B; 3p -> A,B,C
   const teamBuckets = new Map<Team212Id, RoundPlayerStats[]>();
-  subsetStats.forEach((s, idx) => {
+  activeSubset.forEach((s, idx) => {
     let team: Team212Id | undefined = s.team212;
     if (!team) {
-      if (subsetStats.length === 5) {
+      if (activeSubset.length === 5) {
         team = idx < 2 ? 'A' : idx === 2 ? 'B' : 'C';
-      } else if (subsetStats.length === 4) {
+      } else if (activeSubset.length === 4) {
         team = idx < 2 ? 'A' : 'B';
       } else {
         team = idx === 0 ? 'A' : idx === 1 ? 'B' : 'C';
@@ -943,37 +962,79 @@ export function calculateRoundSettlement(
 
     const scoreA = hookScoreMap.get(hook.playerAId) ?? 0;
     const scoreB = hookScoreMap.get(hook.playerBId) ?? 0;
+    const scoreRatioA = normalizeHookRatio(hook.scoreRatioA);
+    const scoreRatioB = normalizeHookRatio(hook.scoreRatioB);
+    const payoutRatioA = normalizeHookRatio(hook.payoutRatioA);
+    const payoutRatioB = normalizeHookRatio(hook.payoutRatioB);
+
+    const exactWeightedA = scoreA * scoreRatioA;
+    const exactWeightedB = scoreB * scoreRatioB;
+    const weightedScoreA = Math.round(exactWeightedA * 100) / 100;
+    const weightedScoreB = Math.round(exactWeightedB * 100) / 100;
 
     let winnerId: string | 'draw' = 'draw';
     if (entry && entry.overrideWinner !== 'auto') {
       winnerId = entry.overrideWinner;
     } else {
-      const cmp = compareMetricScore(scoreA, scoreB, hookDirection);
+      const cmp = compareMetricScore(exactWeightedA, exactWeightedB, hookDirection);
       if (cmp > 0) winnerId = hook.playerAId;
       else if (cmp < 0) winnerId = hook.playerBId;
     }
 
-    const stake = Math.max(0, Math.round(hook.stakeCents));
+    const baseStake = Math.max(0, Math.round(hook.stakeCents));
+    // Payout ratio A : B means A puts up payoutRatioA shares vs B puts up payoutRatioB shares:
+    // If A wins, B pays A round(baseStake * payoutRatioB); if B wins, A pays B round(baseStake * payoutRatioA).
+    const payoutCents =
+      winnerId === hook.playerAId
+        ? Math.round(baseStake * payoutRatioB)
+        : winnerId === hook.playerBId
+        ? Math.round(baseStake * payoutRatioA)
+        : 0;
+
+    const hasScoreRatio = scoreRatioA !== 1 || scoreRatioB !== 1;
+    const hasPayoutRatio = payoutRatioA !== 1 || payoutRatioB !== 1;
+    const noteParts: string[] = [];
+    if (hasScoreRatio) {
+      noteParts.push(
+        `伤害比 ${formatHookRatioLabel(scoreRatioA, scoreRatioB)} (${Math.round(scoreA)}×${formatHookRatioNum(scoreRatioA)}=${Math.round(weightedScoreA)} vs ${Math.round(scoreB)}×${formatHookRatioNum(scoreRatioB)}=${Math.round(weightedScoreB)})`
+      );
+    }
+    if (hasPayoutRatio) {
+      noteParts.push(`赔率 ${formatHookRatioLabel(payoutRatioA, payoutRatioB)}`);
+    }
+    const formulaNote = noteParts.length > 0 ? noteParts.join(' · ') : undefined;
+
     persistentHookResults.push({
       hookId: hook.id,
       playerAId: hook.playerAId,
       playerBId: hook.playerBId,
       winnerId,
-      stakeCents: stake,
+      stakeCents: baseStake,
       scoreA,
       scoreB,
-      settled: winnerId !== 'draw' && stake > 0,
+      settled: winnerId !== 'draw' && payoutCents > 0,
+      scoreRatioA,
+      scoreRatioB,
+      weightedScoreA,
+      weightedScoreB,
+      payoutRatioA,
+      payoutRatioB,
+      payoutCents,
+      formulaNote,
     });
 
-    if (winnerId !== 'draw' && stake > 0) {
+    if (winnerId !== 'draw' && payoutCents > 0) {
       const loserId =
         winnerId === hook.playerAId ? hook.playerBId : hook.playerAId;
+      const ratioTag = hasScoreRatio || hasPayoutRatio
+        ? `[${hasScoreRatio ? `伤害${formatHookRatioLabel(scoreRatioA, scoreRatioB)}` : ''}${hasScoreRatio && hasPayoutRatio ? '/' : ''}${hasPayoutRatio ? `赔率${formatHookRatioLabel(payoutRatioA, payoutRatioB)}` : ''}]`
+        : '';
       transfers.push({
         fromPlayerId: loserId,
         toPlayerId: winnerId,
-        amountCents: stake,
+        amountCents: payoutCents,
         category: 'persistent_hook',
-        note: `把挂对赌${hook.note ? `(${hook.note})` : ''}`,
+        note: `把挂对赌${ratioTag}${hook.note ? `(${hook.note})` : ''}`,
       });
     }
   }
@@ -982,9 +1043,17 @@ export function calculateRoundSettlement(
   // 3. AD-HOC HOOKS (临挂 / 单挂 / 1v4 / Solo)
   // =========================================================
   for (const adhoc of input.adhocHooks) {
-    const stake = Math.max(0, Math.round(adhoc.stakePerOpponentCents));
-    if (stake <= 0 || !adhoc.challengerId) continue;
+    const baseStake = Math.max(0, Math.round(adhoc.stakePerOpponentCents));
+    if (baseStake <= 0 || !adhoc.challengerId) continue;
     const challengerScore = scoreMap.get(adhoc.challengerId) ?? 0;
+    const srA = normalizeHookRatio(adhoc.scoreRatioA);
+    const srB = normalizeHookRatio(adhoc.scoreRatioB);
+    const prA = normalizeHookRatio(adhoc.payoutRatioA);
+    const prB = normalizeHookRatio(adhoc.payoutRatioB);
+    const ratioNote =
+      srA !== 1 || srB !== 1 || prA !== 1 || prB !== 1
+        ? ` ${srA !== 1 || srB !== 1 ? `伤害${formatHookRatioLabel(srA, srB)}` : ''}${prA !== 1 || prB !== 1 ? ` 赔率${formatHookRatioLabel(prA, prB)}` : ''}`.trim()
+        : '';
 
     for (const oppId of adhoc.opponentIds) {
       if (!oppId || oppId === adhoc.challengerId) continue;
@@ -996,8 +1065,8 @@ export function calculateRoundSettlement(
       } else if (adhoc.resolution === 'metric') {
         const oppScore = scoreMap.get(oppId) ?? 0;
         const cmp = compareMetricScore(
-          challengerScore,
-          oppScore,
+          challengerScore * srA,
+          oppScore * srB,
           rules.metric.rankDirection
         );
         if (cmp > 0) outcome = 'challenger_win';
@@ -1005,21 +1074,27 @@ export function calculateRoundSettlement(
       }
 
       if (outcome === 'challenger_win') {
-        transfers.push({
-          fromPlayerId: oppId,
-          toPlayerId: adhoc.challengerId,
-          amountCents: stake,
-          category: 'adhoc_hook',
-          note: `临挂(${adhoc.label || '单局加注'})`,
-        });
+        const payout = Math.round(baseStake * prB);
+        if (payout > 0) {
+          transfers.push({
+            fromPlayerId: oppId,
+            toPlayerId: adhoc.challengerId,
+            amountCents: payout,
+            category: 'adhoc_hook',
+            note: `临挂(${adhoc.label || '单局加注'}${ratioNote ? ` · ${ratioNote}` : ''})`,
+          });
+        }
       } else if (outcome === 'challenger_lose') {
-        transfers.push({
-          fromPlayerId: adhoc.challengerId,
-          toPlayerId: oppId,
-          amountCents: stake,
-          category: 'adhoc_hook',
-          note: `临挂(${adhoc.label || '单局加注'})`,
-        });
+        const payout = Math.round(baseStake * prA);
+        if (payout > 0) {
+          transfers.push({
+            fromPlayerId: adhoc.challengerId,
+            toPlayerId: oppId,
+            amountCents: payout,
+            category: 'adhoc_hook',
+            note: `临挂(${adhoc.label || '单局加注'}${ratioNote ? ` · ${ratioNote}` : ''})`,
+          });
+        }
       }
     }
   }

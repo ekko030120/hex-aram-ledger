@@ -244,3 +244,26 @@ func TestBuildTelemetryKiwiJadeAndEventActorHumanization(t *testing.T) {
 		t.Fatalf("expected FirstBlood/Ace entity actors humanized, got %+v", tel.RecentEvents)
 	}
 }
+
+func TestDisplayPlayerNameNeverSubstitutesChampionName(t *testing.T) {
+	// Streamer privacy mode: all name fields empty, ChampionName="卡莎".
+	// displayPlayerName must return "" (NOT "卡莎"), and BuildTelemetry should backfill from FloorSnapshot when available.
+	p := LivePlayer{ChampionName: "卡莎", RiotIDTagLine: "1234", Team: "ORDER"}
+	if got := displayPlayerName(p); got != "" {
+		t.Fatalf("displayPlayerName must never fall back to ChampionName or bare #tagLine, got %q", got)
+	}
+	var cs map[string]any
+	_ = json.Unmarshal([]byte(`{"myTeam":[{"cellId":1,"gameName":"主播阿乐","championId":145}]}`), &cs)
+	lookup := lcu.NewChampionLookup()
+	floors := lcu.ExtractChampSelectFloors(cs, lookup)
+	data := &AllGameData{
+		GameData: LiveGameData{GameMode: "KIWI", GameTime: 120, MapNumber: 12},
+		AllPlayers: []LivePlayer{
+			{ChampionName: "卡莎", Team: "ORDER", Level: 6},
+		},
+	}
+	tel := BuildTelemetry(data, floors, false, "")
+	if len(tel.Players) != 1 || tel.Players[0].SummonerName == "卡莎" {
+		t.Fatalf("telemetry player name must never become champion name 卡莎, got %+v", tel.Players)
+	}
+}

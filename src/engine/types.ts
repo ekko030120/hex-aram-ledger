@@ -183,7 +183,7 @@ export type Custom10pVariant =
   | 'escort_prince'
   | 'dual_212';
 
-export type Team212Id = 'A' | 'B' | 'C';
+export type Team212Id = 'A' | 'B' | 'C' | 'OUT';
 export type Team10pSide = 'blue' | 'red';
 
 export interface WinLossRule {
@@ -315,6 +315,12 @@ export interface PersistentHook {
   active: boolean;
   createdAt: string;
   note?: string;
+  /** Optional damage/score comparison ratio A : B (default 1 : 1, e.g. 1 : 1.5 => A*1 vs B*1.5) */
+  scoreRatioA?: number;
+  scoreRatioB?: number;
+  /** Optional payout stake ratio A : B (default 1 : 1, e.g. 2 : 1 => A risks 2x, B risks 1x; A win gets 1x, B win gets 2x) */
+  payoutRatioA?: number;
+  payoutRatioB?: number;
 }
 
 // --- Round-level Hook Overrides & AdHoc Hooks ---
@@ -332,6 +338,12 @@ export interface AdHocHook {
   opponentIds: string[]; // 1 opponent for 1v1, or 4 opponents for 1v4
   stakePerOpponentCents: number;
   resolution: 'metric' | 'manual_challenger_win' | 'manual_challenger_lose' | 'draw';
+  /** Optional score comparison ratio challenger : opponent (default 1 : 1) */
+  scoreRatioA?: number;
+  scoreRatioB?: number;
+  /** Optional payout ratio challenger : opponent (default 1 : 1; challenger wins gets stake*B, loses pays stake*A) */
+  payoutRatioA?: number;
+  payoutRatioB?: number;
 }
 
 export interface SideBet {
@@ -496,6 +508,14 @@ export interface PersistentHookResult {
   scoreA: number;
   scoreB: number;
   settled: boolean;
+  scoreRatioA?: number;
+  scoreRatioB?: number;
+  weightedScoreA?: number;
+  weightedScoreB?: number;
+  payoutRatioA?: number;
+  payoutRatioB?: number;
+  payoutCents?: number;
+  formulaNote?: string;
 }
 
 export interface RoundBreakdownByPlayer {

@@ -78,8 +78,16 @@ export function generateWeChatReport(
         displayMode,
         { showSign: true, withEmoji: false }
       );
+      const ratioParts: string[] = [];
+      if ((hs.hook.scoreRatioA ?? 1) !== 1 || (hs.hook.scoreRatioB ?? 1) !== 1) {
+        ratioParts.push(`伤害${hs.hook.scoreRatioA ?? 1}:${hs.hook.scoreRatioB ?? 1}`);
+      }
+      if ((hs.hook.payoutRatioA ?? 1) !== 1 || (hs.hook.payoutRatioB ?? 1) !== 1) {
+        ratioParts.push(`赔率${hs.hook.payoutRatioA ?? 1}:${hs.hook.payoutRatioB ?? 1}`);
+      }
+      const ratioTag = ratioParts.length > 0 ? `[${ratioParts.join('/')}]` : '';
       lines.push(
-        `• ${nA} vs ${nB}：${hs.winsA}-${hs.winsB}${
+        `• ${nA} vs ${nB}${ratioTag}：${hs.winsA}-${hs.winsB}${
           hs.draws > 0 ? `(${hs.draws}平)` : ''
         }（${nA}净${netStr}）`
       );

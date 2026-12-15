@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -157,5 +158,82 @@ func TestIsMatchingAssistantPingRequiresStrictIdentity(t *testing.T) {
 	}
 	if isMatchingAssistantPing(http.StatusOK, true, "OtherApp", "2.0.0") {
 		t.Fatal("other app identity must NOT match handoff")
+	}
+}
+
+func TestDamagePlayerAndSideHookHTTPAPIs(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	eng := engine.New(engine.Options{ConfigDir: t.TempDir()})
+	h := buildHandler(ctx, eng, 24680, cancel)
+
+	post := func(path, body string) (*httptest.ResponseRecorder, damage.StateSnapshot) {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+		req.Host = "127.0.0.1:24680"
+		req.Header.Set("Origin", "http://127.0.0.1:24680")
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		var snap damage.StateSnapshot
+		_ = json.Unmarshal(rec.Body.Bytes(), &snap)
+		return rec, snap
+	}
+
+	// 1. Rename slot_1 -> 主播测试
+	rec, snap := post("/api/damage/player/rename", `{"playerId":"slot_1","name":"主播测试"}`)
+	if rec.Code != http.StatusOK || snap.Players[0].Name != "主播测试" {
+		t.Fatalf("rename failed: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 2. Switch to 2+2 mode -> A(2), B(2), OUT(1)
+	rec, snap = post("/api/damage/mode", `{"mode":"2+2"}`)
+	if rec.Code != http.StatusOK || snap.Mode != damage.Mode22 || len(snap.Groups) != 3 || !snap.Groups[2].OutsideMain {
+		t.Fatalf("2+2 mode failed: code=%d snap=%+v", rec.Code, snap.Groups)
+	}
+
+	// 3. Add side hook between slot_5 (OUT) and slot_1 (A) with ratio 1 : 1.5
+	rec, snap = post("/api/damage/hook/add", `{"playerAId":"slot_5","playerBId":"slot_1","ratioA":100,"ratioB":150,"usePersonalFactor":false,"note":"外场单挑"}`)
+	if rec.Code != http.StatusOK || len(snap.Hooks) != 1 || snap.Hooks[0].RatioB != 150 {
+		t.Fatalf("hook add failed: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	hookID := snap.Hooks[0].ID
+
+	// 4. Settle manual round and verify 2+2 + hook result
+	rec, snap = post("/api/damage/settle", `{"players":[{"playerId":"slot_1","rawDamage":40000},{"playerId":"slot_2","rawDamage":35000},{"playerId":"slot_3","rawDamage":36000},{"playerId":"slot_4","rawDamage":37000},{"playerId":"slot_5","rawDamage":62000}]}`)
+	if rec.Code != http.StatusOK || snap.ActiveRound == nil || len(snap.ActiveRound.HookResults) != 1 || snap.ActiveRound.HookResults[0].WinnerID != "slot_5" {
+		t.Fatalf("settle with hook failed: code=%d activeRound=%+v", rec.Code, snap.ActiveRound)
+	}
+
+	// 5. Update & delete hook
+	rec, snap = post("/api/damage/hook/update", fmt.Sprintf(`{"hookId":%q,"ratioA":100,"ratioB":200}`, hookID))
+	if rec.Code != http.StatusOK || snap.Hooks[0].RatioB != 200 {
+		t.Fatalf("hook update failed: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	rec, snap = post("/api/damage/hook/delete", fmt.Sprintf(`{"hookId":%q}`, hookID))
+	if rec.Code != http.StatusOK || len(snap.Hooks) != 0 {
+		t.Fatalf("hook delete failed: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 6. Switch to solo, settle 5p, then exclude slot_5 with recomputeRoundId
+	_, _ = post("/api/damage/mode", `{"mode":"solo"}`)
+	rec, snap = post("/api/damage/settle", `{"players":[{"playerId":"slot_1","rawDamage":50000},{"playerId":"slot_2","rawDamage":45000},{"playerId":"slot_3","rawDamage":42000},{"playerId":"slot_4","rawDamage":41000},{"playerId":"slot_5","rawDamage":95000}]}`)
+	if rec.Code != http.StatusOK || len(snap.ActiveRound.SoloRanking) != 5 {
+		t.Fatalf("solo settle failed: code=%d", rec.Code)
+	}
+	roundID := snap.ActiveRound.ID
+	rec, snap = post("/api/damage/player/exclude", fmt.Sprintf(`{"playerId":"slot_5","excluded":true,"recomputeRoundId":%q}`, roundID))
+	if rec.Code != http.StatusOK || len(snap.ActiveRound.SoloRanking) != 4 || snap.ActiveRound.SoloRanking[0].Player.Name != "主播测试" {
+		t.Fatalf("exclude+recompute failed: code=%d solo=%+v", rec.Code, snap.ActiveRound.SoloRanking)
+	}
+
+	// 7. Add and remove a custom player
+	rec, snap = post("/api/damage/player/add", `{"name":"临时观众"}`)
+	if rec.Code != http.StatusOK || len(snap.Players) != 6 {
+		t.Fatalf("add player failed: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	addedID := snap.Players[5].ID
+	rec, snap = post("/api/damage/player/remove", fmt.Sprintf(`{"playerId":%q}`, addedID))
+	if rec.Code != http.StatusOK || len(snap.Players) != 5 {
+		t.Fatalf("remove player failed: code=%d body=%s", rec.Code, rec.Body.String())
 	}
 }

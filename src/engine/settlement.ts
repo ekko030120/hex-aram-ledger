@@ -196,12 +196,13 @@ export function computeRoomLedger(room: Room): RoomLedgerSummary {
         hookStatsMap.set(hr.hookId, hs);
       }
       hs.roundsSettled++;
+      const actualPayout = hr.payoutCents ?? hr.stakeCents;
       if (hr.winnerId === hr.playerAId) {
         hs.winsA++;
-        hs.netAtoBCents += hr.stakeCents;
+        hs.netAtoBCents += actualPayout;
       } else if (hr.winnerId === hr.playerBId) {
         hs.winsB++;
-        hs.netAtoBCents -= hr.stakeCents;
+        hs.netAtoBCents -= actualPayout;
       } else {
         hs.draws++;
       }

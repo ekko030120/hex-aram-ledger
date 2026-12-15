@@ -601,5 +601,24 @@ describe('New features UI render checks (House Rules, Live Sync + QR, OCR & LCU 
     expect(liveTelemetryHtml).toContain('五杀×1');
     expect(liveTelemetryHtml).toContain('局末自动读取精准伤害');
     expect(liveTelemetryHtml).not.toContain('NaN');
+
+    // Verify inline rename button, remove-stranger button, and 2+2 OUT seat rendering cleanly
+    const mode212Room = createDemoRoom();
+    mode212Room.defaultRules.main.mode = 'mode_212';
+    const html212 = renderToStaticMarkup(
+      <RecordRoundTab
+        room={mode212Room}
+        displayMode="both"
+        editingRound={null}
+        onCancelEdit={() => {}}
+        onSaveRound={() => {}}
+        onRenamePlayer={() => {}}
+        onAddHook={() => {}}
+      />
+    );
+    expect(html212).toContain('自定义主播/好友昵称');
+    expect(html212).toContain('移出本局');
+    expect(html212).toContain('场外把挂位：不计 2+2 主盘');
+    expect(html212).not.toContain('NaN');
   });
 });

@@ -4,7 +4,7 @@
 
 ## 一、推荐标题（3 选 1）
 
-1. **【开源神器】海克斯大乱斗牧场账本+桌面抓伤害助手！鸡羊牛结算/21111神龙炸弹算牛牛/最少次转账，7.8MB免安装**
+1. **【开源神器】海克斯大乱斗牧场账本+桌面抓伤害助手！鸡羊牛结算/21111神龙炸弹算牛牛/最少次转账，8.0MB免安装**
 2. **还在手算鸡羊牛和伤害牛牛？我开源了一套海克斯大乱斗开黑神器：自动抓伤害、把挂大比分、Bitmask DP最少转账！**
 3. **极地/海克斯大乱斗五黑必备！桌面三标签自动抓伤害+网页牧场账本，支持WeGame免管理员、2+2+1单人双倍、置顶HUD！**
 
@@ -14,14 +14,14 @@
 
 和朋友五黑打英雄联盟【极地大乱斗 / 海克斯大乱斗】牧场局，以前每打完一把都要手动分组、算鸡羊牛、手搓 5 位数伤害算牛牛、记跨局把挂、散场还要互转十几笔……干脆写了一套**开源免费、开箱即用**的双端一体化神器！
 
-### 在线入口与一键下载（Windows 10/11 64 位 · 单文件免安装 · 7.81 MB）
+### 在线入口与一键下载（Windows 10/11 64 位 · 单文件免安装 · 8.02 MB）
 - **在线牧场账本（公网多桌扫码联机）**：https://hd.thewzy.com
 - **Windows 桌面助手官网直连（推荐）**：https://hd.thewzy.com/downloads/HexAramAssistant.exe
 - **SHA-256 校验文件**：https://hd.thewzy.com/downloads/HexAramAssistant.exe.sha256
 - **GitHub 开源仓库**：https://github.com/ekko030120/hex-aram-ledger
 - **GitHub 加速镜像 1（ghfast）**：https://ghfast.top/https://github.com/ekko030120/hex-aram-ledger/releases/download/v2.0.0/HexAramAssistant.exe
 - **GitHub 加速镜像 2（gh-proxy）**：https://gh-proxy.com/https://github.com/ekko030120/hex-aram-ledger/releases/download/v2.0.0/HexAramAssistant.exe
-- **v2.0.0 SHA-256**：`fd1cfcca2b782026d785fe09814a2a1d08f4ae013ef1ed3d8f21eb40ca4ed5a4`
+- **v2.0.0 SHA-256**：`ab8a1df19feee6ec43debbebac9aabb7c24330898de8016f2755cf4e9f5ec194`
 
 ### 核心亮点
 
@@ -32,8 +32,8 @@
 - **中途下桌结清 & Bitmask DP 全局最少次转账**：有人提前撤退一键结清离场，局末采用精确状态压缩动态规划算出全局最少转账笔数，支持一键复制微信战报 & 生成高清战报图
 - **公网多桌联机**：建桌生成 6 位房号与二维码，手机 / 异地队友扫码免安装实时 SSE 同步
 
-#### 2. Windows 极简三标签桌面助手（`HexAramAssistant.exe` · ~7.8 MB）
-- **三标签极简布局（对局 / 结算 / 总榜）**：打开 3 秒看懂，大厅自动同步，支持 **2+2+1（C 组单人双倍）** / **个人赛** / **十人自定义 5v5** 一键抽签锁定
+#### 2. Windows 极简三标签桌面助手（`HexAramAssistant.exe` · ~8.0 MB）
+- **三标签极简布局（对局 / 结算 / 总榜）**：打开 3 秒看懂，大厅自动同步，支持自定义主播/好友昵称、4 人个人赛一键排除路人直接按个人排行，以及 **2+2+1（C 组单人双倍）** / **2+2 场外独立把挂（几比几透明计算）** / **十人自定义 5v5**
 - **公平透明系数投票**：`1.00× ~ 5.00×` 整数百分位精确运算，底部无遮挡抽屉发起投票，严格 `>2/3` 赞成生效，当事非房主自动回避，赞成上限不足提前否决
 - **赛后秒抓精准伤害**：**同刻度双层横条**直观对比「原始伤害占比」vs「系数 / 单人双倍后最终计分」，自动识别 3 分钟重开（Remake）作废并保留个人系数
 - **暗/浅双主题 + 客户端原画背景**：暖炭灰暗色 ↔ 暖羊皮纸浅色一键切换，三档客户端个人原画背景
@@ -52,7 +52,7 @@
 - `00:33` 海克斯牧场账本：鸡/羊/牛/馒头双显 + 跨局把挂 + 中途下桌 + Bitmask DP 全局最少次转账
 - `00:42` 5 位数伤害算牛牛：`C(n,5)` 最优枚举 + `21111` 神龙炸弹 (15×) + 尾数炸金花
 - `00:47` 进阶能力：原生置顶 HUD / 三禁海克斯 / WeGame 免管理员直连 / 扫码多桌联机
-- `00:54` 7.8 MB 单文件免安装 · 开源免费下载指南
+- `00:54` 8.0 MB 单文件免安装 · 开源免费下载指南
 
 觉得好用的话，欢迎 **点赞 + 投币 + 收藏 + GitHub 点个 Star** 支持一下！评论区告诉我你们车队最爱玩的牧场规则，下个版本继续安排！
 
@@ -62,7 +62,7 @@
 
 > 置顶指路 👇
 > 🌐 在线牧场账本（鸡羊牛 / 伤害算牛牛 / 把挂 / 最少转账）：https://hd.thewzy.com
-> 💻 Windows 免安装助手直连下载（7.8 MB）：https://hd.thewzy.com/downloads/HexAramAssistant.exe
+> 💻 Windows 免安装助手直连下载（8.0 MB）：https://hd.thewzy.com/downloads/HexAramAssistant.exe
 > 🚀 GitHub 加速镜像 1：https://ghfast.top/https://github.com/ekko030120/hex-aram-ledger/releases/download/v2.0.0/HexAramAssistant.exe
 > 🚀 GitHub 加速镜像 2：https://gh-proxy.com/https://github.com/ekko030120/hex-aram-ledger/releases/download/v2.0.0/HexAramAssistant.exe
 > ⭐ GitHub 源码仓库（MIT 开源）：https://github.com/ekko030120/hex-aram-ledger

@@ -348,6 +348,159 @@ func buildHandler(ctx context.Context, eng *engine.Engine, actualPort int, cance
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 			return
 		}
+		eng.RefreshHUD()
+		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
+	})
+	mux.HandleFunc("/api/damage/player/rename", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		var body struct {
+			PlayerID string `json:"playerId"`
+			Name     string `json:"name"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无效的请求体"})
+			return
+		}
+		if err := eng.Damage().RenamePlayer(body.PlayerID, body.Name); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		eng.RefreshHUD()
+		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
+	})
+	mux.HandleFunc("/api/damage/player/exclude", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		var body struct {
+			PlayerID         string `json:"playerId"`
+			Excluded         bool   `json:"excluded"`
+			RecomputeRoundID string `json:"recomputeRoundId"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无效的请求体"})
+			return
+		}
+		if body.Excluded && strings.TrimSpace(body.RecomputeRoundID) != "" {
+			if _, err := eng.Damage().ExcludePlayerFromRound(body.RecomputeRoundID, body.PlayerID); err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+				return
+			}
+		} else {
+			if err := eng.Damage().SetPlayerExcluded(body.PlayerID, body.Excluded); err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+				return
+			}
+		}
+		eng.RefreshHUD()
+		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
+	})
+	mux.HandleFunc("/api/damage/player/add", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		var body struct {
+			Name string `json:"name"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无效的请求体"})
+			return
+		}
+		if _, err := eng.Damage().AddPlayer(body.Name); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		eng.RefreshHUD()
+		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
+	})
+	mux.HandleFunc("/api/damage/player/remove", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		var body struct {
+			PlayerID string `json:"playerId"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无效的请求体"})
+			return
+		}
+		if err := eng.Damage().RemovePlayer(body.PlayerID); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		eng.RefreshHUD()
+		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
+	})
+	mux.HandleFunc("/api/damage/hook/add", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		var body struct {
+			PlayerAID         string `json:"playerAId"`
+			PlayerBID         string `json:"playerBId"`
+			RatioA            int    `json:"ratioA"`
+			RatioB            int    `json:"ratioB"`
+			UsePersonalFactor bool   `json:"usePersonalFactor"`
+			Note              string `json:"note"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无效的请求体"})
+			return
+		}
+		if _, err := eng.Damage().AddHook(body.PlayerAID, body.PlayerBID, body.RatioA, body.RatioB, body.UsePersonalFactor, body.Note); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
+	})
+	mux.HandleFunc("/api/damage/hook/update", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		var body struct {
+			HookID            string  `json:"hookId"`
+			PlayerAID         string  `json:"playerAId"`
+			PlayerBID         string  `json:"playerBId"`
+			RatioA            int     `json:"ratioA"`
+			RatioB            int     `json:"ratioB"`
+			UsePersonalFactor *bool   `json:"usePersonalFactor"`
+			Active            *bool   `json:"active"`
+			Note              *string `json:"note"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无效的请求体"})
+			return
+		}
+		if _, err := eng.Damage().UpdateHook(body.HookID, body.PlayerAID, body.PlayerBID, body.RatioA, body.RatioB, body.UsePersonalFactor, body.Active, body.Note); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
+	})
+	mux.HandleFunc("/api/damage/hook/delete", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		var body struct {
+			HookID string `json:"hookId"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无效的请求体"})
+			return
+		}
+		if err := eng.Damage().DeleteHook(body.HookID); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
 		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
 	})
 	mux.HandleFunc("/api/damage/vote/start", func(w http.ResponseWriter, r *http.Request) {
@@ -691,7 +844,8 @@ func main() {
 		flagRoom         = flag.String("room", "", "Cloud room code")
 		flagPin          = flag.String("pin", "", "Optional room PIN")
 		flagDemo         = flag.Bool("demo", false, "Launch with built-in 5-player 2+2+1 showcase data")
-		flagDemoSolo     = flag.Bool("demo-solo", false, "Launch with built-in 5-player solo mode showcase data")
+		flagDemo22       = flag.Bool("demo-22", false, "Launch with built-in 2+2 + independent side-hook showcase data")
+		flagDemoSolo     = flag.Bool("demo-solo", false, "Launch with built-in 4-player solo (+1 excluded stranger) showcase data")
 		flagDemo10       = flag.Bool("demo-10", false, "Launch with built-in 10-player custom match showcase data")
 		flagVoteDemo     = flag.Bool("vote-demo", false, "Pre-open an active >2/3 multiplier vote in the bottom drawer")
 		flagLight        = flag.Bool("light", false, "Start UI in warm parchment Light theme")
@@ -779,7 +933,7 @@ func main() {
 	}
 
 	querySuffix := buildUIQuery(*flagLight, *flagTab, *flagBackdropMode)
-	isDemoLaunch := *flagDemo || *flagDemoSolo || *flagDemo10
+	isDemoLaunch := *flagDemo || *flagDemo22 || *flagDemoSolo || *flagDemo10
 
 	// Single-instance handoff when user clicks hexaram:// link or reopens app normally
 	if !*flagHeadless && !*flagRelaunch && !isDemoLaunch && tryHandoffToRunningInstance(rawURI, initServer, initRoom, initPin, *flagHUD, querySuffix) {
@@ -810,6 +964,8 @@ func main() {
 
 	if *flagDemo10 {
 		_ = eng.Damage().LoadDemoPreset("10p")
+	} else if *flagDemo22 {
+		_ = eng.Damage().LoadDemoPreset("2+2")
 	} else if *flagDemoSolo {
 		_ = eng.Damage().LoadDemoPreset("solo")
 	} else if *flagDemo {

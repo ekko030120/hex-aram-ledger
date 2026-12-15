@@ -343,6 +343,38 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                       </div>
                     )}
 
+                    {r.result.persistentHookResults.length > 0 && (
+                      <div className="p-2 rounded-lg bg-[#d8b56c]/10 border border-[#d8b56c]/25 space-y-1">
+                        <div className="font-semibold text-[#f2dfb0]">本局把挂明细</div>
+                        {r.result.persistentHookResults.map((hr) => (
+                          <div
+                            key={hr.hookId}
+                            className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-200"
+                          >
+                            <span>
+                              {nameOf(hr.playerAId)} vs {nameOf(hr.playerBId)} ·{' '}
+                              <strong className="text-emerald-300">
+                                {hr.winnerId === 'draw' ? '平局' : `${nameOf(hr.winnerId)} 胜`}
+                              </strong>
+                              {hr.formulaNote && (
+                                <span className="text-zinc-400 ml-1.5">({hr.formulaNote})</span>
+                              )}
+                            </span>
+                            {hr.settled && (
+                              <span className="text-[#f2dfb0] tabular-nums">
+                                {formatAmount(
+                                  hr.payoutCents ?? hr.stakeCents,
+                                  room.unitPreset,
+                                  displayMode,
+                                  { showSign: false, withEmoji: false }
+                                )}
+                              </span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
                     <div className="overflow-x-auto">
                       <table className="w-full text-left border-collapse">
                         <thead>
