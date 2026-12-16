@@ -314,7 +314,7 @@ export function calculateRoundSettlement(
   if (input.voidScope === 'main_only') {
     mainAppliedMultiplier = 0;
     mainAppliedReasons.push(
-      `主盘作废(${input.voidReason || '仅保留把挂与副盘'})`
+      `主局作废(${input.voidReason || '仅保留把挂与附加玩法'})`
     );
   } else if (rules.main.mode !== 'none' && stats.length >= 2) {
     // 1a. Compute main pot multipliers
@@ -324,7 +324,7 @@ export function calculateRoundSettlement(
         mainAppliedReasons.push(`输局倍率×${rules.winLoss.lossMultiplier}`);
       }
       if (rules.winLoss.lossExtraGrab && rules.main.mode === 'grab_1') {
-        mainAppliedReasons.push('输局加抓1人(后2发包)');
+        mainAppliedReasons.push('输局加抓1人(后2让分)');
       }
     }
 
@@ -334,7 +334,7 @@ export function calculateRoundSettlement(
     );
     if (rules.pentakill.doubleMainStake && totalPentakills > 0) {
       mainAppliedMultiplier *= 2;
-      mainAppliedReasons.push('五杀注额×2');
+      mainAppliedReasons.push('五杀主局×2');
     }
 
     if (rules.damageGapCrit.enabled && ranked.length >= 2) {
@@ -394,7 +394,7 @@ export function calculateRoundSettlement(
                 ) === 0
             );
             if (allTiedExtra) {
-              mainAppliedReasons.push('全员同分主盘作废');
+              mainAppliedReasons.push('全员同分主局作废');
               break;
             }
             const losers = ranked.slice(-2);
@@ -407,7 +407,7 @@ export function calculateRoundSettlement(
                     toPlayerId: w.playerId,
                     amountCents: effectiveStake,
                     category: 'main',
-                    note: '输局加抓(后2发包·每人固定1份)',
+                    note: '输局加抓(后2让分·每人固定1份)',
                   });
                 }
               } else if (rules.main.grab1PayoutStyle === 'pool_equal') {
@@ -445,7 +445,7 @@ export function calculateRoundSettlement(
                       toPlayerId: w.playerId,
                       amountCents: shares[idx],
                       category: 'main',
-                      note: '输局加抓(后2拼手气拆包)',
+                      note: '输局加抓(后2随机分池)',
                     });
                   }
                 });
@@ -467,7 +467,7 @@ export function calculateRoundSettlement(
             });
 
             if (tiedLosers.length === ranked.length) {
-              mainAppliedReasons.push('全员同分主盘作废');
+              mainAppliedReasons.push('全员同分主局作废');
             } else if (
               tiedLosers.length > 1 &&
               rules.main.grab1TiePolicy === 'void' &&
@@ -509,8 +509,8 @@ export function calculateRoundSettlement(
                   })),
                   'main',
                   last.forcedBottom
-                    ? '多人违约垫底共担发包'
-                    : '垫底并列平摊发包'
+                    ? '多人违约垫底共担让分'
+                    : '垫底并列平摊让分'
                 )
               );
             } else {
@@ -524,7 +524,7 @@ export function calculateRoundSettlement(
                     toPlayerId: w.playerId,
                     amountCents: effectiveStake,
                     category: 'main',
-                    note: `抓1主盘(${ranked.length - 1}抓1·每人1份)`,
+                    note: `抓1主局(${ranked.length - 1}抓1·每人1份)`,
                   });
                 }
               } else if (rules.main.grab1PayoutStyle === 'pool_equal') {
@@ -536,7 +536,7 @@ export function calculateRoundSettlement(
                       toPlayerId: w.playerId,
                       amountCents: shares[idx],
                       category: 'main',
-                      note: `抓1主盘(单包平分)`,
+                      note: `抓1主局(均分池)`,
                     });
                   }
                 });
@@ -562,7 +562,7 @@ export function calculateRoundSettlement(
                       toPlayerId: w.playerId,
                       amountCents: shares[idx],
                       category: 'main',
-                      note: `抓1主盘(虚拟拼手气拆包)`,
+                      note: `抓1主局(趣味随机分池)`,
                     });
                   }
                 });
@@ -586,7 +586,7 @@ export function calculateRoundSettlement(
                 ) === 0
             );
           if (allTied) {
-            mainAppliedReasons.push('全员同分主盘作废');
+            mainAppliedReasons.push('全员同分主局作废');
             break;
           }
           if (n < 4 && rules.main.grab2Variant !== 'full_ladder') {
@@ -634,7 +634,7 @@ export function calculateRoundSettlement(
                     { playerId: ranked[1].playerId, amountCents: winShares[1] },
                   ],
                   'main',
-                  '保三/2抓2(奖池合发平分)'
+                  '保三/2抓2(合池平分)'
                 )
               );
               break;
@@ -662,7 +662,7 @@ export function calculateRoundSettlement(
                     { playerId: ranked[1].playerId, amountCents: winShares[1] },
                   ],
                   'main',
-                  '保三/2抓2(奖池合发拼手气)'
+                  '保三/2抓2(合池随机分)'
                 )
               );
               break;
@@ -715,7 +715,7 @@ export function calculateRoundSettlement(
                 }
               });
               transfers.push(
-                ...emitPoolTransfers(payers, receivers, 'main', '阶梯排位主盘')
+                ...emitPoolTransfers(payers, receivers, 'main', '阶梯排位主局')
               );
               break;
             }
@@ -730,7 +730,7 @@ export function calculateRoundSettlement(
             rules.metric.rankDirection,
             effectiveStake,
             rules.main.mode212VoidOnTie,
-            '212/分组主盘: '
+            '212/分组主局: '
           );
           team212Summary = res212.summary;
           if (res212.tiedVoided) {
@@ -878,7 +878,7 @@ export function calculateRoundSettlement(
                       toPlayerId: inn.playerId,
                       amountCents: effectiveStake,
                       category: 'main',
-                      note: '抓卧底成功(卧底发包)',
+                      note: '抓卧底成功(卧底让分)',
                     });
                   }
                 }
@@ -890,7 +890,7 @@ export function calculateRoundSettlement(
                       toPlayerId: u.playerId,
                       amountCents: effectiveStake,
                       category: 'main',
-                      note: '卧底逃脱胜利(好人发包)',
+                      note: '卧底逃脱胜利(全队让分)',
                     });
                   }
                 }
@@ -922,7 +922,7 @@ export function calculateRoundSettlement(
                     amountCents: effectiveStake,
                   })),
                   'main',
-                  `暗投战犯发包(${maxVotes > 0 ? `${maxVotes}票` : '垫底'})`
+                  `暗投战犯让分(${maxVotes > 0 ? `${maxVotes}票` : '垫底'})`
                 )
               );
             }
@@ -1018,7 +1018,7 @@ export function calculateRoundSettlement(
     }
     if (hasPayoutRatio) {
       noteParts.push(
-        `赔率 ${formatHookRatioLabel(payoutRatioA, payoutRatioB)} (A胜收${formatHookRatioNum(payoutRatioB)}份/B胜收${formatHookRatioNum(payoutRatioA)}份)`
+        `系数比 ${formatHookRatioLabel(payoutRatioA, payoutRatioB)} (A胜收${formatHookRatioNum(payoutRatioB)}份/B胜收${formatHookRatioNum(payoutRatioA)}份)`
       );
     }
     const formulaNote = noteParts.length > 0 ? noteParts.join(' · ') : undefined;
@@ -1046,14 +1046,14 @@ export function calculateRoundSettlement(
       const loserId =
         winnerId === hook.playerAId ? hook.playerBId : hook.playerAId;
       const ratioTag = hasScoreRatio || hasPayoutRatio
-        ? `[${hasScoreRatio ? `伤害${formatHookRatioLabel(scoreRatioA, scoreRatioB)}` : ''}${hasScoreRatio && hasPayoutRatio ? '/' : ''}${hasPayoutRatio ? `赔率${formatHookRatioLabel(payoutRatioA, payoutRatioB)}` : ''}]`
+        ? `[${hasScoreRatio ? `伤害${formatHookRatioLabel(scoreRatioA, scoreRatioB)}` : ''}${hasScoreRatio && hasPayoutRatio ? '/' : ''}${hasPayoutRatio ? `系数${formatHookRatioLabel(payoutRatioA, payoutRatioB)}` : ''}]`
         : '';
       transfers.push({
         fromPlayerId: loserId,
         toPlayerId: winnerId,
         amountCents: payoutCents,
         category: 'persistent_hook',
-        note: `把挂对赌${ratioTag}${hook.note ? `(${hook.note})` : ''}`,
+        note: `宿敌把挂${ratioTag}${hook.note ? `(${hook.note})` : ''}`,
       });
     }
   }
@@ -1071,7 +1071,7 @@ export function calculateRoundSettlement(
     const prB = normalizeHookRatio(adhoc.payoutRatioB);
     const ratioNote =
       srA !== 1 || srB !== 1 || prA !== 1 || prB !== 1
-        ? ` ${srA !== 1 || srB !== 1 ? `伤害${formatHookRatioLabel(srA, srB)}` : ''}${prA !== 1 || prB !== 1 ? ` 赔率${formatHookRatioLabel(prA, prB)}` : ''}`.trim()
+        ? ` ${srA !== 1 || srB !== 1 ? `伤害${formatHookRatioLabel(srA, srB)}` : ''}${prA !== 1 || prB !== 1 ? ` 系数${formatHookRatioLabel(prA, prB)}` : ''}`.trim()
         : '';
 
     for (const oppId of adhoc.opponentIds) {
@@ -1100,7 +1100,7 @@ export function calculateRoundSettlement(
             toPlayerId: adhoc.challengerId,
             amountCents: payout,
             category: 'adhoc_hook',
-            note: `临挂(${adhoc.label || '单局加注'}${ratioNote ? ` · ${ratioNote}` : ''})`,
+            note: `临挂(${adhoc.label || '单局单挑'}${ratioNote ? ` · ${ratioNote}` : ''})`,
           });
         }
       } else if (outcome === 'challenger_lose') {
@@ -1111,7 +1111,7 @@ export function calculateRoundSettlement(
             toPlayerId: oppId,
             amountCents: payout,
             category: 'adhoc_hook',
-            note: `临挂(${adhoc.label || '单局加注'}${ratioNote ? ` · ${ratioNote}` : ''})`,
+            note: `临挂(${adhoc.label || '单局单挑'}${ratioNote ? ` · ${ratioNote}` : ''})`,
           });
         }
       }
@@ -1119,7 +1119,7 @@ export function calculateRoundSettlement(
   }
 
   // =========================================================
-  // 4. DAMAGE NIUNIU (5位数伤害算牛牛)
+  // 4. DAMAGE DIGIT TEN-SUM (5位数伤害凑十)
   // =========================================================
   const niuniuParticipants =
     rules.niuniu.participantIds && rules.niuniu.participantIds.length > 0
@@ -1132,7 +1132,7 @@ export function calculateRoundSettlement(
   transfers.push(...niuniuSettled.transfers);
 
   // =========================================================
-  // 5. DAMAGE LAST-3 JINHUA (伤害尾数炸金花)
+  // 5. DAMAGE LAST-3 DIGITS (伤害末三位比拼)
   // =========================================================
   const jinhuaParticipants =
     rules.jinhua.participantIds && rules.jinhua.participantIds.length > 0
@@ -1145,7 +1145,7 @@ export function calculateRoundSettlement(
   transfers.push(...jinhuaSettled.transfers);
 
   // =========================================================
-  // 6. DAMAGE DIFFERENCE BILLING (伤害差额计费)
+  // 6. DAMAGE DIFFERENCE SCORING (伤害差额换算)
   // =========================================================
   if (
     rules.damageDiff.enabled &&
@@ -1184,7 +1184,7 @@ export function calculateRoundSettlement(
             toPlayerId: top.playerId,
             amountCents: amt,
             category: 'damage_diff',
-            note: `伤害差额计费(差${Math.round(top.damage - bot.damage)})`,
+            note: `伤害差额换算(差${Math.round(top.damage - bot.damage)})`,
           });
         }
       } else {
@@ -1202,7 +1202,7 @@ export function calculateRoundSettlement(
                 toPlayerId: high.playerId,
                 amountCents: amt,
                 category: 'damage_diff',
-                note: `伤害差额两两计费(差${Math.round(high.damage - low.damage)})`,
+                note: `伤害差额两两换算(差${Math.round(high.damage - low.damage)})`,
               });
             }
           }
@@ -1212,7 +1212,7 @@ export function calculateRoundSettlement(
   }
 
   // =========================================================
-  // 7. PENTAKILL BOUNTIES (五杀赏金)
+  // 7. PENTAKILL HIGHLIGHTS (五杀高光加分)
   // =========================================================
   const pentaBounty = Math.max(
     0,
@@ -1230,7 +1230,7 @@ export function calculateRoundSettlement(
           toPlayerId: s.playerId,
           amountCents: amountPerOther,
           category: 'pentakill',
-          note: count > 1 ? `五杀赏金×${count}` : '五杀赏金',
+          note: count > 1 ? `五杀高光加分×${count}` : '五杀高光加分',
         });
       }
     }
@@ -1251,7 +1251,7 @@ export function calculateRoundSettlement(
           toPlayerId: targetId,
           amountCents: amt,
           category: 'bonus_fine',
-          note: item.label || '定向赏罚/手动补记',
+          note: item.label || '定向加扣分/手动补记',
         });
       }
     } else {
@@ -1269,7 +1269,7 @@ export function calculateRoundSettlement(
             toPlayerId: tId,
             amountCents: amt,
             category: 'bonus_fine',
-            note: item.label || '违约/纪律罚款',
+            note: item.label || '规则扣分事件',
           });
         } else {
           transfers.push({
@@ -1277,7 +1277,7 @@ export function calculateRoundSettlement(
             toPlayerId: item.actorId,
             amountCents: amt,
             category: 'bonus_fine',
-            note: item.label || '单局赏金事件',
+            note: item.label || '单局高光加分',
           });
         }
       }
@@ -1285,7 +1285,7 @@ export function calculateRoundSettlement(
   }
 
   // =========================================================
-  // 9. SIDE BETS / SPECTATOR BETTING (外围 / 买马)
+  // 9. SPECTATOR INTERACTION BONUS (观战互动加分)
   // =========================================================
   for (const bet of input.sideBets) {
     const amt = Math.max(0, Math.round(bet.amountCents));
@@ -1302,7 +1302,7 @@ export function calculateRoundSettlement(
       toPlayerId: bet.toPlayerId,
       amountCents: amt,
       category: 'side_bet',
-      note: `外围/买马${bet.label ? `(${bet.label})` : ''}`,
+      note: `观战互动${bet.label ? `(${bet.label})` : ''}`,
     });
   }
 

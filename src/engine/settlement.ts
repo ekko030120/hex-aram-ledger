@@ -485,7 +485,7 @@ export function buildMidGameCheckoutPayments(
 
   const now = new Date().toISOString();
   const idPrefix = options?.idPrefix ?? `pay_${Date.now()}`;
-  const noteBase = options?.note || `${target.name} 中途下桌结清`;
+  const noteBase = options?.note || `${target.name} 中途下桌清分`;
   const balance = target.unsettledCents;
 
   if (options?.proxyPlayerId && options.proxyPlayerId !== checkoutPlayerId) {

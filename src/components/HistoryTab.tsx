@@ -37,7 +37,7 @@ const MODE_LABELS: Record<MainMode, string> = {
   mode_212: '212 / 2v2',
   custom_10p: '10人内战',
   vote_culprit: '战犯 / 卧底',
-  none: '仅副盘',
+  none: '仅互动玩法',
 };
 
 export const HistoryTab: React.FC<HistoryTabProps> = ({
@@ -209,7 +209,7 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                     )}
                     {r.voidScope === 'main_only' && (
                       <span className="px-2 py-0.5 rounded-md bg-[#d8b56c]/16 text-[#f2dfb0] text-[11px] font-semibold">
-                        主盘作废·把挂照结
+                        主局作废·把挂照结
                       </span>
                     )}
                   </button>
@@ -229,12 +229,12 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                             <button
                               type="button"
                               onClick={() =>
-                                onSetVoidScope(r.id, 'main_only', '主盘作废(保留把挂)')
+                                onSetVoidScope(r.id, 'main_only', '主局作废(保留把挂)')
                               }
                               className="px-2 py-1 rounded-lg btn-ghost border-[#d8b56c]/30 text-[#f2dfb0] inline-flex items-center gap-1 cursor-pointer"
-                              title="仅作废主盘，把挂与副盘照常结算"
+                              title="仅作废主局，把挂与互动玩法照常结算"
                             >
-                              <Ban className="w-3 h-3" aria-hidden="true" /> 废主盘
+                              <Ban className="w-3 h-3" aria-hidden="true" /> 废主局
                             </button>
                             <button
                               type="button"
@@ -328,7 +328,7 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                   <div className="px-3.5 pb-3.5 pt-2.5 border-t border-white/[0.08] space-y-2.5 text-xs">
                     {r.result.luckySplits.length > 0 && (
                       <div className="p-2 rounded-lg bg-rose-500/10 border border-rose-500/25 flex flex-wrap gap-1.5">
-                        <span className="font-semibold text-rose-200">拼手气：</span>
+                        <span className="font-semibold text-rose-200">随机分池：</span>
                         {r.result.luckySplits.flatMap((ls, li) =>
                           ls.shares.map((sh) => (
                             <span key={`${li}_${sh.receiverId}`} className="text-zinc-200">
@@ -415,7 +415,7 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                           const prB = ah.payoutRatioB ?? 1;
                           const tags: string[] = [];
                           if (srA !== 1 || srB !== 1) tags.push(`伤害比 ${srA}:${srB}`);
-                          if (prA !== 1 || prB !== 1) tags.push(`赔率 ${prA}:${prB}`);
+                          if (prA !== 1 || prB !== 1) tags.push(`系数比 ${prA}:${prB}`);
                           return (
                             <div
                               key={ah.id}
@@ -429,7 +429,7 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                                 )}
                               </span>
                               <span className="text-sky-200 tabular-nums">
-                                基注{' '}
+                                基准分{' '}
                                 {formatAmount(ah.stakePerOpponentCents, room.unitPreset, displayMode, {
                                   showSign: false,
                                   withEmoji: false,
@@ -447,8 +447,8 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                           <tr className="border-b border-white/[0.08] text-zinc-400">
                             <th className="py-1.5 pr-2">玩家</th>
                             <th className="py-1.5 px-2 text-right">计分</th>
-                            <th className="py-1.5 px-2 text-right">主盘</th>
-                            <th className="py-1.5 px-2 text-right">副盘/奖罚</th>
+                            <th className="py-1.5 px-2 text-right">主局</th>
+                            <th className="py-1.5 px-2 text-right">互动/加分</th>
                             <th className="py-1.5 pl-2 text-right">本局合计</th>
                           </tr>
                         </thead>

@@ -102,7 +102,7 @@ type SideHook struct {
 	RatioA            int    `json:"ratioA"`
 	RatioB            int    `json:"ratioB"`
 	UsePersonalFactor bool   `json:"usePersonalFactor,omitempty"`
-	SingleRound       bool   `json:"singleRound,omitempty"` // true = 单局挂包/临挂（本局结算后自动停用），false = 持续把挂
+	SingleRound       bool   `json:"singleRound,omitempty"` // true = 单局单挑/临挂（本局结算后自动停用），false = 持续把挂
 	Active            bool   `json:"active"`
 	Note              string `json:"note,omitempty"`
 }
@@ -275,7 +275,7 @@ type HighestDamageRecord struct {
 	RoundNumber  int    `json:"roundNumber"`
 }
 
-// HookLeaderboardEntry summarizes tonight's cumulative head-to-head record for one side hook ("把挂" / "单局挂包").
+// HookLeaderboardEntry summarizes tonight's cumulative head-to-head record for one side hook ("把挂" / "单局单挑").
 type HookLeaderboardEntry struct {
 	HookID      string `json:"hookId"`
 	PlayerAID   string `json:"playerAId"`
@@ -1122,10 +1122,10 @@ func (e *Engine) modeFormulaLocked() string {
 			}
 			auto = fmt.Sprintf("当前 %d 人 · %s 要 %d 人，自动各自为战 · ", activeCount, ModeDisplayName(e.mode), need)
 		}
-		return fmt.Sprintf("%s各自为战（抓1）· 共 %d 人 · 个人计分 = 原始伤害 × 个人系数 · 最低的给其余每人记一份主盘%s", auto, activeCount, exNote)
+		return fmt.Sprintf("%s各自为战（抓1）· 共 %d 人 · 个人计分 = 原始伤害 × 个人系数 · 最低的给其余每人记一份主局%s", auto, activeCount, exNote)
 	case Mode22:
 		if activeCount > 4 {
-			return fmt.Sprintf("2+2 对决 · A组(2人求和) vs B组(2人求和) 1:1 计分直比 · 低的组给高的组发 · 第 5 人起放场外把挂位（不计主盘，可单独把挂）%s", exNote)
+			return fmt.Sprintf("2+2 对决 · A组(2人求和) vs B组(2人求和) 1:1 计分直比 · 低的组给高的组记分 · 第 5 人起放场外把挂位（不计主局，可单独把挂）%s", exNote)
 		}
 		return fmt.Sprintf("2+2 对决 · A组(2人求和) vs B组(2人求和) 1:1 计分直比 · 低的组给高的组发 · 个人计分 = 原始伤害 × 个人系数%s", exNote)
 	case ModeCustom10:
@@ -1826,7 +1826,7 @@ func (e *Engine) buildDefaultGroupsLocked(shuffle bool) {
 			groups = append(groups, Group{
 				ID:          "OUT",
 				Label:       "场外把挂位",
-				Subtitle:    "不计 2+2 主盘 · 可独立把挂",
+				Subtitle:    "不计 2+2 主局 · 可独立把挂",
 				Multiplier:  1,
 				OutsideMain: true,
 				PlayerIDs:   gOut,
@@ -2379,13 +2379,13 @@ func (e *Engine) AddHook(playerAID, playerBID string, ratioA, ratioB int, usePer
 	return e.AddHookWithOptions(playerAID, playerBID, ratioA, ratioB, usePersonal, false, note)
 }
 
-// AddHookWithOptions creates a 1v1 side challenge ("把挂" when singleRound=false, "单局挂包" when singleRound=true).
+// AddHookWithOptions creates a 1v1 side challenge ("把挂" when singleRound=false, "单局单挑" when singleRound=true).
 func (e *Engine) AddHookWithOptions(playerAID, playerBID string, ratioA, ratioB int, usePersonal bool, singleRound bool, note string) (*SideHook, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
 	if playerAID == "" || playerBID == "" || playerAID == playerBID {
-		return nil, fmt.Errorf("请选择两位不同的参战玩家绑定把挂/挂包")
+		return nil, fmt.Errorf("请选择两位不同的参战玩家绑定把挂/单挑")
 	}
 	var pA, pB *Player
 	for i := range e.players {
@@ -2400,12 +2400,12 @@ func (e *Engine) AddHookWithOptions(playerAID, playerBID string, ratioA, ratioB 
 		return nil, fmt.Errorf("所选玩家不在当前名单内")
 	}
 	if pA.Excluded || pB.Excluded {
-		return nil, fmt.Errorf("已标记为「路人不算」的玩家无法绑定把挂/挂包")
+		return nil, fmt.Errorf("已标记为「路人不算」的玩家无法绑定把挂/单挑")
 	}
 	for _, h := range e.hooks {
 		if h.Active && h.SingleRound == singleRound && ((h.PlayerAID == playerAID && h.PlayerBID == playerBID) || (h.PlayerAID == playerBID && h.PlayerBID == playerAID)) {
 			if singleRound {
-				return nil, fmt.Errorf("「%s」与「%s」本局已有生效中的单局挂包，可直接修改比例或对调", pA.Name, pB.Name)
+				return nil, fmt.Errorf("「%s」与「%s」本局已有生效中的单局单挑，可直接修改比例或对调", pA.Name, pB.Name)
 			}
 			return nil, fmt.Errorf("「%s」与「%s」已有生效中的把挂，可直接修改比例或对调", pA.Name, pB.Name)
 		}
@@ -2433,7 +2433,7 @@ func (e *Engine) UpdateHook(hookID, playerAID, playerBID string, ratioA, ratioB 
 	return e.UpdateHookWithOptions(hookID, playerAID, playerBID, ratioA, ratioB, usePersonal, nil, active, note)
 }
 
-// UpdateHookWithOptions modifies an existing side hook including its SingleRound (单局挂包) flag.
+// UpdateHookWithOptions modifies an existing side hook including its SingleRound (单局单挑) flag.
 func (e *Engine) UpdateHookWithOptions(hookID, playerAID, playerBID string, ratioA, ratioB int, usePersonal *bool, singleRound *bool, active *bool, note *string) (*SideHook, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -2491,7 +2491,7 @@ func (e *Engine) UpdateHookWithOptions(hookID, playerAID, playerBID string, rati
 	if h.Active {
 		for i, other := range e.hooks {
 			if i != idx && other.Active && other.SingleRound == h.SingleRound && ((other.PlayerAID == h.PlayerAID && other.PlayerBID == h.PlayerBID) || (other.PlayerAID == h.PlayerBID && other.PlayerBID == h.PlayerAID)) {
-				return nil, fmt.Errorf("这两位玩家已存在另一条同类生效把挂/挂包")
+				return nil, fmt.Errorf("这两位玩家已存在另一条同类生效把挂/单挑")
 			}
 		}
 	}
@@ -3582,7 +3582,7 @@ func (e *Engine) settleDecoupledIngestLocked(ing cloud.MatchIngestPayload, queue
 	e.activeRoundID = rr.ID
 	e.syncSessionTimestampsLocked()
 	if opts.Historical && wasEmpty && rr.SessionDate < e.todayDateStr() {
-		// User intentionally imported a past match/table: don't immediately nag with "昨日遗留账本".
+		// User intentionally imported a past match/table: don't immediately nag with "昨日遗留记录".
 		e.overnightDismissedDate = e.todayDateStr()
 	}
 	e.persistLocked()
@@ -4006,7 +4006,7 @@ func (e *Engine) SettleManual(in ManualSettleInput) (*RoundResult, error) {
 // RecomputeRound recalculates an already-settled round under a chosen mode (2+2+1 / 2+2 / solo / custom10)
 // while preserving its exact raw damages, champions, KDA, banned augments, and historical factors.
 // When syncLiveMode is true, the engine's active mode on Tab 0 also updates to match.
-// When syncCurrentHooks is true, active side hooks ("把挂/挂包") currently configured on Tab 0 are applied.
+// When syncCurrentHooks is true, active side hooks ("把挂/单挑") currently configured on Tab 0 are applied.
 func (e *Engine) RecomputeRound(roundID string, mode Mode, syncLiveMode bool, syncCurrentHooks bool) (*RoundResult, error) {
 	if mode != Mode221 && mode != Mode22 && mode != ModeSolo && mode != ModeCustom10 {
 		return nil, fmt.Errorf("不支持的对局模式: %s", mode)
@@ -4472,7 +4472,7 @@ func (e *Engine) ExcludePlayerFromRound(roundID, playerID string) (*RoundResult,
 			origGroups = append(origGroups, Group{
 				ID:          "OUT",
 				Label:       "场外把挂位",
-				Subtitle:    "不计 2+2 主盘 · 可独立把挂",
+				Subtitle:    "不计 2+2 主局 · 可独立把挂",
 				Multiplier:  1,
 				OutsideMain: true,
 				PlayerIDs:   outIDs,
@@ -5100,15 +5100,15 @@ func formatRoundReport(rr RoundResult) string {
 				}
 				parts = append(parts, fmt.Sprintf("%s%s 原始 %s", op.Name, ch, formatIntComma(int64(op.RawDamage))))
 			}
-			fmt.Fprintf(&b, "场外把挂位（不计主盘）：%s\n", strings.Join(parts, "、"))
+			fmt.Fprintf(&b, "场外把挂位（不计主局）：%s\n", strings.Join(parts, "、"))
 		}
 	}
 	if len(rr.HookResults) > 0 {
-		b.WriteString("【本局独立把挂 / 挂包结算】\n")
+		b.WriteString("【本局独立把挂 / 单挑结算】\n")
 		for _, hk := range rr.HookResults {
 			kindTag := "把挂"
 			if hk.SingleRound {
-				kindTag = "单局挂包"
+				kindTag = "单局单挑"
 			}
 			notePart := ""
 			if hk.Note != "" {
@@ -5122,7 +5122,7 @@ func formatRoundReport(rr RoundResult) string {
 		if unit == "" {
 			unit = "分"
 		}
-		b.WriteString("【本局记账 · 只记不结，散场统一结清】\n")
+		b.WriteString("【本局算分 · 自动累计，散场统一清分】\n")
 		for _, ln := range rr.Ledger {
 			fmt.Fprintf(&b, "· %s → %s %s%s（%s）\n", ln.FromName, ln.ToName, FormatLedgerAmount(ln.Amount), unit, ln.Note)
 		}
@@ -5458,7 +5458,7 @@ func formatLeaderboardText(lb LeaderboardSummary) string {
 		for _, he := range lb.HookEntries {
 			kindPrefix := ""
 			if he.SingleRound {
-				kindPrefix = "[单局挂包] "
+				kindPrefix = "[单局单挑] "
 			}
 			fmt.Fprintf(&b, "· %s%s vs %s（比例 %s）：%s（%s）\n",
 				kindPrefix, he.PlayerAName, he.PlayerBName, he.RatioLabel, he.ScoreLabel, he.LeaderText)
@@ -5777,7 +5777,7 @@ func (e *Engine) loadDemo22Locked() {
 	e.groups = []Group{
 		{ID: "A", Label: "A 组", Subtitle: "2 人小队", Multiplier: 1, PlayerIDs: []string{"dp1", "dp2"}},
 		{ID: "B", Label: "B 组", Subtitle: "2 人小队", Multiplier: 1, PlayerIDs: []string{"dp3", "dp4"}},
-		{ID: "OUT", Label: "场外把挂位", Subtitle: "不计 2+2 主盘 · 可自由绑定把挂", Multiplier: 1, OutsideMain: true, PlayerIDs: []string{"dp5"}},
+		{ID: "OUT", Label: "场外把挂位", Subtitle: "不计 2+2 主局 · 可自由绑定把挂", Multiplier: 1, OutsideMain: true, PlayerIDs: []string{"dp5"}},
 	}
 	e.hooks = []SideHook{
 		{ID: "demo_hk1", PlayerAID: "dp5", PlayerBID: "dp1", RatioA: 100, RatioB: 150, UsePersonalFactor: false, Active: true, Note: "场外把挂 · 小林让1:1.5"},

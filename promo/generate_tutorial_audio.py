@@ -3,9 +3,10 @@
 Generate synced neural Chinese voiceover (edge-tts zh-CN-YunxiNeural),
 copyright-free 120 BPM warm synth-chill BGM + scene SFX,
 sidechain-ducked mix normalized to -16 LUFS, plus timeline.json & .srt subtitles
-for the v2.5.2 Desktop EXE + Web Ranch Tutorial Video.
+for the v2.5.3 Desktop EXE + Web Ranch Tutorial Video.
 
-Enforces an automated ZERO-SENSITIVE-WORD compliance gate before audio generation.
+Enforces an automated ZERO-SENSITIVE-WORD & ZERO-REAL-IGN compliance gate before audio generation.
+Demo uses 5 virtual streamer aliases: 炫神 / 石页 / 迷离之道 / 冰块哥 / 酱油瓶.
 """
 
 from __future__ import annotations
@@ -24,18 +25,24 @@ from scipy.signal import butter, filtfilt
 
 PROMO_DIR = Path(__file__).resolve().parent
 AUDIO_DIR = PROMO_DIR / "tutorial_audio"
-SRT_PATH = PROMO_DIR / "hex-aram-tutorial-v252.srt"
+SRT_PATH = PROMO_DIR / "hex-aram-tutorial-v253.srt"
 VOICE = "zh-CN-YunxiNeural"
 RATE = "+16%"
 SR = 48000
 
-# Strict Bilibili content compliance blocklist (zero gambling / cash / red-packet / transfer / poker terms)
+# Strict Bilibili content compliance & real-IGN privacy blocklist
 FORBIDDEN_PATTERNS = [
-    r"赌", r"博[彩弈]", r"菠菜", r"赔率", r"买马", r"外围", r"庄家", r"押注", r"下注", r"底注",
-    r"筹码", r"盘口", r"牛牛", r"炸金花", r"豹子", r"神龙炸弹", r"斗牛", r"同花顺",
-    r"人民币", r"现金", r"钱", r"\d+\s*元", r"[一二两三四五六七八九十百千万]元", r"元宝", r"\d+\s*块", r"[一二两三四五六七八九十百千万]块", r"转账", r"收款", r"付款", r"支付", r"支付宝",
-    r"红包", r"发包", r"拆包", r"拼手气", r"手气王", r"罚款", r"罚金", r"赏金", r"高额桌",
-    r"抽水", r"返现", r"佣金", r"提现", r"充值", r"外挂", r"注入", r"RMB", r"CNY", r"¥", r"￥",
+    r"赌", r"博[彩弈]", r"菠菜", r"赔率", r"买马", r"外围", r"庄家", r"闲家", r"庄闲", r"押注", r"下注", r"底注", r"基准注",
+    r"筹码", r"盘口", r"牛牛", r"炸金花", r"豹子", r"神龙炸弹", r"斗牛", r"同花顺", r"扑克",
+    r"人民币", r"现金", r"资金", r"钱", r"\d+\s*元", r"[一二两三四五六七八九十百千万]元", r"元宝", r"\d+\s*块", r"[一二两三四五六七八九十百千万]块",
+    r"转账", r"收款", r"付款", r"支付", r"支付宝", r"微信",
+    r"红包", r"发包", r"拆包", r"拼手气", r"手气王", r"挂包", r"围剿包", r"罚款", r"罚金", r"罚则", r"赏金", r"高额桌",
+    r"账本", r"记账", r"算账", r"总账", r"结账", r"封账", r"入账", r"账单", r"结清", r"盈亏", r"净额", r"余额", r"金额", r"主盘", r"副盘",
+    r"抽水", r"返现", r"佣金", r"提现", r"充值", r"外挂", r"注入", r"内存", r"作弊", r"封号", r"改游戏", r"修改游戏", r"脚本",
+    r"RMB", r"CNY", r"¥", r"￥",
+    # Real player IGNs must NEVER appear in tutorial narration, subtitles, cover, or video frames
+    r"无关风月", r"折木夏凪", r"夏夏夏夏夏小蝶", r"ElectronicsS", r"落水不及我意深",
+    r"#86762", r"#16538", r"#38147", r"#58516", r"#54476",
 ]
 
 
@@ -43,7 +50,9 @@ def assert_compliant(label: str, text: str) -> None:
     for pat in FORBIDDEN_PATTERNS:
         m = re.search(pat, text, flags=re.IGNORECASE)
         if m:
-            raise ValueError(f"[COMPLIANCE VIOLATION] {label} matched forbidden pattern {pat!r}: {m.group(0)!r} in {text!r}")
+            raise ValueError(
+                f"[COMPLIANCE VIOLATION] {label} matched forbidden pattern {pat!r}: {m.group(0)!r} in {text!r}"
+            )
 
 
 SCENES = [
@@ -51,15 +60,15 @@ SCENES = [
         "id": "intro",
         "lead_in": 0.18,
         "tail_pad": 0.24,
-        "text": "评论区小伙伴反馈的两个问题，v2.5.2 已经全部彻底修好！今天就用真实对局战绩，手把手演示桌面端加网页端的完整用法。",
-        "subtitle": "评论区痛点全修复 · v2.5.2 桌面端 + 网页端 实机完整教程",
+        "text": "海克斯大乱斗开黑怎么自动算伤害和排 212？今天用五位虚拟主播炫神、石页、迷离之道、冰块哥和酱油瓶的实测案例，手把手演示最新版桌面端加网页端的完整用法！",
+        "subtitle": "v2.5.3 完整实机教程 · 桌面端 + 网页端 212 自动认楼层与牧场算分",
         "sfx": "drop",
     },
     {
         "id": "lobby",
         "lead_in": 0.14,
         "tail_pad": 0.24,
-        "text": "先打开桌面助手，免安装，严格只读官方本地接口。大厅里进几个人就实时检测到几个：一人单排自动防污染，三人自动切各自为战，五人满编自动切回 212 分组。",
+        "text": "先打开桌面助手，免安装，严格只读本地接口。房间里进几个人就实时检测到几个：一人单排自动防污染，三人自动切各自为战，五人满编自动切回 212 分组。",
         "subtitle": "01 · 房间实时人数检测：1人防污染 → 3人各自为战 → 5人自动 212",
         "sfx": "whoosh",
     },
@@ -67,48 +76,48 @@ SCENES = [
         "id": "auto212",
         "lead_in": 0.14,
         "tail_pad": 0.26,
-        "text": "重点看第一个修复：现在一进入选人或对局，就算对局中途才打开，助手也能自动识别一到五楼楼层，按一二楼 A 组、三楼单人双倍 B 组、四五楼 C 组自动排好 212，再也不用手动调楼层！",
+        "text": "进入选人或对局后，就算对局中途才打开，助手也能自动识别一到五楼楼层，按一二楼 A 组、三楼单人双倍 B 组、四五楼 C 组自动排好 212，再也不用手动调楼层！",
         "subtitle": "02 · 进对局自动识别 1F-5F 楼层（含局中补全）· 212 自动分组零手调",
         "sfx": "impact",
     },
     {
-        "id": "wuguan_r1",
+        "id": "demo_r1",
         "lead_in": 0.14,
         "tail_pad": 0.26,
-        "text": "接下来看真实战绩演示，以无关风月五黑车队为例。第一局结束后，助手自动抓取精准对英雄伤害：四楼无关风月原始伤害最高，但三楼单人双倍反超获胜，下方本局记账自动记下各自鸡数！",
-        "subtitle": "03 · 实测案例（无关风月）：第 1 局伤害自动结算 + 本局牧场记账",
+        "text": "来看第一局演示：赛后助手自动抓取精准对英雄伤害，四楼炫神打出六万六千四百原始伤害最高，但三楼石页凭借单人双倍反超获胜，下方本局算分自动记录各自鸡数！",
+        "subtitle": "03 · 第 1 局演示：4F 炫神 66,417 原始最高 · 3F 石页单人双倍反超 + 本局算分",
         "sfx": "chime",
     },
     {
-        "id": "wuguan_r2",
+        "id": "demo_r2",
         "lead_in": 0.14,
         "tail_pad": 0.24,
-        "text": "连打多局也不会漏记，第二局一楼无极剑圣打出十一万九千伤害带队反超，点上方切局器随时回看每一局的伤害占比和楼层明细。",
-        "subtitle": "04 · 第 2 局实测：1F 无极剑圣 119,749 伤害 · 切局器回看每局明细",
+        "text": "连打多局也不会漏记，第二局一楼迷离之道打出十一万九千七百伤害带队拿下胜局，点上方切局器随时回看每一局的伤害占比和楼层明细。",
+        "subtitle": "04 · 第 2 局演示：1F 迷离之道 119,749 伤害领跑 · 切局器回看每局明细",
         "sfx": "whoosh",
     },
     {
         "id": "desktop_ledger",
         "lead_in": 0.14,
         "tail_pad": 0.26,
-        "text": "重点看第二个修复：点进总榜页，三局所有数据自动汇总。今晚记账按牧场鸡数自动算清净额和散场结清步骤，两步结清零误差，还能一键复制战报发群。",
-        "subtitle": "05 · 桌面端自动记账与总榜：按鸡计数，两步散场结清零误差",
+        "text": "点进总榜页，三局所有数据自动汇总。今晚算分支持分、鸡、羊、牛一键切换单位，内置精确动态规划算法算出全局最少步数清分方案，两步清分零误差，还能一键复制战报发群。",
+        "subtitle": "05 · 桌面端总榜与今晚算分：一键切鸡羊牛，Bitmask DP 两步清分零误差",
         "sfx": "impact",
     },
     {
         "id": "web_sync",
         "lead_in": 0.14,
         "tail_pad": 0.26,
-        "text": "想让队友手机电脑一起看账，打开网页端 hd.thewzy.com 一键开桌，把六位房号填进桌面助手，五名队友真名、一到五楼和 212 分组零点击自动同步上桌！",
-        "subtitle": "06 · 网页端联机：一键开桌扫码协作，桌面楼层与真名零点击同步",
+        "text": "想让队友手机电脑一起同步看分，打开网页端 hd.thewzy.com 一键开桌，把六位房号填进桌面助手，五名队友昵称、一到五楼和 212 分组零点击自动同步上桌！",
+        "subtitle": "06 · 网页端联机：一键开桌扫码协作，桌面昵称与 1F-5F 楼层零点击同步",
         "sfx": "shimmer",
     },
     {
         "id": "web_ranch",
         "lead_in": 0.14,
         "tail_pad": 0.26,
-        "text": "开桌选 212 牧场伤害桌模板，每局结束网页端自动弹出核对窗口，五人楼层、伤害与 B 组单人双倍一键确认填入；切到结算页，动态规划两步算出与桌面端完全一致的牧场鸡羊结清方案，平衡百分百。",
-        "subtitle": "07 · 网页端自动录数 + 牧场鸡羊牛结清（与桌面端同口径 · 两步平衡）",
+        "text": "开桌选 212 牧场伤害桌模板，每局结束网页端自动弹出核对窗口，五人楼层、伤害与 B 组单人双倍一键确认填入；切到结算页，动态规划两步算出与桌面端完全一致的鸡羊牛清分方案，严格零和平衡。",
+        "subtitle": "07 · 网页端自动录数 + 牧场鸡羊牛清分（与桌面端同口径 · 两步平衡）",
         "sfx": "impact",
     },
     {
@@ -123,8 +132,8 @@ SCENES = [
         "id": "outro",
         "lead_in": 0.14,
         "tail_pad": 0.78,
-        "text": "桌面助手 v2.5.2 仅九点二兆免安装，严格只读官方本地接口，开源免费。网页地址与直连下载见简介和置顶评论，记得点赞收藏支持！",
-        "subtitle": "v2.5.2 仅 9.23 MB 免安装 · 只读官方接口 · 开源免费，链接见简介置顶",
+        "text": "桌面助手 v2.5.3 仅九点二兆免安装，纯本地只读统计、全部数值为纯虚拟趣味积分，开源免费。网页地址与直连下载见简介和置顶评论，记得点赞收藏支持！",
+        "subtitle": "v2.5.3 仅 9.24 MB 免安装 · 本地只读纯虚拟算分 · MIT 开源免费，链接见简介置顶",
         "sfx": "resolve",
     },
 ]
@@ -239,7 +248,7 @@ def synth_bgm(total_sec: float) -> np.ndarray:
             left[s0:s1] += sig * (1.0 - pan)
             right[s0:s1] += sig * pan
 
-    rng = np.random.default_rng(2510)
+    rng = np.random.default_rng(2530)
     num_beats = int(math.ceil(total_sec / beat_sec))
     for b in range(num_beats):
         b0 = int(b * beat_sec * SR)
@@ -361,11 +370,11 @@ def format_srt_ts(sec: float) -> str:
 
 
 def main() -> None:
-    print("[0/3] Running strict zero-sensitive-word compliance gate...")
+    print("[0/3] Running strict zero-sensitive-word & zero-real-IGN compliance gate...")
     for sc in SCENES:
         assert_compliant(f"scene:{sc['id']}:text", sc["text"])
         assert_compliant(f"scene:{sc['id']}:subtitle", sc["subtitle"])
-    print("      [PASS] 0 forbidden terms across all voiceover & subtitle lines.")
+    print("      [PASS] 0 forbidden terms & 0 real IGNs across all voiceover & subtitle lines.")
 
     print("[1/3] Synthesizing Chinese neural voiceover (zh-CN-YunxiNeural)...")
     asyncio.run(synth_voice_clips())

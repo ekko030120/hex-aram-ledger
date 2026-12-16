@@ -585,7 +585,7 @@ export function useLiveRoomSync({
           setStatusSynced('connected');
           onApplyRemoteRoomRef.current(data.room);
           if (data.updatedByNickname) {
-            onNotifyRef.current?.(`已同步「${data.updatedByNickname}」的最新记账/入座更新`);
+            onNotifyRef.current?.(`已同步「${data.updatedByNickname}」的最新算分/入座更新`);
           }
         } catch {
           // ignore
@@ -619,9 +619,9 @@ export function useLiveRoomSync({
               : prev
           );
           if (data.status === 'settled') {
-            onNotifyRef.current?.('本桌已被标记为「已结算封账」（当前进入只读归档视图）');
+            onNotifyRef.current?.('本桌已被标记为「已清分归档」（当前进入只读归档视图）');
           } else {
-            onNotifyRef.current?.('本桌状态已更新，当前可继续协作记账');
+            onNotifyRef.current?.('本桌状态已更新，当前可继续协作算分');
           }
         } catch {
           // ignore
@@ -951,7 +951,7 @@ export function useLiveRoomSync({
 
       if (tableStatus === 'settled') {
         onNotifyRef.current?.(
-          `已进入云端桌 ${nextSess.roomCode}（本桌已结算封账，可查看最终账单与转账方案）`
+          `已进入云端桌 ${nextSess.roomCode}（本桌已清分归档，可查看最终榜单与清分方案）`
         );
       } else if (nextSess.hasPin && nextSess.role === 'editor' && !nextSess.pin) {
         onNotifyRef.current?.(
@@ -1085,9 +1085,9 @@ export function useLiveRoomSync({
       });
       void refreshLobby({ baseUrl: currentSess.serverBaseUrl });
       if (patch.status === 'settled') {
-        onNotifyRef.current?.('本桌已标记「结算封账」，账本已锁定为最终只读统计视图！');
+        onNotifyRef.current?.('本桌已标记「清分归档」，当前已锁定为最终只读统计视图！');
       } else if (patch.status === 'open') {
-        onNotifyRef.current?.('已重新开启本桌记账！');
+        onNotifyRef.current?.('已重新开启本桌协作算分！');
       } else if (patch.visibility === 'public') {
         onNotifyRef.current?.('本桌已设为「大厅公开」，同群好友可在大厅直接点进');
       } else if (patch.visibility === 'private') {
@@ -1347,7 +1347,7 @@ export function useLiveRoomSync({
     removeRecentTable(deletedCode);
     disconnect();
     void refreshLobby({ baseUrl: base });
-    onNotifyRef.current?.(`已解散云端房间 ${deletedCode}（本地账本副本仍保留）`);
+    onNotifyRef.current?.(`已解散云端房间 ${deletedCode}（本地数据副本仍保留）`);
     return { ok: true };
   }, [disconnect, refreshLobby, removeRecentTable]);
 

@@ -133,12 +133,12 @@ const MAIN_MODE_OPTIONS: Array<{
   label: string;
   desc: string;
 }> = [
-  { key: 'grab_1', label: '4抓1', desc: '末位向其余人发包' },
-  { key: 'grab_2', label: '保三 / 2抓2', desc: '前2赢后2发或全梯度' },
-  { key: 'mode_212', label: '212 / 2v2', desc: '3楼单人×2分与2×筹码' },
+  { key: 'grab_1', label: '4抓1', desc: '末位向其余人让分' },
+  { key: 'grab_2', label: '保三 / 2抓2', desc: '前2赢后2让或全梯度' },
+  { key: 'mode_212', label: '212 / 2v2', desc: '3楼单人×2分与2×积分' },
   { key: 'custom_10p', label: '10人内战', desc: '5v5胜负/伤害/护送王子' },
-  { key: 'vote_culprit', label: '战犯 / 卧底', desc: '投票定发包或抓卧底' },
-  { key: 'none', label: '仅副盘', desc: '只算把挂/牛牛/奖罚' },
+  { key: 'vote_culprit', label: '战犯 / 卧底', desc: '投票定扣分或抓卧底' },
+  { key: 'none', label: '仅互动玩法', desc: '只算把挂/凑十/加扣分' },
 ];
 
 function default212TeamForIndex(idx: number, groupLen: number): Team212Id {
@@ -537,7 +537,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
       bindings
     );
 
-    // 3. Also sync active desktop hooks (持续把挂 → persistentHooks, 单局挂包 → adhocHooks)
+    // 3. Also sync active desktop hooks (持续把挂 → persistentHooks, 单局单挑 → adhocHooks)
     const matchedHooks = matchAssistantHooksToRoomPlayers(
       assistantSetup,
       effectiveRoomPlayers,
@@ -560,7 +560,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
         if (!exists) {
           nextAdhocHooks.push({
             id: generateDraftId('adhoc'),
-            label: `单局挂包 (${mh.ratioLabel})`,
+            label: `单局单挑 (${mh.ratioLabel})`,
             challengerId: mh.playerAId,
             opponentIds: [mh.playerBId],
             stakePerOpponentCents: baseStake,
@@ -603,7 +603,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
     const extras: string[] = [];
     if (renames.length > 0) extras.push(`同步替换了 ${renames.length} 个占位座位名`);
     if (syncedPersistHooks + syncedSingleRoundHooks > 0) {
-      extras.push(`同步 ${syncedPersistHooks + syncedSingleRoundHooks} 条把挂/挂包`);
+      extras.push(`同步 ${syncedPersistHooks + syncedSingleRoundHooks} 条把挂/单挑`);
     }
     const extraSuffix = extras.length > 0 ? `（${extras.join('，')}）` : '';
     setAssistantAlignNote(
@@ -1300,9 +1300,9 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
           : '已填入'
       } ${applied.importedCount} 名队友战绩${winnerNote}${renameNote}${
         applied.suggestedFines.length > 0
-          ? `，检出 ${applied.suggestedFines.length} 条禁炸罚款`
+          ? `，检出 ${applied.suggestedFines.length} 条禁炸扣分`
           : ''
-      } — 核对无误后点右侧或底部「保存第 ${effectiveDraft.roundNumber} 局」即可正式入账。`
+      } — 核对无误后点右侧或底部「保存第 ${effectiveDraft.roundNumber} 局」即可正式计入。`
     );
     setZeroSaveArmed(false);
   };
@@ -1315,7 +1315,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
       : [draft.playerStats[1].playerId];
     const item: AdHocHook = {
       id: generateDraftId('adhoc'),
-      label: is1v4 ? '1v4 围剿包' : '单局挂包 1v1',
+      label: is1v4 ? '1v4 围剿单挑' : '单局单挑 1v1',
       challengerId,
       opponentIds,
       stakePerOpponentCents: rules.main.baseStakeCents,
@@ -1334,7 +1334,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
     const p2 = spec && spec.id !== p1.id ? spec : room.players[1];
     const bet: SideBet = {
       id: generateDraftId('bet'),
-      label: '外围买马',
+      label: '观战互动加分',
       fromPlayerId: p1.id,
       toPlayerId: p2.id,
       amountCents: rules.main.baseStakeCents,
@@ -1451,7 +1451,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
         <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-white/[0.04] border border-white/[0.12] text-zinc-200 text-xs">
           <Eye className="w-4 h-4 shrink-0 text-[#e5c886]" aria-hidden="true" />
           <span>
-            当前为只读同步模式：实时同步查看账单，增改与保存已锁定。
+            当前为只读同步模式：实时同步查看算分明细，增改与保存已锁定。
           </span>
         </div>
       )}
@@ -1734,7 +1734,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
           <div className="flex items-center gap-2 font-medium">
             <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
             <span>
-              正在编辑历史第 <strong>{editingRound.roundNumber}</strong> 局（保存后自动重算总账）
+              正在编辑历史第 <strong>{editingRound.roundNumber}</strong> 局（保存后自动重算总分）
             </span>
           </div>
           <button
@@ -1786,7 +1786,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
             </div>
 
             <span className="text-zinc-500 hidden sm:inline">·</span>
-            <span className="text-zinc-400">本局主盘玩法：</span>
+            <span className="text-zinc-400">本局主局玩法：</span>
             <span className="px-2 py-0.5 rounded-md bg-[#d8b56c]/14 border border-[#d8b56c]/35 text-[#f2dfb0] font-medium">
               {MAIN_MODE_OPTIONS.find((m) => m.key === rules.main.mode)?.label ??
                 rules.main.mode}
@@ -1803,7 +1803,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
             )}
             {draft.voidScope !== 'none' && (
               <span className="px-2 py-0.5 rounded-md bg-rose-500/15 border border-rose-400/35 text-rose-200">
-                {draft.voidScope === 'all' ? '整局流局' : '仅主盘流局'}
+                {draft.voidScope === 'all' ? '整局流局' : '仅主局流局'}
               </span>
             )}
           </div>
@@ -1878,7 +1878,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                 }`}
               >
                 <option value="none">正常结算</option>
-                <option value="main_only">仅主盘流局 (保留把挂/副盘)</option>
+                <option value="main_only">仅主局流局 (保留把挂/互动)</option>
                 <option value="all">整局流局作废 (全流水归0)</option>
               </select>
 
@@ -1986,11 +1986,11 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                   <div className="flex items-center justify-between">
                     <span className="text-zinc-300 font-medium">
                       {rules.main.mode === 'mode_212'
-                        ? '每队筹码'
+                        ? '每队基准分'
                         : rules.main.mode === 'grab_1' &&
                           rules.main.grab1PayoutStyle !== 'per_winner'
-                        ? '单包总金额'
-                        : '基础底注'}
+                        ? '分池总分'
+                        : '基础基准分'}
                     </span>
                     <span className="text-[11px] text-[#e8cb8a] tabular-nums">
                       ≈ {formatRanch(rules.main.baseStakeCents, room.unitPreset, { withEmoji: false })}
@@ -2001,7 +2001,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                       type="number"
                       min={0}
                       step="any"
-                      aria-label="主盘底注金额"
+                      aria-label="主局基准分"
                       value={fromCents(rules.main.baseStakeCents)}
                       onChange={(e) =>
                         updateRules((r) => ({
@@ -2039,13 +2039,13 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
               {/* Mode-specific controls */}
               {rules.main.mode === 'grab_1' && (
                 <div className="p-3 rounded-xl surface-recessed space-y-2">
-                  <span className="text-zinc-300 font-medium block">发包方式与平局</span>
+                  <span className="text-zinc-300 font-medium block">分配方式与平局</span>
                   <div className="flex flex-wrap gap-1.5">
                     {(
                       [
                         { k: 'per_winner', l: '每人1份' },
-                        { k: 'pool_equal', l: '单包平分' },
-                        { k: 'pool_lucky', l: '拼手气' },
+                        { k: 'pool_equal', l: '分池平分' },
+                        { k: 'pool_lucky', l: '随机分池' },
                       ] as const
                     ).map((o) => (
                       <button
@@ -2131,9 +2131,9 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                     }
                     className="w-full px-2.5 py-1.5 rounded-lg input-luxe text-zinc-100"
                   >
-                    <option value="keep3_paired">保三对位 (第5→1, 第4→2, 第3保本)</option>
-                    <option value="keep3_pool_equal">后2合发奖池 → 前2平分</option>
-                    <option value="keep3_pool_lucky">后2合发奖池 → 前2拼手气</option>
+                    <option value="keep3_paired">保三对位 (第5→1, 第4→2, 第3持平)</option>
+                    <option value="keep3_pool_equal">后2合入分池 → 前2平分</option>
+                    <option value="keep3_pool_lucky">后2合入分池 → 前2随机分池</option>
                     <option value="keep3_double_last">保三加重 (第5出2×→1, 第4出1×→2)</option>
                     <option value="full_ladder">全梯度排位 (+2, +1, 0, -1, -2)</option>
                   </select>
@@ -2149,7 +2149,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                       className="px-2 py-1 rounded-lg bg-rose-500/20 border border-rose-400/40 text-rose-200 inline-flex items-center gap-1 cursor-pointer"
                     >
                       <RefreshCw className="w-3 h-3" aria-hidden="true" />
-                      重抽手气
+                      重新随机
                     </button>
                   )}
                   {rules.main.grab2Variant === 'full_ladder' &&
@@ -2208,7 +2208,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
 
               {rules.main.mode === 'mode_212' && (
                 <div className="p-3 rounded-xl surface-recessed space-y-2">
-                  <span className="text-zinc-300 font-medium block">212 / 2+2+场外分队（单人×2，外位不计主盘）</span>
+                  <span className="text-zinc-300 font-medium block">212 / 2+2+场外分队（单人×2，外位不计主局）</span>
                   <div className="flex flex-wrap gap-1.5">
                     <button
                       type="button"
@@ -2326,7 +2326,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                           }))
                         }
                       />
-                      双方王子双倍赏罚 (2×)
+                      双方王子双倍积分 (2×)
                     </label>
                   )}
                   {rules.main.custom10pVariant === 'dual_212' && (
@@ -2483,7 +2483,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                 ) : (
                   <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
                 )}
-                进阶倍率与补偿（输局翻倍 / 断层暴击 / 五杀赏金 / 让分）
+                进阶倍率与补偿（输局翻倍 / 断层暴击 / 五杀高光加分 / 让分）
               </button>
               {onSaveRulesAsRoomDefault && !isReadOnlyView && (
                 <button
@@ -2613,12 +2613,12 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                 </label>
 
                 <div className="inline-flex items-center gap-1.5 text-zinc-300">
-                  <span>五杀赏金/人:</span>
+                  <span>五杀加分/人:</span>
                   <input
                     type="number"
                     min={0}
                     step="any"
-                    aria-label="五杀赏金"
+                    aria-label="五杀加分"
                     value={fromCents(rules.pentakill.bountyPerTeammateCents)}
                     onChange={(e) =>
                       updateRules((r) => ({
@@ -2655,7 +2655,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                         }))
                       }
                     />
-                    主盘×2
+                    主局×2
                   </label>
                 </div>
 
@@ -2746,9 +2746,9 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                 scrollToHooksPanel();
               }}
               className="px-2.5 py-1.5 rounded-lg bg-[#d8b56c]/12 hover:bg-[#d8b56c]/22 border border-[#d8b56c]/35 text-[#f2dfb0] font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
-              title="直接展开持续把挂与单局挂包（1v1 / 1v4 围剿包）"
+              title="直接展开持续把挂与单局单挑（1v1 / 1v4 围剿单挑）"
             >
-              ⚔️ 把挂 / 挂包
+              ⚔️ 把挂 / 单挑
               {activeHookList.length + draft.adhocHooks.length > 0 && (
                 <span className="px-1.5 rounded-full bg-[#d8b56c] text-[#0b0d12] text-[10px] font-bold">
                   {activeHookList.length + draft.adhocHooks.length}
@@ -2760,7 +2760,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
               disabled={isReadOnlyView}
               onClick={fillSimulatedData}
               className="px-2.5 py-1.5 rounded-lg btn-ghost text-zinc-300 inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
-              title="填入随机伤害体验算账"
+              title="填入随机伤害体验算分"
             >
               <Sparkles className="w-3.5 h-3.5 text-[#e5c886]" aria-hidden="true" />
               模拟
@@ -2917,7 +2917,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
               return (
                 <div className="px-3 py-2 rounded-xl border border-dashed border-[#d8b56c]/40 surface-recessed flex flex-wrap items-center justify-between gap-2">
                   <span className="text-zinc-300">
-                    <strong className="text-[#f2dfb0]">场外把挂位（不计 2+2 主盘）：</strong>
+                    <strong className="text-[#f2dfb0]">场外把挂位（不计 2+2 主局）：</strong>
                     {outPlayers.map((op) => nameOf(op.playerId)).join('、')}
                   </span>
                   {!isReadOnlyView && onAddHook && (
@@ -3030,7 +3030,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                   </>
                 )}
                 <th className="py-2 pl-2 text-right font-medium text-[#f2dfb0]">
-                  名次 / 本局净额
+                  名次 / 本局净分
                 </th>
               </tr>
             </thead>
@@ -3106,8 +3106,8 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => openQuickHookCreator(s.playerId)}
-                                  title={`为 ${p?.name || s.playerId} 快速新建把挂或单局挂包`}
-                                  aria-label={`为 ${p?.name || s.playerId} 挂把挂或挂包`}
+                                  title={`为 ${p?.name || s.playerId} 快速新建把挂或单局单挑`}
+                                  aria-label={`为 ${p?.name || s.playerId} 挂把挂或单挑`}
                                   className="px-1 py-0.2 rounded bg-[#d8b56c]/14 hover:bg-[#d8b56c]/28 border border-[#d8b56c]/30 text-[#f2dfb0] text-[10px] font-semibold cursor-pointer"
                                 >
                                   挂
@@ -3185,7 +3185,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                               key={tid}
                               type="button"
                               disabled={isReadOnlyView}
-                              title={tid === 'OUT' ? '场外把挂位：不计 2+2 主盘，自由参与把挂' : `${tid}队`}
+                              title={tid === 'OUT' ? '场外把挂位：不计 2+2 主局，自由参与把挂' : `${tid}队`}
                               onClick={() => updatePlayerStat(s.playerId, { team212: tid })}
                               className={`px-1.5 py-0.5 rounded text-[11px] font-bold cursor-pointer disabled:opacity-50 ${
                                 s.team212 === tid
@@ -3583,7 +3583,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
             }> = [
               {
                 key: 'hooks',
-                label: `⚔️ 把挂 / 挂包${
+                label: `⚔️ 把挂 / 单挑${
                   activeHookList.length + draft.adhocHooks.length > 0
                     ? ` (${activeHookList.length + draft.adhocHooks.length})`
                     : ''
@@ -3593,12 +3593,12 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
               },
               {
                 key: 'niuniu',
-                label: `牛牛${rules.niuniu.enabled ? ' · 开' : ''}`,
+                label: `伤害凑十${rules.niuniu.enabled ? ' · 开' : ''}`,
                 activeFlag: rules.niuniu.enabled,
               },
               {
                 key: 'jinhua',
-                label: `炸金花${rules.jinhua.enabled ? ' · 开' : ''}`,
+                label: `末三位比拼${rules.jinhua.enabled ? ' · 开' : ''}`,
                 activeFlag: rules.jinhua.enabled,
               },
               {
@@ -3608,14 +3608,14 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
               },
               {
                 key: 'fines',
-                label: `禁炸/奖罚${
+                label: `禁炸/加扣分${
                   draft.bonusFines.length > 0 ? ` (${draft.bonusFines.length})` : ''
                 }`,
                 activeFlag: draft.bonusFines.length > 0,
               },
               {
                 key: 'sideBets',
-                label: `外围${
+                label: `观战互动${
                   draft.sideBets.length > 0 ? ` (${draft.sideBets.length})` : ''
                 }`,
                 activeFlag: draft.sideBets.length > 0,
@@ -3652,7 +3652,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                   className="px-2.5 py-1 rounded-lg btn-ghost text-zinc-300 hover:text-[#f2dfb0] inline-flex items-center gap-1 cursor-pointer"
                 >
                   <Plus className="w-3 h-3" aria-hidden="true" />
-                  {showAllSidePots ? '收起附加玩法' : '附加玩法（牛牛/金花/罚款/外围）'}
+                  {showAllSidePots ? '收起附加玩法' : '附加玩法（凑十/末三位/加扣分/互动）'}
                 </button>
               </div>
             );
@@ -3713,7 +3713,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                         ))}
                       </select>
                       <label className="inline-flex items-center gap-1">
-                        <span className="text-zinc-400">基准注:</span>
+                        <span className="text-zinc-400">基准分:</span>
                         <input
                           type="number"
                           min={0.01}
@@ -3770,13 +3770,13 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                         ))}
                       </div>
                       <div className="inline-flex items-center gap-1">
-                        <span className="text-zinc-400">筹码赔率:</span>
+                        <span className="text-zinc-400">积分系数比:</span>
                         <input
                           type="number"
                           min={0.1}
                           max={10}
                           step={0.1}
-                          aria-label="赔率比A"
+                          aria-label="系数比A"
                           value={qhPayoutA}
                           onChange={(e) => setQhPayoutA(e.target.value)}
                           className="w-12 px-1 py-0.5 rounded input-luxe text-center text-emerald-300 tabular-nums"
@@ -3787,7 +3787,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                           min={0.1}
                           max={10}
                           step={0.1}
-                          aria-label="赔率比B"
+                          aria-label="系数比B"
                           value={qhPayoutB}
                           onChange={(e) => setQhPayoutB(e.target.value)}
                           className="w-12 px-1 py-0.5 rounded input-luxe text-center text-emerald-300 tabular-nums"
@@ -3814,7 +3814,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                             口径预览：{nameOf(qhPlayerA)}(伤×{srA}) vs {nameOf(qhPlayerB)}(伤×{srB})（{equivHint}）
                           </div>
                           <div>
-                            筹码赔率 {formatHookRatioLabel(prA, prB)}：{nameOf(qhPlayerA)}胜收 <strong>{aWinGet}</strong> / {nameOf(qhPlayerB)}胜收 <strong>{bWinGet}</strong>
+                            积分系数比 {formatHookRatioLabel(prA, prB)}：{nameOf(qhPlayerA)}胜得 <strong>{aWinGet}</strong> / {nameOf(qhPlayerB)}胜得 <strong>{bWinGet}</strong>
                           </div>
                         </div>
                       );
@@ -3898,7 +3898,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                             )}
                             {hasPR && (
                               <span className="px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-200 text-[10px] font-semibold tabular-nums">
-                                赔率 {formatHookRatioLabel(hook.payoutRatioA, hook.payoutRatioB)}
+                                系数 {formatHookRatioLabel(hook.payoutRatioA, hook.payoutRatioB)}
                               </span>
                             )}
                           </label>
@@ -3978,7 +3978,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
 
               <div className="pt-2 border-t border-white/[0.08] space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-medium text-[#e8cb8a]">② 单局挂包 / 临挂（只算本局 · 1v1 挂包或 1v4 围剿包）</span>
+                  <span className="font-medium text-[#e8cb8a]">② 单局单挑 / 临挂（只算本局 · 1v1 单挑或 1v4 围剿单挑）</span>
                   <div className="flex gap-1.5">
                     <button
                       type="button"
@@ -3987,7 +3987,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                       onClick={() => addAdHocHook(false)}
                       className="px-2.5 py-1 rounded-lg btn-ghost text-zinc-200 disabled:opacity-40 inline-flex items-center gap-1 cursor-pointer"
                     >
-                      <Plus className="w-3 h-3" aria-hidden="true" /> 单局挂包 1v1
+                      <Plus className="w-3 h-3" aria-hidden="true" /> 单局单挑 1v1
                     </button>
                     <button
                       type="button"
@@ -3996,7 +3996,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                       onClick={() => addAdHocHook(true)}
                       className="px-2.5 py-1 rounded-lg bg-[#d8b56c]/16 border border-[#d8b56c]/35 text-[#f2dfb0] disabled:opacity-40 inline-flex items-center gap-1 cursor-pointer"
                     >
-                      <Plus className="w-3 h-3" aria-hidden="true" /> 1v4 围剿包
+                      <Plus className="w-3 h-3" aria-hidden="true" /> 1v4 围剿单挑
                     </button>
                   </div>
                 </div>
@@ -4086,7 +4086,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                       type="number"
                       min={0}
                       step="any"
-                      aria-label="临挂每家注额"
+                      aria-label="临挂每家分值"
                       value={fromCents(ah.stakePerOpponentCents)}
                       onChange={(e) =>
                         setDraft((prev) => ({
@@ -4145,14 +4145,14 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                         className="w-11 px-1 py-0.5 rounded input-luxe text-center text-[#f2dfb0] tabular-nums"
                       />
                     </span>
-                    <span className="inline-flex items-center gap-0.5 text-[11px] text-zinc-400" title="筹码赔率（挑战者押 : 对手押）">
-                      赔
+                    <span className="inline-flex items-center gap-0.5 text-[11px] text-zinc-400" title="积分系数比（挑战者 : 对手）">
+                      系
                       <input
                         type="number"
                         min={0.1}
                         max={10}
                         step={0.1}
-                        aria-label="临挂赔率比A"
+                        aria-label="临挂系数比A"
                         value={ah.payoutRatioA ?? 1}
                         onChange={(e) =>
                           setDraft((prev) => ({
@@ -4172,7 +4172,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                         min={0.1}
                         max={10}
                         step={0.1}
-                        aria-label="临挂赔率比B"
+                        aria-label="临挂系数比B"
                         value={ah.payoutRatioB ?? 1}
                         onChange={(e) =>
                           setDraft((prev) => ({
@@ -4231,7 +4231,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                       const cLose = formatRanch(Math.round(ah.stakePerOpponentCents * prA), room.unitPreset, { withEmoji: false });
                       return (
                         <div className="w-full text-[11px] text-zinc-400 pl-1">
-                          口径：{cName}(伤×{srA}) vs 对手(伤×{srB}) · 每家 {cName}胜收 {cWin} / 败付 {cLose}
+                          口径：{cName}(伤×{srA}) vs 对手(伤×{srB}) · 每家 {cName}胜得 {cWin} / 败让 {cLose}
                         </div>
                       );
                     })()}
@@ -4259,10 +4259,10 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                       }))
                     }
                   />
-                  启用伤害算牛牛
+                  启用伤害凑十
                 </label>
                 <label className="inline-flex items-center gap-1">
-                  <span className="text-zinc-400">底注:</span>
+                  <span className="text-zinc-400">基准分:</span>
                   <input
                     type="number"
                     min={0}
@@ -4281,7 +4281,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                   />
                 </label>
                 <select
-                  aria-label="牛牛取位方式"
+                  aria-label="伤害凑十取位方式"
                   value={rules.niuniu.digitMode}
                   onChange={(e) =>
                     updateRules((r) => ({
@@ -4299,7 +4299,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                   <option value="first_5">取前5位</option>
                 </select>
                 <select
-                  aria-label="牛牛0口径"
+                  aria-label="伤害凑十0口径"
                   value={rules.niuniu.zeroMode}
                   onChange={(e) =>
                     updateRules((r) => ({
@@ -4312,11 +4312,11 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                   }
                   className="px-2 py-1 rounded input-luxe"
                 >
-                  <option value="poker_ten">0=10 (扑克)</option>
-                  <option value="pure_zero">0=0 (可五小牛)</option>
+                  <option value="poker_ten">0=10 (进位)</option>
+                  <option value="pure_zero">0=0 (可五小数)</option>
                 </select>
                 <select
-                  aria-label="牛牛比牌方式"
+                  aria-label="伤害凑十对比方式"
                   value={rules.niuniu.topology}
                   onChange={(e) =>
                     updateRules((r) => ({
@@ -4329,13 +4329,13 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                   }
                   className="px-2 py-1 rounded input-luxe"
                 >
-                  <option value="round_robin">两两通比</option>
-                  <option value="banker">庄闲制</option>
-                  <option value="winner_takes_all">最大通吃</option>
+                  <option value="round_robin">两两对比</option>
+                  <option value="banker">擂主挑战制</option>
+                  <option value="winner_takes_all">榜首独揽</option>
                 </select>
                 {rules.niuniu.topology === 'banker' && (
                   <select
-                    aria-label="牛牛庄家"
+                    aria-label="伤害凑十擂主"
                     value={rules.niuniu.bankerPlayerId || draft.playerStats[0]?.playerId || ''}
                     onChange={(e) =>
                       updateRules((r) => ({
@@ -4347,7 +4347,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                   >
                     {draft.playerStats.map((s) => (
                       <option key={s.playerId} value={s.playerId}>
-                        庄: {nameOf(s.playerId)}
+                        擂主: {nameOf(s.playerId)}
                       </option>
                     ))}
                   </select>
@@ -4389,10 +4389,10 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                       }))
                     }
                   />
-                  启用尾数炸金花（末3位）
+                  启用末三位比拼（末3位）
                 </label>
                 <label className="inline-flex items-center gap-1">
-                  <span className="text-zinc-400">底注:</span>
+                  <span className="text-zinc-400">基准分:</span>
                   <input
                     type="number"
                     min={0}
@@ -4411,7 +4411,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                   />
                 </label>
                 <select
-                  aria-label="炸金花比牌方式"
+                  aria-label="末三位比拼方式"
                   value={rules.jinhua.topology}
                   onChange={(e) =>
                     updateRules((r) => ({
@@ -4424,9 +4424,9 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                   }
                   className="px-2 py-1 rounded input-luxe"
                 >
-                  <option value="round_robin">两两通比</option>
-                  <option value="winner_takes_all">最大通吃</option>
-                  <option value="loser_pays_all">最小发包</option>
+                  <option value="round_robin">两两对比</option>
+                  <option value="winner_takes_all">榜首独揽</option>
+                  <option value="loser_pays_all">末位让分</option>
                 </select>
               </div>
               {preview.jinhuaResults.length > 0 && (
@@ -4516,7 +4516,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                 }
                 className="px-2 py-1 rounded input-luxe"
               >
-                <option value="last_vs_first">末位赔首位</option>
+                <option value="last_vs_first">末位让首位</option>
                 <option value="pairwise">全员两两结</option>
               </select>
             </fieldset>
@@ -4568,26 +4568,26 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                 <button
                   type="button"
                   disabled={!hasEnoughPlayers}
-                  onClick={() => addQuickFineOrBonus('steal_penta', '抢五杀罚款', 'direct')}
+                  onClick={() => addQuickFineOrBonus('steal_penta', '抢五杀扣分', 'direct')}
                   className="px-2 py-1 rounded-lg btn-ghost text-zinc-200 disabled:opacity-40 cursor-pointer"
                 >
-                  + 抢五杀罚款
+                  + 抢五杀扣分
                 </button>
                 <button
                   type="button"
                   disabled={!hasEnoughPlayers}
-                  onClick={() => addQuickFineOrBonus('hit_nexus', '点水晶罚款', 'one_pays_others')}
+                  onClick={() => addQuickFineOrBonus('hit_nexus', '点水晶扣分', 'one_pays_others')}
                   className="px-2 py-1 rounded-lg btn-ghost text-zinc-200 disabled:opacity-40 cursor-pointer"
                 >
-                  + 点水晶罚款
+                  + 点水晶扣分
                 </button>
                 <button
                   type="button"
                   disabled={!hasEnoughPlayers}
-                  onClick={() => addQuickFineOrBonus('first_blood', '赏金事件', 'others_pay_one')}
+                  onClick={() => addQuickFineOrBonus('first_blood', '高光加分', 'others_pay_one')}
                   className="px-2 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-200 disabled:opacity-40 cursor-pointer"
                 >
-                  + 赏金 (队友付1人)
+                  + 高光加分 (队友给1人)
                 </button>
                 <button
                   type="button"
@@ -4607,7 +4607,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                   <input
                     type="text"
                     value={bf.label}
-                    aria-label="奖罚名称"
+                    aria-label="加扣分名称"
                     onChange={(e) =>
                       setDraft((prev) => ({
                         ...prev,
@@ -4619,7 +4619,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                     className="w-36 px-2 py-1 rounded input-luxe"
                   />
                   <select
-                    aria-label="奖罚方向"
+                    aria-label="加扣分方向"
                     value={bf.pattern}
                     onChange={(e) => {
                       const pat = e.target.value as BonusFineItem['pattern'];
@@ -4644,8 +4644,8 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                     }}
                     className="px-2 py-1 rounded input-luxe"
                   >
-                    <option value="one_pays_others">1人赔其余人</option>
-                    <option value="others_pay_one">其余人赏1人</option>
+                    <option value="one_pays_others">1人让其余人</option>
+                    <option value="others_pay_one">其余人给1人加分</option>
                     <option value="direct">A → B</option>
                   </select>
                   <select
@@ -4687,13 +4687,13 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                   >
                     {room.players.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {bf.pattern === 'others_pay_one' ? '收:' : '付:'} {p.name}
+                        {bf.pattern === 'others_pay_one' ? '得:' : '出:'} {p.name}
                       </option>
                     ))}
                   </select>
                   {bf.pattern === 'direct' && (
                     <select
-                      aria-label="收款玩家"
+                      aria-label="得分玩家"
                       value={bf.targetIds[0] || ''}
                       onChange={(e) =>
                         setDraft((prev) => ({
@@ -4718,7 +4718,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                     type="number"
                     min={0}
                     step="any"
-                    aria-label="每人金额"
+                    aria-label="每人分值"
                     value={fromCents(bf.amountPerPersonCents)}
                     onChange={(e) =>
                       setDraft((prev) => ({
@@ -4738,7 +4738,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                   <span className="text-zinc-500">/人</span>
                   <button
                     type="button"
-                    aria-label="删除奖罚"
+                    aria-label="删除加扣分"
                     onClick={() =>
                       setDraft((prev) => {
                         const nextFines = prev.bonusFines.filter((x) => x.id !== bf.id);
@@ -4773,7 +4773,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
               className="p-3 rounded-xl surface-recessed space-y-2 text-xs border-white/[0.08] m-0 min-w-0 disabled:opacity-65"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="text-zinc-400">观战与场上玩家任意对赌</span>
+                <span className="text-zinc-400">观战与场上玩家自定义互动加分</span>
                 <button
                   type="button"
                   disabled={!hasEnoughRoomPlayers}
@@ -4781,7 +4781,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                   onClick={addSideBet}
                   className="px-2.5 py-1 rounded-lg bg-[#d8b56c]/15 border border-[#d8b56c]/35 text-[#f2dfb0] disabled:opacity-40 inline-flex items-center gap-1 cursor-pointer"
                 >
-                  <Plus className="w-3 h-3" aria-hidden="true" /> 添加外围
+                  <Plus className="w-3 h-3" aria-hidden="true" /> 添加互动加分
                 </button>
               </div>
               {draft.sideBets.map((bet) => (
@@ -4792,7 +4792,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                   <input
                     type="text"
                     value={bet.label}
-                    aria-label="外围备注"
+                    aria-label="互动备注"
                     onChange={(e) =>
                       setDraft((prev) => ({
                         ...prev,
@@ -4804,7 +4804,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                     className="w-28 px-2 py-1 rounded input-luxe"
                   />
                   <select
-                    aria-label="外围输家"
+                    aria-label="让分玩家"
                     value={bet.fromPlayerId}
                     onChange={(e) => {
                       const nextFrom = e.target.value;
@@ -4823,13 +4823,13 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                   >
                     {room.players.map((p) => (
                       <option key={p.id} value={p.id}>
-                        付: {p.name}
+                        出: {p.name}
                       </option>
                     ))}
                   </select>
                   <span className="text-zinc-500">→</span>
                   <select
-                    aria-label="外围赢家"
+                    aria-label="得分玩家"
                     value={bet.toPlayerId}
                     onChange={(e) => {
                       const nextTo = e.target.value;
@@ -4848,7 +4848,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                   >
                     {room.players.map((p) => (
                       <option key={p.id} value={p.id}>
-                        收: {p.name}
+                        得: {p.name}
                       </option>
                     ))}
                   </select>
@@ -4856,7 +4856,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                     type="number"
                     min={0}
                     step="any"
-                    aria-label="外围金额"
+                    aria-label="互动分值"
                     value={fromCents(bet.amountCents)}
                     onChange={(e) =>
                       setDraft((prev) => ({
@@ -4872,7 +4872,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                   />
                   <button
                     type="button"
-                    aria-label="删除外围"
+                    aria-label="删除互动项"
                     onClick={() =>
                       setDraft((prev) => ({
                         ...prev,
@@ -4958,17 +4958,17 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
               : !editingRound && !hasEnoughPlayers
               ? '等待至少 2 人入座后保存'
               : editingRound
-              ? '保存修改并重算总账'
+              ? '保存修改并重算总分'
               : zeroSaveArmed && isLikelyEmptyRound
               ? `仍要保存 0 分第 ${effectiveDraft.roundNumber} 局`
               : `确认保存第 ${effectiveDraft.roundNumber} 局`}
           </button>
         </div>
 
-        {/* Lucky Red Packet splits (shown only when lucky mode active) */}
+        {/* Lucky random split preview (shown only when lucky mode active) */}
         {preview.luckySplits.length > 0 && (
           <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/25 text-xs space-y-1">
-            <div className="font-semibold text-rose-200">拼手气拆包结果</div>
+            <div className="font-semibold text-rose-200">随机分池结果</div>
             {preview.luckySplits.map((ls, idx) => {
               const best = Math.max(...ls.shares.map((s) => s.amountCents));
               return (
@@ -4987,7 +4987,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                         showSign: false,
                         withEmoji: false,
                       })}
-                      {sh.amountCents === best ? ' (手气王)' : ''}
+                      {sh.amountCents === best ? ' (最高分)' : ''}
                     </span>
                   ))}
                 </div>
@@ -5003,10 +5003,10 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
               <thead>
                 <tr className="border-b border-white/[0.08] text-zinc-400">
                   <th className="py-1.5 pr-2">玩家</th>
-                  <th className="py-1.5 px-2 text-right">主盘</th>
-                  <th className="py-1.5 px-2 text-right">把挂/临挂</th>
-                  <th className="py-1.5 px-2 text-right">牛牛/金花/差额</th>
-                  <th className="py-1.5 px-2 text-right">赏罚/外围</th>
+                  <th className="py-1.5 px-2 text-right">主局</th>
+                  <th className="py-1.5 px-2 text-right">把挂/单挑</th>
+                  <th className="py-1.5 px-2 text-right">凑十/末三位/差额</th>
+                  <th className="py-1.5 px-2 text-right">加扣分/互动</th>
                   <th className="py-1.5 pl-2 text-right font-semibold text-[#f2dfb0]">合计</th>
                 </tr>
               </thead>

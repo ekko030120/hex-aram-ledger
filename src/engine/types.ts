@@ -27,15 +27,15 @@ export interface UnitPreset {
   id: string;
   name: string;
   description: string;
-  baseUnitName: string; // e.g. "积分" / "馒头" / "元"
+  baseUnitName: string; // e.g. "积分" / "馒头"
   units: RanchUnit[];
 }
 
 export const DEFAULT_UNIT_PRESETS: UnitPreset[] = [
   {
     id: 'streamer',
-    name: '主播大桌档 (100 / 1000 / 10000)',
-    description: '炫神 / 龙神牧场海斗实证口径：1鸡=100、1羊=1,000、1牛=10,000',
+    name: '大比分档 (100 / 1000 / 10000)',
+    description: '海克斯牧场经典大比分口径：1鸡=100、1羊=1,000、1牛=10,000',
     baseUnitName: '馒头',
     units: [
       { id: 'cow', name: '牛', emoji: '🐂', valueCents: 10000 * AMOUNT_SCALE },
@@ -106,7 +106,7 @@ export const BANNED_HEXTECH_AUGMENTS: BannedAugmentInfo[] = [
     apiName: 'FishBait',
     cnName: '鲨鱼诱饵',
     tier: '金色',
-    reason: '阵亡召唤鲨鱼大范围高额AOE伤害，禁炸局三禁之一',
+    reason: '阵亡召唤鲨鱼大范围巨额AOE伤害，禁炸局三禁之一',
   },
 ];
 
@@ -114,14 +114,14 @@ export const VARIANT_TAG_PRESETS: string[] = [
   '禁炸局',
   '严苛随机禁换',
   '马喽局(下家选人)',
-  '一条命红包局',
+  '一条命生存局',
   '明牌伤害局',
   '叠钢局(心之钢)',
   '纯锻体/打铁局',
   '只刷伤害不拿头',
   '治疗量比拼局',
   '镜像出装局',
-  '发包王轮盘局',
+  '末位轮盘玩法',
   '护送王子',
 ];
 

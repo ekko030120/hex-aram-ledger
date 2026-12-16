@@ -12,23 +12,23 @@ export const NIUNIU_RANK_META: Record<
   NiuNiuRankKey,
   { order: number; label: string }
 > = {
-  no_niu: { order: 0, label: '没牛' },
-  niu_1: { order: 1, label: '牛一' },
-  niu_2: { order: 2, label: '牛二' },
-  niu_3: { order: 3, label: '牛三' },
-  niu_4: { order: 4, label: '牛四' },
-  niu_5: { order: 5, label: '牛五' },
-  niu_6: { order: 6, label: '牛六' },
-  niu_7: { order: 7, label: '牛七' },
-  niu_8: { order: 8, label: '牛八' },
-  niu_9: { order: 9, label: '牛九' },
-  niu_niu: { order: 10, label: '牛牛' },
-  straight_niu: { order: 11, label: '顺子牛' },
-  full_house_niu: { order: 12, label: '葫芦牛' },
-  bomb_niu: { order: 13, label: '炸弹牛' },
-  five_small_niu: { order: 14, label: '五小牛' },
-  five_small_bomb: { order: 15, label: '五小加炸(神龙炸弹)' },
-  five_of_a_kind: { order: 16, label: '豹子(五条)' },
+  no_niu: { order: 0, label: '无凑十' },
+  niu_1: { order: 1, label: '凑十·1点' },
+  niu_2: { order: 2, label: '凑十·2点' },
+  niu_3: { order: 3, label: '凑十·3点' },
+  niu_4: { order: 4, label: '凑十·4点' },
+  niu_5: { order: 5, label: '凑十·5点' },
+  niu_6: { order: 6, label: '凑十·6点' },
+  niu_7: { order: 7, label: '凑十·7点' },
+  niu_8: { order: 8, label: '凑十·8点' },
+  niu_9: { order: 9, label: '凑十·9点' },
+  niu_niu: { order: 10, label: '满十' },
+  straight_niu: { order: 11, label: '五连顺' },
+  full_house_niu: { order: 12, label: '三带二' },
+  bomb_niu: { order: 13, label: '四连同' },
+  five_small_niu: { order: 14, label: '五小数' },
+  five_small_bomb: { order: 15, label: '五小四同(21111满贯)' },
+  five_of_a_kind: { order: 16, label: '五连同' },
 };
 
 export interface EvaluatedFiveDigitHand {
@@ -118,23 +118,23 @@ export function evaluateFiveDigits(
   if (isFiveOfAKind) {
     rankKey = 'five_of_a_kind';
     detailNote = isFiveSmall
-      ? `五条相同(${fiveDigits}) 且 满足五小牛(和=${sumVals})`
-      : `五条相同(${fiveDigits})`;
+      ? `五位相同(${fiveDigits}) 且 满足五小数(和=${sumVals})`
+      : `五位相同(${fiveDigits})`;
   } else if (isFiveSmall && isBomb) {
     rankKey = 'five_small_bomb';
-    detailNote = `四条炸弹 + 五小牛(全≤4且和=${sumVals}) 双重触发`;
+    detailNote = `四位相同 + 五小数(全≤4且和=${sumVals}) 双重触发`;
   } else if (isFiveSmall) {
     rankKey = 'five_small_niu';
     detailNote = `5位均≤4且和=${sumVals}≤10`;
   } else if (isBomb) {
     rankKey = 'bomb_niu';
-    detailNote = `四张相同炸弹(${fiveDigits})`;
+    detailNote = `四位相同(${fiveDigits})`;
   } else if (isFullHouse) {
     rankKey = 'full_house_niu';
-    detailNote = `三带二葫芦(${fiveDigits})`;
+    detailNote = `三同带二同(${fiveDigits})`;
   } else if (isStraight) {
     rankKey = 'straight_niu';
-    detailNote = `连续顺子(${sortedValsAsc.join('-')})`;
+    detailNote = `五位连续(${sortedValsAsc.join('-')})`;
   } else {
     // Check all C(5,3) = 10 triples
     let bestNiu = 0;
@@ -178,7 +178,7 @@ export function evaluateFiveDigits(
     rankKey,
     rankLabel:
       isFiveOfAKind && isFiveSmall
-        ? '豹子+五小(五条)'
+        ? '五小五连同'
         : meta.label,
     rankOrder: meta.order,
     multiplier: multipliers[rankKey] ?? 1,
@@ -245,7 +245,7 @@ export function evaluatePlayerNiuNiu(
         rankOrder: meta.order,
         multiplier: config.multipliers.no_niu ?? 1,
         totalCandidates: 0,
-        detailNote: '0 伤害/未录入默认判没牛（不按 00000 豹子计）',
+        detailNote: '0 伤害/未录入默认判无凑十（不按 00000 五连同计）',
       },
       tieVector: [-1, -1, -1, -1, -1],
       allCandidates: [],
@@ -266,7 +266,7 @@ export function evaluatePlayerNiuNiu(
           rankOrder: meta.order,
           multiplier: config.multipliers.no_niu ?? 1,
           totalCandidates: 1,
-          detailNote: `仅${rawStr.length}位数字，按规则判没牛`,
+          detailNote: `仅${rawStr.length}位数字，按规则判无凑十`,
         },
         tieVector: [...rawStr]
           .map((ch) => digitValue(ch, config.zeroMode))
@@ -398,7 +398,7 @@ export function settleNiuNiu(
               toPlayerId: evals[i].result.playerId,
               amountCents: amount,
               category: 'niuniu',
-              note: `牛牛通比: ${evals[i].result.rankLabel}(${evals[i].result.chosenDigits}, ${evals[i].result.multiplier}×) 胜 ${evals[j].result.rankLabel}(${evals[j].result.chosenDigits})`,
+              note: `凑十两两对比: ${evals[i].result.rankLabel}(${evals[i].result.chosenDigits}, ${evals[i].result.multiplier}×) 胜 ${evals[j].result.rankLabel}(${evals[j].result.chosenDigits})`,
             });
           }
         } else if (cmp < 0) {
@@ -409,7 +409,7 @@ export function settleNiuNiu(
               toPlayerId: evals[j].result.playerId,
               amountCents: amount,
               category: 'niuniu',
-              note: `牛牛通比: ${evals[j].result.rankLabel}(${evals[j].result.chosenDigits}, ${evals[j].result.multiplier}×) 胜 ${evals[i].result.rankLabel}(${evals[i].result.chosenDigits})`,
+              note: `凑十两两对比: ${evals[j].result.rankLabel}(${evals[j].result.chosenDigits}, ${evals[j].result.multiplier}×) 胜 ${evals[i].result.rankLabel}(${evals[i].result.chosenDigits})`,
             });
           }
         }
@@ -429,7 +429,7 @@ export function settleNiuNiu(
             toPlayerId: banker.result.playerId,
             amountCents: amount,
             category: 'niuniu',
-            note: `牛牛庄闲: 庄家${banker.result.rankLabel}(${banker.result.multiplier}×) 胜 ${player.result.rankLabel}`,
+            note: `凑十擂主制: 擂主${banker.result.rankLabel}(${banker.result.multiplier}×) 胜 ${player.result.rankLabel}`,
           });
         }
       } else if (cmp < 0) {
@@ -440,7 +440,7 @@ export function settleNiuNiu(
             toPlayerId: player.result.playerId,
             amountCents: amount,
             category: 'niuniu',
-            note: `牛牛庄闲: 闲家${player.result.rankLabel}(${player.result.multiplier}×) 胜 庄家${banker.result.rankLabel}`,
+            note: `凑十擂主制: 挑战者${player.result.rankLabel}(${player.result.multiplier}×) 胜 擂主${banker.result.rankLabel}`,
           });
         }
       }
@@ -462,7 +462,7 @@ export function settleNiuNiu(
             toPlayerId: winner.result.playerId,
             amountCents: amount,
             category: 'niuniu',
-            note: `牛牛最大通吃: ${winner.result.rankLabel}(${winner.result.chosenDigits}, ${winner.result.multiplier}×)`,
+            note: `凑十榜首独揽: ${winner.result.rankLabel}(${winner.result.chosenDigits}, ${winner.result.multiplier}×)`,
           });
         }
       }

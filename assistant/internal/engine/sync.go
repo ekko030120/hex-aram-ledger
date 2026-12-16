@@ -124,7 +124,7 @@ func hudSetupLines(ds damage.StateSnapshot) (string, string) {
 			}
 		}
 		if active == 1 {
-			return "当前仅你 1 人，等待车友进房", "单排路人局不会自动入账 · 车友进房后自动同步"
+			return "当前仅你 1 人，等待车友进房", "单排路人局不会自动计入 · 车友进房后自动同步"
 		}
 	}
 	play := playedMode(ds)

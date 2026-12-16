@@ -73,7 +73,7 @@ describe('Simplified UI & button-reliability regression suite', () => {
         onOpenLiveSyncModal={() => {}}
       />
     );
-    expect(html).toContain('创建本地离线房间并开始记账');
+    expect(html).toContain('创建本地离线房间并开始算分');
     expect(html).not.toContain('最近参与 (0)');
   });
 
@@ -88,10 +88,10 @@ describe('Simplified UI & button-reliability regression suite', () => {
         onSaveRound={() => {}}
       />
     );
-    expect(htmlBlank).not.toContain('全员同分主盘作废');
+    expect(htmlBlank).not.toContain('全员同分主局作废');
     expect(htmlBlank).toContain('确认保存第 1 局');
-    // 把挂 / 挂包 entry must ALWAYS be visible on blank rounds without clicking 附加玩法 first
-    expect(htmlBlank).toContain('把挂 / 挂包');
+    // 把挂 / 单挑 entry must ALWAYS be visible on blank rounds without clicking 附加玩法 first
+    expect(htmlBlank).toContain('把挂 / 单挑');
 
     const htmlReadOnly = renderToStaticMarkup(
       <RecordRoundTab
@@ -111,7 +111,7 @@ describe('Simplified UI & button-reliability regression suite', () => {
     const html = renderToStaticMarkup(
       <RulesEncyclopediaTab isReadOnlyView onQuickApplyRule={() => {}} />
     );
-    expect(html).toContain('只读/封账模式下不可修改房间规则');
+    expect(html).toContain('只读/归档模式下不可修改房间规则');
   });
 
   it('LiveSyncModal shows switch-back banner when user views a different local room while synced', () => {

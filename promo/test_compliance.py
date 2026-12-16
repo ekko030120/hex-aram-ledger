@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""
+Automated zero-sensitive-word & zero-real-IGN compliance regression suite for
+promo scripts, subtitles, Bilibili/GitHub copy, README, DISCLAIMER, docs, companion & deploy files.
+"""
+
+from __future__ import annotations
+
+import re
+import sys
+import unittest
+from pathlib import Path
+
+PROMO_DIR = Path(__file__).resolve().parent
+REPO_ROOT = PROMO_DIR.parent
+
+sys.path.insert(0, str(PROMO_DIR))
+import generate_tutorial_audio as gta
+import build_tutorial_video as btv
+
+
+EXTRA_DOC_FORBIDDEN = re.compile(
+    r"红包|发包|拆包|拼手气|手气王|挂包|围剿包|单包|"
+    r"赌|押注|下注|底注|基准注|挂注|注额|筹码|赔率|买马|外围|"
+    r"资金|现金|人民币|块钱|转账|收款|付款|打款|提现|充值|支付|实付|"
+    r"账本|记账|算账|总账|结账|封账|入账|混账|分账|账单|对账|台账|账目|"
+    r"结清|盈亏|净额|余额|金额|计费|保本|破产|"
+    r"牛牛|炸金花|神龙炸弹|五小牛|顺子牛|葫芦牛|炸弹牛|扑克|豹子|庄闲|庄家|闲家|通吃|通比|"
+    r"主盘|副盘|赏金|罚款|罚则|赏罚|特赏|"
+    r"微信|外挂|注入|内存|脚本|作弊|封号|防封|绕过|抓包|修改游戏|改游戏|篡改|"
+    r"无关风月|折木夏凪|夏夏夏夏夏小蝶|ElectronicsS|落水不及我意深|"
+    r"#86762|#16538|#38147|#58516|#54476",
+    re.IGNORECASE,
+)
+
+
+class PromoAndDocsComplianceTests(unittest.TestCase):
+    def test_tutorial_audio_scenes_are_100_percent_compliant(self) -> None:
+        self.assertGreaterEqual(len(gta.SCENES), 8)
+        for sc in gta.SCENES:
+            gta.assert_compliant(f"scene:{sc['id']}:text", sc["text"])
+            gta.assert_compliant(f"scene:{sc['id']}:subtitle", sc["subtitle"])
+            self.assertIsNone(EXTRA_DOC_FORBIDDEN.search(sc["text"]), f"Matched in text: {sc['text']}")
+            self.assertIsNone(EXTRA_DOC_FORBIDDEN.search(sc["subtitle"]), f"Matched in subtitle: {sc['subtitle']}")
+
+    def test_tutorial_video_onscreen_strings_are_100_percent_compliant(self) -> None:
+        btv.validate_all_onscreen_strings()
+
+    def test_all_public_docs_promo_and_companion_files_have_zero_sensitive_words_and_zero_real_igns(self) -> None:
+        targets = [
+            REPO_ROOT / "README.md",
+            REPO_ROOT / "DISCLAIMER.md",
+            REPO_ROOT / "docs" / "玩法与使用流程.md",
+            PROMO_DIR / "BILIBILI_POST.md",
+            PROMO_DIR / "hex-aram-promo.srt",
+            PROMO_DIR / "build_tutorial_video.py",
+            PROMO_DIR / "build_promo.py",
+            PROMO_DIR / "generate_audio.py",
+            PROMO_DIR / "capture_shots.py",
+            REPO_ROOT / "companion" / "lcu_bridge.py",
+            REPO_ROOT / "deploy" / "DEPLOYMENT.md",
+            REPO_ROOT / "deploy" / "deploy_huawei.py",
+            REPO_ROOT / "deploy" / ".env.example",
+        ]
+        v253_srt = PROMO_DIR / "hex-aram-tutorial-v253.srt"
+        if v253_srt.is_file():
+            targets.append(v253_srt)
+
+        violations: list[str] = []
+        for fp in targets:
+            self.assertTrue(fp.is_file(), f"Missing expected file: {fp}")
+            text = fp.read_text(encoding="utf-8")
+            for idx, line in enumerate(text.splitlines(), 1):
+                m = EXTRA_DOC_FORBIDDEN.search(line)
+                if m:
+                    violations.append(f"{fp.relative_to(REPO_ROOT)}:{idx} -> {m.group(0)!r} | {line.strip()[:80]}")
+        self.assertEqual(violations, [], "Compliance/privacy violations found:\n" + "\n".join(violations))
+
+    def test_disclaimer_has_required_legal_elements_and_no_placeholders(self) -> None:
+        text = (REPO_ROOT / "DISCLAIMER.md").read_text(encoding="utf-8")
+        self.assertNotIn("[联系邮箱]", text)
+        self.assertNotIn("your-email@example.com", text)
+        self.assertIn("https://github.com/ekko030120/hex-aram-ledger/issues", text)
+        self.assertIn("isn't endorsed by Riot Games", text)
+        self.assertIn('Legal Jibber Jabber', text)
+        self.assertIn("纯虚拟统计符号", text)
+        self.assertIn("14 天", text)
+        self.assertIn("7 天", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

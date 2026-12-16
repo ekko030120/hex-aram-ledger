@@ -71,7 +71,7 @@ func TestLedgerEachForThemselvesLowestGivesEveryoneOne(t *testing.T) {
 		t.Fatalf("expected 4 people to play 各自为战, got mode=%s picked=%s", rr.Mode, rr.PickedMode)
 	}
 	wantNet(t, "抓1", netByName(rr.Ledger), map[string]int{"甲": 100, "乙": 100, "丙": 100, "丁": -300})
-	if !strings.Contains(rr.ReportText, "【本局记账") || !strings.Contains(rr.ReportText, "丁 → 甲 1分") {
+	if !strings.Contains(rr.ReportText, "【本局算分") || !strings.Contains(rr.ReportText, "丁 → 甲 1分") {
 		t.Fatalf("expected the copied report to carry the game's entries, got:\n%s", rr.ReportText)
 	}
 
@@ -186,6 +186,15 @@ func TestSettleBalancesZeroSumAndFewPayments(t *testing.T) {
 	check("greedy", []LedgerBalance{{Key: "a", Net: 500}, {Key: "b", Net: 100}, {Key: "c", Net: -300}, {Key: "d", Net: -300}}, 3)
 	check("one loser", []LedgerBalance{{Key: "a", Net: 100}, {Key: "b", Net: 100}, {Key: "c", Net: 100}, {Key: "d", Net: 100}, {Key: "e", Net: -400}}, 4)
 	check("even", []LedgerBalance{{Key: "a", Net: 0}, {Key: "b", Net: 0}}, 0)
+	// Exact Bitmask DP must partition {+700,-400,-300} and {+500,+100,-600} into 4 steps (greedy takes 5).
+	check("bitmask dp beats greedy", []LedgerBalance{
+		{Key: "a", Name: "A", Net: 700},
+		{Key: "b", Name: "B", Net: -400},
+		{Key: "c", Name: "C", Net: -300},
+		{Key: "d", Name: "D", Net: 500},
+		{Key: "e", Name: "E", Net: 100},
+		{Key: "f", Name: "F", Net: -600},
+	}, 4)
 }
 
 // Two friends queued among strangers: only the two count, they play 1v1 and the lower gives the higher.
@@ -266,7 +275,7 @@ func TestRemarkMergesAccountsOfOnePerson(t *testing.T) {
 	if names != 1 {
 		t.Fatalf("expected one 老王 on the board, got %+v", snap.Leaderboard.Entries)
 	}
-	if !strings.Contains(snap.NightLedger.Text, "老王") || !strings.Contains(snap.NightLedger.Text, "散场结清") {
+	if !strings.Contains(snap.NightLedger.Text, "老王") || !strings.Contains(snap.NightLedger.Text, "散场清分") {
 		t.Fatalf("expected the night's text to use the remark, got %q", snap.NightLedger.Text)
 	}
 

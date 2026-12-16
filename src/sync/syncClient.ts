@@ -204,7 +204,7 @@ export function buildInviteMessage(options: {
     lines.push(`换算口径：${options.unitLabel}`);
   }
   lines.push(`直达上桌链接：${options.shareUrl}`);
-  lines.push(`（点链接直接入座同步记账，局末自动算最少次转账，纯统计不涉资金）`);
+  lines.push(`（点链接直接入座同步算分，局末自动算最少步数清分）`);
   return lines.join('\n');
 }
 

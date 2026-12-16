@@ -14,7 +14,7 @@ const WEB_MODE_LABELS: Record<MainMode, string> = {
   mode_212: '212 / 2v2',
   custom_10p: '10人内战',
   vote_culprit: '战犯 / 卧底',
-  none: '仅副盘',
+  none: '仅互动玩法',
 };
 
 interface AssistantSetupStripProps {
@@ -118,7 +118,7 @@ export function AssistantSetupStrip({
                 key={`${h.playerA}_${h.playerB}_${idx}`}
                 className="px-2 py-0.5 rounded-md bg-white/[0.05] border border-white/[0.08]"
               >
-                {h.singleRound ? '🎁 单局挂包' : '⚔️ 把挂'} {h.playerA} vs {h.playerB}（{h.ratioLabel}）
+                {h.singleRound ? '⚔️ 单局单挑' : '⚔️ 把挂'} {h.playerA} vs {h.playerB}（{h.ratioLabel}）
               </span>
             ))}
         </div>

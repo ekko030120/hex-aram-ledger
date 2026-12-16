@@ -3,8 +3,8 @@
 Render a polished 1080p Bilibili promotional video (promo/hex-aram-promo.mp4)
 and a high-CTR 1920x1080 Bilibili cover (promo/bilibili-cover.png) showcasing BOTH:
   - The 3-tab Windows desktop auto-damage assistant (HexAramAssistant.exe, 7.8 MB), AND
-  - The Web Hex ARAM Ranch Ledger (鸡/羊/牛/馒头, 5-digit 伤害算牛牛 & 21111 神龙炸弹,
-    跨局把挂, 中途下桌结清, Bitmask DP minimal transfers at https://hd.thewzy.com).
+  - The Web Hex ARAM Ranch Scorer (鸡/羊/牛/馒头, 5-digit 伤害凑十 & 21111 五小四同,
+    跨局把挂, 中途下桌清分, Bitmask DP minimal steps at https://hd.thewzy.com).
 """
 
 from __future__ import annotations
@@ -388,7 +388,7 @@ def build_bilibili_cover(
     cover = Image.alpha_composite(cover, glow)
 
     # Right side layered floating real UI cards:
-    # Back-top = Web Ranch Ledger (鸡/羊/牛 + Bitmask DP 最少转账), Front-bottom = Desktop Dual-Layer Settlement
+    # Back-top = Web Ranch Scorer (鸡/羊/牛 + Bitmask DP 最少清分), Front-bottom = Desktop Dual-Layer Settlement
     card_back = shot_ranch.resize(
         (900, int(round(900 * shot_ranch.height / shot_ranch.width))), Image.Resampling.LANCZOS
     )
@@ -419,8 +419,8 @@ def build_bilibili_cover(
     draw.text((lx + 4, 186), "海克斯大乱斗", font=f_big1, fill=(0, 0, 0, 150))
     draw.text((lx, 182), "海克斯大乱斗", font=f_big1, fill=C_TEXT)
 
-    draw.text((lx + 4, 324), "牧场账本神器", font=f_big2, fill=(0, 0, 0, 155))
-    draw.text((lx, 320), "牧场账本神器", font=f_big2, fill=C_ACCENT)
+    draw.text((lx + 4, 324), "牧场算分工具", font=f_big2, fill=(0, 0, 0, 155))
+    draw.text((lx, 320), "牧场算分工具", font=f_big2, fill=C_ACCENT)
 
     # Dual-tone accent bar (terracotta + gold)
     draw.rounded_rectangle([lx, 480, lx + 170, 490], radius=5, fill=C_ACCENT)
@@ -429,7 +429,7 @@ def build_bilibili_cover(
     # Crisp value proposition line
     draw.text(
         (lx, 514),
-        "自动抓伤害 · 鸡羊牛牧场 · 21111 算牛牛 · 最少转账",
+        "自动抓伤害 · 鸡羊牛牧场 · 21111 伤害凑十 · 最少清分",
         font=load_font(31, True),
         fill=C_TEXT_SEC,
     )
@@ -438,7 +438,7 @@ def build_bilibili_cover(
     pill_y = 602
     pills = [
         ("三标签桌面助手 · 2+2+1 抽签 & >2/3 投票", (217, 119, 87, 56), C_ACCENT_BRIGHT, (217, 119, 87, 215)),
-        ("鸡羊牛双显 · 把挂大比分 · Bitmask DP 转账", (229, 185, 92, 44), C_GOLD_BRIGHT, (229, 185, 92, 200)),
+        ("鸡羊牛双显 · 把挂大比分 · Bitmask DP 清分", (229, 185, 92, 44), C_GOLD_BRIGHT, (229, 185, 92, 200)),
         ("7.8 MB 免安装 · WeGame 免管理员 · 开源免费", (91, 185, 140, 42), C_OK, (91, 185, 140, 195)),
     ]
     f_cpill = load_font(28, True)
@@ -589,12 +589,12 @@ def main() -> None:
                 draw = ImageDraw.Draw(frame, "RGBA")
                 draw_centered_text(
                     draw, W // 2, 404 + int((1 - tp) * 30),
-                    "海克斯大乱斗 · 牧场账本 & 桌面助手",
+                    "海克斯大乱斗 · 牧场算分 & 桌面助手",
                     F_HUGE, (*C_TEXT, int(255 * tp)),
                 )
                 draw_centered_text(
                     draw, W // 2, 512 + int((1 - tp) * 20),
-                    "桌面自动抓伤害 · 鸡羊牛牧场账本 · 21111 算牛牛 · 免费开源",
+                    "桌面自动抓伤害 · 鸡羊牛牧场算分 · 21111 伤害凑十 · 免费开源",
                     load_font(33, True), (*C_TEXT_SEC, int(255 * tp)),
                 )
 
@@ -602,7 +602,7 @@ def main() -> None:
                 if line_w > 4:
                     draw.rounded_rectangle([W // 2 - line_w, 588, W // 2 + line_w, 594], radius=3, fill=C_ACCENT)
 
-                tags = ["三标签桌面自动抓伤害", "鸡羊牛 · 把挂 · Bitmask DP", "5 位数算牛牛 · 21111 神龙炸弹"]
+                tags = ["三标签桌面自动抓伤害", "鸡羊牛 · 把挂 · Bitmask DP", "5 位数伤害凑十 · 21111 五小四同"]
                 tag_ws = []
                 for lbl in tags:
                     bb = draw.textbbox((0, 0), lbl, font=F_TAG)
@@ -780,8 +780,8 @@ def main() -> None:
 
             elif sid == "ranch":
                 draw_header_ribbon(
-                    frame, "06 / 牧场账本",
-                    "鸡 / 羊 / 牛 / 馒头双显 · 跨局把挂 · Bitmask DP 全局最少转账",
+                    frame, "06 / 牧场算分",
+                    "鸡 / 羊 / 牛 / 馒头双显 · 跨局把挂 · Bitmask DP 全局最少清分",
                     p, accent=C_GOLD, accent_bright=C_GOLD_BRIGHT,
                 )
                 ep = ease_out_cubic(min(1.0, p / 0.15))
@@ -816,7 +816,7 @@ def main() -> None:
                     # Place badge cleanly in the wide empty middle of the 把挂大比分 card (zero text behind!)
                     draw_pill(
                         frame, box[0] + int(bw * 0.545), box[1] + int(bh * 0.772),
-                        "全员盈亏排行 · 中途下桌结清 · 跨局把挂大比分",
+                        "全员净分排行 · 中途下桌清分 · 跨局把挂大比分",
                         F_SMALL,
                         bg=(184, 134, 42, int(244 * sa)),
                         fg=(255, 252, 240, int(255 * sa)),
@@ -825,8 +825,8 @@ def main() -> None:
 
             elif sid == "niuniu":
                 draw_header_ribbon(
-                    frame, "07 / 伤害算牛牛",
-                    "5 位数伤害算牛牛 · C(n,5) 最优枚举 · 21111 神龙炸弹",
+                    frame, "07 / 伤害凑十",
+                    "5 位数伤害凑十 · C(n,5) 最优枚举 · 21111 五小四同",
                     p, accent=C_GOLD, accent_bright=C_GOLD_BRIGHT,
                 )
                 ep = ease_out_cubic(min(1.0, p / 0.15))
@@ -845,7 +845,7 @@ def main() -> None:
                     # Place badge cleanly in the pure empty band to the right of sub-tabs (zero overlap!)
                     draw_pill(
                         frame, box[0] + int(bw * 0.575), box[1] + int(bh * 0.124),
-                        "21111 秒认神龙炸弹 (15×) · 6/7 位枚举最优 5 位",
+                        "21111 秒认五小四同 (15×) · 6/7 位枚举最优 5 位",
                         F_SMALL,
                         bg=(184, 134, 42, int(244 * sa)),
                         fg=(255, 252, 240, int(255 * sa)),
@@ -861,7 +861,7 @@ def main() -> None:
                     # Place badge cleanly inside the empty lower half of the right card (zero overlap, directly inside spotlight!)
                     draw_pill(
                         frame, box[0] + int(bw * 0.625), box[1] + int(bh * 0.760),
-                        "尾数炸金花 + 零和拼手气拆包",
+                        "末三位比拼 + 零和随机分池",
                         F_SMALL,
                         bg=(42, 138, 96, int(244 * sa)),
                         fg=(255, 255, 255, int(255 * sa)),
@@ -914,12 +914,12 @@ def main() -> None:
                 draw = ImageDraw.Draw(frame, "RGBA")
                 draw_centered_text(
                     draw, W // 2, 198 + int((1 - ep) * 18),
-                    "海克斯大乱斗 · 牧场账本 & 桌面助手",
+                    "海克斯大乱斗 · 牧场算分 & 桌面助手",
                     F_HERO, (*C_TEXT, int(255 * ep)),
                 )
                 draw_centered_text(
                     draw, W // 2, 272 + int((1 - ep) * 14),
-                    "桌面自动抓伤害 · 鸡羊牛牧场 · 21111 算牛牛 · Bitmask DP 最少转账",
+                    "桌面自动抓伤害 · 鸡羊牛牧场 · 21111 伤害凑十 · Bitmask DP 最少清分",
                     load_font(28, True), (*C_TEXT_SEC, int(255 * ep)),
                 )
 
@@ -952,7 +952,7 @@ def main() -> None:
                 if up > 0.02:
                     draw_pill(
                         frame, W // 2, 520 + int((1 - up) * 16),
-                        "在线牧场账本 & 官网高速直连：https://hd.thewzy.com",
+                        "在线牧场算分 & 官网高速直连：https://hd.thewzy.com",
                         F_URL,
                         bg=(36, 36, 34, int(242 * up)),
                         fg=(246, 244, 238, int(255 * up)),

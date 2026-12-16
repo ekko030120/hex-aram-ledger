@@ -6,15 +6,14 @@ import (
 	"strings"
 )
 
-// LedgerRule turns every settled game into "who owes whom". Games are only recorded: nothing is
-// settled until the end of the night, when the net results become one short list of payments.
-// Amounts are in hundredths of a unit (100 = 1 分). The desktop app keeps neutral wording (分 /
-// 主盘 / 结清); the table may rename the unit to whatever it calls it.
+// LedgerRule turns every settled game into point deltas. Games are accumulated automatically and
+// cleared in minimum steps at the end of the night. Amounts are in hundredths of a unit (100 = 1 分).
+// The desktop app keeps neutral wording (分 / 主局 / 清分); the table may rename the unit (e.g. 鸡).
 type LedgerRule struct {
 	Unit         string `json:"unit"`         // display unit, 「分」 by default
-	MainStake    int    `json:"mainStake"`    // 主盘: 抓1 lowest gives each other player this; team games per two-person member
-	HookStake    int    `json:"hookStake"`    // 挂包: per pair per game, the lower gives the higher this
-	AllPairsHook bool   `json:"allPairsHook"` // 全员互挂: with 3+ players, every pair of them also has a 挂包
+	MainStake    int    `json:"mainStake"`    // 主局: 抓1 lowest records this for each other player; team games per two-person member
+	HookStake    int    `json:"hookStake"`    // 单挑: per pair per game, the lower records this to the higher
+	AllPairsHook bool   `json:"allPairsHook"` // 全员互挂: with 3+ players, every pair of them also has a 1v1 单挑
 }
 
 const (
@@ -23,7 +22,7 @@ const (
 	ledgerKindHook = "hook"
 )
 
-// DefaultLedgerRule: 主盘 1 分, 挂包 1 分, no automatic all-pairs hooks.
+// DefaultLedgerRule: 主局 1 分, 单挑 1 分, no automatic all-pairs hooks.
 func DefaultLedgerRule() LedgerRule {
 	return LedgerRule{Unit: "分", MainStake: 100, HookStake: 100}
 }
@@ -71,7 +70,7 @@ type LedgerBalance struct {
 	Net   int    `json:"net"`
 }
 
-// LedgerTransfer is one payment of the end-of-night settlement (结清).
+// LedgerTransfer is one step of the end-of-night minimum-step clearance (清分).
 type LedgerTransfer struct {
 	FromKey  string `json:"fromKey"`
 	FromName string `json:"fromName"`
@@ -119,14 +118,14 @@ func isLocalOnlyPlayerID(id string) bool {
 		strings.HasPrefix(id, "ing_")
 }
 
-// computeRoundLedger records who owes whom for one settled game. note explains a voided 主盘.
+// computeRoundLedger records score deltas for one settled game. note explains a voided 主局.
 //
-//   - 各自为战 (抓1): the lowest gives every other player one 主盘 stake.
+//   - 各自为战 (抓1): the lowest gives every other player one 主局 unit.
 //   - Team games (212 / 2+2 / 十人): the lowest group gives to the highest group, the groups in
-//     between neither win nor lose. Both sides move the same total: a two-person group gives or gets
+//     between stay neutral. Both sides move the same total: a two-person group gives or gets
 //     one stake per member, 212's lone 3楼 player gives or gets two (the doubled seat).
-//   - A tie at the deciding place voids the 主盘 (挂包 still count).
-//   - 挂包: each 把挂 / 单局挂包 result costs the loser one 挂包; with 全员互挂 every other pair of
+//   - A tie at the deciding place voids the 主局 (单挑 still count).
+//   - 单挑: each 把挂 / 单局单挑 result moves one 单挑 unit; with 全员互挂 every other pair of
 //     the game (3+ players) compares raw damage the same way.
 func computeRoundLedger(rr RoundResult, rule LedgerRule) (lines []LedgerLine, note string) {
 	if rr.IsRemake {
@@ -156,26 +155,26 @@ func computeRoundLedger(rr RoundResult, rule LedgerRule) (lines []LedgerLine, no
 		top, bottom := groups[0], groups[len(groups)-1]
 		switch {
 		case top.ScoredDamage == bottom.ScoredDamage:
-			note = "全员计分相同，本局主盘作废"
+			note = "全员计分相同，本局主局作废"
 		case rr.Mode == ModeSolo:
 			if groups[len(groups)-2].ScoredDamage == bottom.ScoredDamage {
-				note = "垫底并列，本局主盘作废（挂包照常）"
+				note = "垫底并列，本局主局作废（单挑照常）"
 				break
 			}
 			loser := bottom.Players[0]
 			for _, g := range groups[:len(groups)-1] {
-				add(ledgerKindMain, loser, g.Players[0], rule.MainStake, "主盘 · 垫底")
+				add(ledgerKindMain, loser, g.Players[0], rule.MainStake, "主局 · 垫底")
 			}
 		default:
 			if groups[1].ScoredDamage == top.ScoredDamage {
-				note = "第一名组并列，本局主盘作废（挂包照常）"
+				note = "第一名组并列，本局主局作废（单挑照常）"
 				break
 			}
 			if groups[len(groups)-2].ScoredDamage == bottom.ScoredDamage {
-				note = "最后一名组并列，本局主盘作废（挂包照常）"
+				note = "最后一名组并列，本局主局作废（单挑照常）"
 				break
 			}
-			why := fmt.Sprintf("主盘 · %s 输给 %s", bottom.Label, top.Label)
+			why := fmt.Sprintf("主局 · %s 输给 %s", bottom.Label, top.Label)
 			payTeam(bottom.Players, top.Players, rule.MainStake, func(from, to SettledPlayer, amount int) {
 				add(ledgerKindMain, from, to, amount, why)
 			})
@@ -205,9 +204,9 @@ func computeRoundLedger(rr RoundResult, rule LedgerRule) (lines []LedgerLine, no
 			covered[pairKey(personKey(a), personKey(b))] = true
 			switch h.WinnerID {
 			case h.PlayerAID:
-				add(ledgerKindHook, b, a, rule.HookStake, "挂包")
+				add(ledgerKindHook, b, a, rule.HookStake, "单挑")
 			case h.PlayerBID:
-				add(ledgerKindHook, a, b, rule.HookStake, "挂包")
+				add(ledgerKindHook, a, b, rule.HookStake, "单挑")
 			}
 		}
 		if rule.AllPairsHook && len(counted) >= 3 {
@@ -365,9 +364,92 @@ func (e *Engine) computeNightLedgerLocked() NightLedger {
 	return nl
 }
 
-// settleBalances turns net results into few payments: exact matches first, then the largest
-// debtor pays the largest creditor. At most (people - 1) payments, usually far fewer.
+// settleBalances turns net results into the minimum number of clearance steps.
+// For <= 12 non-zero participants (every standard 5p/10p ARAM table) it uses exact Bitmask DP
+// to maximize zero-sum subsets (achieving the global minimum M - k steps, matching the Web app);
+// for larger tables it falls back to exact-pair matching + greedy simplification.
 func settleBalances(balances []LedgerBalance) []LedgerTransfer {
+	nonZero := make([]LedgerBalance, 0, len(balances))
+	total := 0
+	for _, b := range balances {
+		if b.Net != 0 {
+			nonZero = append(nonZero, b)
+			total += b.Net
+		}
+	}
+	if len(nonZero) < 2 {
+		return nil
+	}
+	if total == 0 && len(nonZero) <= 12 {
+		return settleBalancesBitmaskDP(nonZero)
+	}
+	return settleBalancesGreedy(nonZero)
+}
+
+func settleBalancesBitmaskDP(items []LedgerBalance) []LedgerTransfer {
+	n := len(items)
+	full := (1 << n) - 1
+	subsetSum := make([]int, 1<<n)
+	for mask := 1; mask <= full; mask++ {
+		lsb := mask & -mask
+		idx := 0
+		for (1 << idx) != lsb {
+			idx++
+		}
+		subsetSum[mask] = subsetSum[mask^lsb] + items[idx].Net
+	}
+	// dp[mask] = max number of disjoint non-empty zero-sum subsets partitioning mask (0 if impossible).
+	dp := make([]int, 1<<n)
+	parent := make([]int, 1<<n)
+	for mask := 1; mask <= full; mask++ {
+		if subsetSum[mask] != 0 {
+			continue
+		}
+		best := 1
+		bestSub := mask
+		// Enumerate proper non-empty subsets of mask.
+		for sub := (mask - 1) & mask; sub > 0; sub = (sub - 1) & mask {
+			if dp[sub] > 0 && dp[mask^sub] > 0 {
+				cand := dp[sub] + dp[mask^sub]
+				if cand > best {
+					best = cand
+					bestSub = sub
+				}
+			}
+		}
+		dp[mask] = best
+		parent[mask] = bestSub
+	}
+	var groups [][]LedgerBalance
+	var collect func(mask int)
+	collect = func(mask int) {
+		if mask == 0 {
+			return
+		}
+		sub := parent[mask]
+		if sub == 0 || sub == mask {
+			grp := make([]LedgerBalance, 0, n)
+			for i := 0; i < n; i++ {
+				if (mask & (1 << i)) != 0 {
+					grp = append(grp, items[i])
+				}
+			}
+			groups = append(groups, grp)
+			return
+		}
+		collect(sub)
+		collect(mask ^ sub)
+	}
+	collect(full)
+
+	out := make([]LedgerTransfer, 0, n)
+	for _, grp := range groups {
+		out = append(out, settleBalancesGreedy(grp)...)
+	}
+	return out
+}
+
+func settleBalancesGreedy(balances []LedgerBalance) []LedgerTransfer {
 	type acct struct {
 		key, name string
 		amt       int
@@ -453,20 +535,20 @@ func formatNightLedgerText(nl NightLedger, sessionDate string) string {
 	if len(sessionDate) == len("2006-01-02") {
 		dateLabel = " · " + sessionDate[5:]
 	}
-	fmt.Fprintf(&b, "【今晚记账%s · 共 %d 局 · 单位：%s】\n", dateLabel, nl.Rounds, unit)
+	fmt.Fprintf(&b, "【今晚算分%s · 共 %d 局 · 单位：%s】\n", dateLabel, nl.Rounds, unit)
 	parts := make([]string, 0, len(nl.Balances))
 	for _, bal := range nl.Balances {
 		parts = append(parts, fmt.Sprintf("%s %s", bal.Name, formatSignedLedgerAmount(bal.Net)))
 	}
-	b.WriteString("今晚净额：" + strings.Join(parts, "、") + "\n")
+	b.WriteString("今晚净分：" + strings.Join(parts, "、") + "\n")
 	if len(nl.Transfers) == 0 {
-		b.WriteString("散场结清：大家持平，不用结")
+		b.WriteString("散场清分：大家持平，无需清分")
 		return b.String()
 	}
 	tparts := make([]string, 0, len(nl.Transfers))
 	for _, t := range nl.Transfers {
 		tparts = append(tparts, fmt.Sprintf("%s → %s %s%s", t.FromName, t.ToName, FormatLedgerAmount(t.Amount), unit))
 	}
-	b.WriteString(fmt.Sprintf("散场结清（%d 笔）：", len(nl.Transfers)) + strings.Join(tparts, "；"))
+	b.WriteString(fmt.Sprintf("散场清分（%d 步）：", len(nl.Transfers)) + strings.Join(tparts, "；"))
 	return b.String()
 }

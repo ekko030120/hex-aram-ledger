@@ -86,6 +86,40 @@ func TestTutorialCaptureHarness(t *testing.T) {
 		t.Fatalf("expected games 11557824585, 11557900692, 11557622124 in %s", matchesPath)
 	}
 
+	// Pseudonymize all 5 players consistently across all 3 real matches into the 5 virtual streamer names
+	// (炫神 / 石页 / 迷离之道 / 冰块哥 / 酱油瓶) so NO real player IGN appears in any tutorial frame or screenshot.
+	type aliasEntry struct {
+		name string
+		tag  string
+	}
+	virtualByFloor := []aliasEntry{
+		{name: "迷离之道", tag: "1001"}, // 1F (A group, Round 2 Yi 119,749 dmg)
+		{name: "冰块哥", tag: "1002"},   // 2F (A group)
+		{name: "石页", tag: "1003"},    // 3F (B group solo x2, Round 1 & 3 winner)
+		{name: "炫神", tag: "1004"},    // 4F (C group host, Round 1 raw dmg #1 66,417)
+		{name: "酱油瓶", tag: "1005"},   // 5F (C group)
+	}
+	aliasByPUUID := make(map[string]aliasEntry, len(g1.Players))
+	for i, pl := range g1.Players {
+		if i < len(virtualByFloor) {
+			aliasByPUUID[pl.PUUID] = virtualByFloor[i]
+		}
+	}
+	applyAliases := func(m *captureMatchRecord) {
+		for i := range m.Players {
+			if al, ok := aliasByPUUID[m.Players[i].PUUID]; ok {
+				m.Players[i].GameName = al.name
+				m.Players[i].TagLine = al.tag
+			}
+		}
+	}
+	applyAliases(&g1)
+	applyAliases(&g2)
+	applyAliases(&g3)
+	byGID[g1.GameID] = g1
+	byGID[g2.GameID] = g2
+	byGID[g3.GameID] = g3
+
 	// Optional read-only asset proxy from locally running WeGame LCU (never writes or mutates anything).
 	var realAssetClient *lcu.Client
 	if disc := lcu.Discover(lcu.DiscoverOptions{}); disc.Creds != nil {
@@ -93,17 +127,11 @@ func TestTutorialCaptureHarness(t *testing.T) {
 		defer realAssetClient.CloseIdleConnections()
 	}
 
-	// Host account is 无关风月#86762 (index 3 in g1.Players).
+	// Host account is 4F 炫神 (index 3 in g1.Players).
 	hostPl := g1.Players[3]
-	for _, pl := range g1.Players {
-		if pl.GameName == "无关风月" {
-			hostPl = pl
-			break
-		}
-	}
 
 	buildLobbyMembers := func(count int) []map[string]any {
-		// 1p: 无关风月; 3p: 无关风月 + 折木夏凪 + ElectronicsS; 5p: all 5 teammates
+		// 1p: 炫神; 3p: 炫神 + 迷离之道 + 石页; 5p: all 5 virtual teammates
 		var pick []captureMatchPlayer
 		switch count {
 		case 1:
@@ -415,6 +443,7 @@ func TestTutorialCaptureHarness(t *testing.T) {
 		t.Fatalf("engine failed to connect to mock LCU: %+v", eng.Snapshot())
 	}
 	eng.Damage().SetLedgerRule(damage.LedgerRule{Unit: "鸡", MainStake: 100, HookStake: 100})
+	eng.AcceptDisclaimer("2026-04-v1")
 
 	// Start real desktop HTTP UI server
 	appLn, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", appPort))
@@ -557,9 +586,9 @@ func TestTutorialCaptureHarness(t *testing.T) {
 			targetID := ""
 			secondVoterID := ""
 			for _, pl := range ds.Players {
-				if pl.Name == "折木夏凪" {
+				if pl.Name == "迷离之道" {
 					targetID = pl.ID
-				} else if pl.Name == "ElectronicsS" {
+				} else if pl.Name == "石页" {
 					secondVoterID = pl.ID
 				}
 			}

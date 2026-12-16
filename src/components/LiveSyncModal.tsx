@@ -422,7 +422,7 @@ export const LiveSyncModal: React.FC<LiveSyncModalProps> = ({
                   onClick={() => void onResolveConflictForceLocal()}
                   className="px-3 py-1.5 rounded-lg bg-rose-500/25 hover:bg-rose-500/35 border border-rose-400/50 text-rose-100 font-semibold cursor-pointer"
                 >
-                  以我本地账本强制覆盖服务器
+                  以我本地数据强制覆盖服务器
                 </button>
               </div>
             </div>
@@ -458,7 +458,7 @@ export const LiveSyncModal: React.FC<LiveSyncModalProps> = ({
                     </span>
                     {session.status === 'settled' && (
                       <span className="px-2 py-0.5 rounded-full bg-[#d8b56c]/15 text-[#f2dfb0] border border-[#d8b56c]/35">
-                        已结算封账
+                        已清分归档
                       </span>
                     )}
                   </div>
@@ -483,7 +483,7 @@ export const LiveSyncModal: React.FC<LiveSyncModalProps> = ({
                     ) : (
                       <Copy className="w-3.5 h-3.5" aria-hidden="true" />
                     )}
-                    {copiedKey === 'invite_msg' ? '已复制邀请文案' : '复制微信群邀请文案'}
+                    {copiedKey === 'invite_msg' ? '已复制邀请文案' : '复制开黑群邀请文案'}
                   </button>
                 </div>
 
@@ -633,7 +633,7 @@ export const LiveSyncModal: React.FC<LiveSyncModalProps> = ({
                     </div>
                     <div className="space-y-2 min-w-0 flex-1">
                       <div className="font-semibold text-[#e8cb8a]">
-                        观战/老板只读扫码（实时看账）
+                        观战只读扫码（实时看板）
                       </div>
                       <div
                         translate="no"
@@ -754,8 +754,8 @@ export const LiveSyncModal: React.FC<LiveSyncModalProps> = ({
                         className="px-2.5 py-1 rounded-lg btn-ghost border-[#d8b56c]/35 text-[#f2dfb0] disabled:opacity-40 cursor-pointer"
                       >
                         {session.status === 'settled'
-                          ? '重新开启记账'
-                          : '标记本桌已结算封账'}
+                          ? '重新开启算分'
+                          : '标记本桌已清分归档'}
                       </button>
                     </>
                   )}

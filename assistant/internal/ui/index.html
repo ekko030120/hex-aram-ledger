@@ -2174,7 +2174,7 @@
       <div class="overnight-strip" id="offlineCheckoutStrip" role="status">
         <div id="offlineCheckoutText" style="min-width:0;flex:1;"></div>
         <div class="btn-row">
-          <button type="button" class="btn btn-sm" onclick="exitOfflineCheckout()">退出离线结账</button>
+          <button type="button" class="btn btn-sm" onclick="exitOfflineCheckout()">退出离线清分</button>
           <button type="button" class="btn btn-primary btn-sm" id="offlineArchiveExitBtn" onclick="archiveAndExitOfflineCheckout()">归档并退出</button>
         </div>
       </div>
@@ -2241,7 +2241,7 @@
       <div class="crew-confirm-strip" id="crewConfirmStrip" role="status">
         <div id="crewConfirmText" style="min-width:0;flex:1;"></div>
         <div class="btn-row">
-          <button type="button" class="btn btn-primary btn-sm" onclick="resolveCrewConfirm('accept')">是车友，入账</button>
+          <button type="button" class="btn btn-primary btn-sm" onclick="resolveCrewConfirm('accept')">是车友，计入</button>
           <button type="button" class="btn btn-sm" onclick="resolveCrewConfirm('ignore')">路人忽略</button>
         </div>
       </div>
@@ -2250,7 +2250,7 @@
       <div class="solo-skip-strip" id="soloSkipStrip" role="status">
         <div id="soloSkipText" style="min-width:0;flex:1;"></div>
         <div class="btn-row">
-          <button type="button" class="btn btn-primary btn-sm" id="acceptSoloSkipBtn" onclick="acceptSoloSkipMatch()" style="display:none;">这局是开黑 · 立刻记账</button>
+          <button type="button" class="btn btn-primary btn-sm" id="acceptSoloSkipBtn" onclick="acceptSoloSkipMatch()" style="display:none;">这局是开黑 · 立刻计入</button>
           <button type="button" class="btn btn-sm" onclick="openRecentMatchesModal()">导入近期战绩</button>
           <button type="button" class="btn btn-sm" onclick="dismissSoloSkipNotice()">知道了</button>
         </div>
@@ -2271,7 +2271,7 @@
             <span class="sync-tag" id="setupSyncTag" title="分组 / 模式是否已同步到云端房间（朋友手机上的网页）"></span>
           </div>
           <div class="btn-row" id="matchToolbarRight">
-            <button type="button" class="btn btn-sm" id="jumpHooksBtn" onclick="jumpToHookCreator()" title="新增持续把挂或单局挂包">⚔️ 把挂 / 挂包</button>
+            <button type="button" class="btn btn-sm" id="jumpHooksBtn" onclick="jumpToHookCreator()" title="新增持续把挂或单局单挑">⚔️ 把挂 / 单挑</button>
             <button type="button" class="btn btn-sm" id="matchRecentBtn" onclick="openRecentMatchesModal()" style="display:none;" title="从当前登录账号的近期大乱斗战绩中选择导入">导入近期战绩</button>
             <div class="btn-row" id="groupActionBtns">
               <button type="button" class="btn" id="unlockBtn" onclick="unlockGroups()">解除锁定</button>
@@ -2321,16 +2321,16 @@
           </div>
         </div>
 
-        <!-- Independent 1v1 Side Hooks ("把挂 / 挂包") Panel -->
-        <section class="hooks-panel" id="hooksPanel" aria-label="独立把挂与单局挂包">
+        <!-- Independent 1v1 Side Hooks ("把挂 / 单挑") Panel -->
+        <section class="hooks-panel" id="hooksPanel" aria-label="独立把挂与单局单挑">
           <div class="panel-head" style="margin-bottom:0;">
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-              <span class="panel-title">⚔️ 把挂 / 挂包（1v1 伤害单挑 · 不限分组）</span>
-              <span class="sub-tag" id="hooksSubHint">持续把挂每局自动累计比分；单局挂包只算下一局，均支持任意几比几</span>
+              <span class="panel-title">⚔️ 把挂 / 单挑（1v1 伤害单挑 · 不限分组）</span>
+              <span class="sub-tag" id="hooksSubHint">持续把挂每局自动累计比分；单局单挑只算下一局，均支持任意几比几</span>
             </div>
             <div class="btn-row">
-              <button type="button" class="btn btn-sm" id="reapplyHooksRoundBtn" onclick="reapplyHooksToActiveRound()" style="display:none;" title="将当前已启用的把挂/挂包立即套用到本局结算中重新验算">重算本局把挂</button>
-              <button type="button" class="btn btn-sm" onclick="openHookForm(null, true)">+ 单局挂包</button>
+              <button type="button" class="btn btn-sm" id="reapplyHooksRoundBtn" onclick="reapplyHooksToActiveRound()" style="display:none;" title="将当前已启用的把挂/单挑立即套用到本局结算中重新验算">重算本局把挂</button>
+              <button type="button" class="btn btn-sm" onclick="openHookForm(null, true)">+ 单局单挑</button>
               <button type="button" class="btn btn-primary btn-sm" id="toggleHookFormBtn" onclick="openHookForm(null, false)">+ 新增把挂</button>
             </div>
           </div>
@@ -2352,10 +2352,10 @@
             <span class="sub-tag" id="settleSubtitle">赛后自动抓取对英雄伤害并按系数计分</span>
           </div>
           <div class="btn-row">
-            <button type="button" class="btn" id="settleJumpHooksBtn" onclick="openHooksFromSettlement()" title="直接在当前结算局原地补挂把挂或单局挂包，无需切回对局页">⚔️ 补挂把挂 / 挂包</button>
+            <button type="button" class="btn" id="settleJumpHooksBtn" onclick="openHooksFromSettlement()" title="直接在当前结算局原地补挂把挂或单局单挑，无需切回对局页">⚔️ 补挂把挂 / 单挑</button>
             <button type="button" class="btn" id="settleRecentBtn" onclick="openRecentMatchesModal()" style="display:none;">选近期战绩</button>
             <button type="button" class="btn" id="settleManualBtn" onclick="openSettleModal()">录入 / 重开</button>
-            <button type="button" class="btn" id="deleteRoundBtn" onclick="deleteActiveRound()" style="display:none;" title="从今晚账本中删除当前查看的这一局">删除本局</button>
+            <button type="button" class="btn" id="deleteRoundBtn" onclick="deleteActiveRound()" style="display:none;" title="从今晚记录中删除当前查看的这一局">删除本局</button>
             <button type="button" class="btn btn-primary" id="copyReportBtn" onclick="copyReport()">复制战绩</button>
           </div>
         </div>
@@ -2382,20 +2382,27 @@
         <div class="panel" id="nightLedgerPanel">
           <div class="panel-head">
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-              <span class="panel-title" style="display:inline-flex;align-items:center;gap:6px;"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M8 7h8"/><path d="M8 11h8"/><path d="M8 15h5"/></svg>今晚记账 · 散场统一结清</span>
+              <span class="panel-title" style="display:inline-flex;align-items:center;gap:6px;"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M8 7h8"/><path d="M8 11h8"/><path d="M8 15h5"/></svg>今晚算分 · 散场最少步数清分</span>
               <span class="sub-tag" id="ledgerRuleSummary"></span>
             </div>
             <div class="btn-row">
-              <button type="button" class="btn btn-sm" id="ledgerRuleBtn" onclick="toggleLedgerRuleForm()">记账规则</button>
-              <button type="button" class="btn btn-primary btn-sm" id="copyNightLedgerBtn" onclick="copyNightLedger()">复制结清清单</button>
+              <button type="button" class="btn btn-sm" id="ledgerRuleBtn" onclick="toggleLedgerRuleForm()">算分规则</button>
+              <button type="button" class="btn btn-primary btn-sm" id="copyNightLedgerBtn" onclick="copyNightLedger()">复制清分清单</button>
             </div>
           </div>
           <div id="ledgerRuleForm" class="ledger-rule-form" style="display:none;">
             <label>单位 <input type="text" id="ledgerUnitInput" maxlength="4" placeholder="分" /></label>
-            <label>主盘每份 <input type="number" id="ledgerMainInput" min="0" step="0.5" /></label>
-            <label>挂包每份 <input type="number" id="ledgerHookInput" min="0" step="0.5" /></label>
-            <label class="wide"><input type="checkbox" id="ledgerAllPairsInput" /> 全员互挂：每两个人之间都比原始伤害，低的给高的记一份挂包（已单独挂的那对不重复算）</label>
-            <div class="sub-tag wide">各自为战：最低的给其余每人记一份主盘（5 人就是 4抓1）。212 / 2+2：最低组给最高组，两人组每人一份、3楼单人两份，中间组不输不赢。并列垫底或并列第一时主盘作废，挂包照算。改规则会按新规则重算今晚每一局。</div>
+            <label>主局每份 <input type="number" id="ledgerMainInput" min="0" step="0.5" /></label>
+            <label>单挑每份 <input type="number" id="ledgerHookInput" min="0" step="0.5" /></label>
+            <div class="btn-row wide" style="align-items:center;">
+              <span class="sub-tag">快捷单位：</span>
+              <button type="button" class="btn btn-sm" onclick="pickLedgerUnit('分')">分</button>
+              <button type="button" class="btn btn-sm" onclick="pickLedgerUnit('鸡')">鸡</button>
+              <button type="button" class="btn btn-sm" onclick="pickLedgerUnit('羊')">羊</button>
+              <button type="button" class="btn btn-sm" onclick="pickLedgerUnit('牛')">牛</button>
+            </div>
+            <label class="wide"><input type="checkbox" id="ledgerAllPairsInput" /> 全员互挂：每两个人之间都比原始伤害，低的给高的记一份单挑（已单独挂的那对不重复算）</label>
+            <div class="sub-tag wide">各自为战：最低的给其余每人记一份主局（5 人就是 4抓1）。212 / 2+2：最低组给最高组，两人组每人一份、3楼单人两份，中间组持平。并列垫底或并列第一时主局作废，单挑照算。改规则会按新规则重算今晚每一局。</div>
             <div class="btn-row wide">
               <button type="button" class="btn btn-primary btn-sm" onclick="saveLedgerRule()">保存并重算今晚</button>
               <button type="button" class="btn btn-sm" onclick="toggleLedgerRuleForm(false)">取消</button>
@@ -2415,7 +2422,7 @@
         <div class="panel" id="lbHooksPanel" style="display:none;">
           <div class="panel-head">
             <span class="panel-title">⚔️ 今晚独立把挂战绩（几比几累计）</span>
-            <span class="sub-tag">独立于主盘胜场，透明记录每组把挂比分</span>
+            <span class="sub-tag">独立于主局胜场，透明记录每组把挂比分</span>
           </div>
           <div id="lbHooksWrap" class="hooks-list"></div>
         </div>
@@ -2440,6 +2447,16 @@
         </div>
       </section>
     </main>
+
+    <footer style="margin-top:8px;padding:10px 4px 14px;border-top:1px dashed var(--border);text-align:center;font-size:11px;color:var(--text-muted);line-height:1.6;">
+      <div>
+        免费开源社区工具（MIT）· 仅作大乱斗伤害统计与纯虚拟趣味计分，无任何现实财产属性，使用风险与合规责任自担 · 非游戏官方产品 ·
+        <button type="button" onclick="openDisclaimerModal(true)" style="background:none;border:none;color:var(--accent);cursor:pointer;padding:0;font:inherit;text-decoration:underline;">免责声明</button>
+      </div>
+      <div style="font-size:10.5px;opacity:.78;">
+        Not endorsed by Riot Games. League of Legends and Riot Games are trademarks or registered trademarks of Riot Games, Inc.
+      </div>
+    </footer>
   </div>
 
   <!-- Non-blocking Bottom Factor & Live >2/3 Vote Drawer -->
@@ -2550,7 +2567,7 @@
           <button type="button" class="btn btn-danger btn-sm" id="unbindCloudBtn" onclick="unbindCloudRoom()" style="display:none;">断开云端同步</button>
         </div>
         <label class="update-opt-row" style="padding-top:6px;border-top:1px dashed var(--border);">
-          <span>单排路人局也自动记账与推送云端（默认关闭）</span>
+          <span>单排路人局也自动算分与推送云端（默认关闭）</span>
           <input type="checkbox" id="autoRecordSoloChk" onchange="toggleAutoRecordSolo(this.checked)" style="width:auto;accent-color:var(--accent);cursor:pointer;" />
         </label>
       </div>
@@ -2562,7 +2579,7 @@
           <span class="sub-tag" id="sideUpdateStatusTag">检测中</span>
         </div>
         <div style="font-size:12px;color:var(--text-sec);" id="sideUpdateSummary">
-          当前版本 v2.5.2 · 支持内置校验与一键热更新
+          当前版本 v2.5.3 · 支持内置校验与一键热更新
         </div>
         <div class="btn-row">
           <button type="button" class="btn btn-sm" id="sideCheckUpdateBtn" onclick="checkForUpdates(true)">检查更新</button>
@@ -2582,7 +2599,7 @@
       <div class="side-sec">
         <div class="side-sec-title">
           <span>客户端连接诊断</span>
-          <span class="sub-tag" id="verTag">v2.5.2</span>
+          <span class="sub-tag" id="verTag">v2.5.3</span>
         </div>
         <div class="diag-row"><span>本机客户端 (LCU)</span><strong id="diagLcu">检测中</strong></div>
         <div class="diag-row"><span>WebSocket 实时流</span><strong id="diagWs">待机</strong></div>
@@ -2601,6 +2618,25 @@
           <summary style="font-size:11.5px;color:var(--text-muted);cursor:pointer;">查看运行日志</summary>
           <div class="logs-box" id="logsBox" style="margin-top:8px;"></div>
         </details>
+      </div>
+
+      <!-- 8. About & Compliance Disclaimer -->
+      <div class="side-sec" id="sideDisclaimerSec">
+        <div class="side-sec-title">
+          <span>关于与免责声明</span>
+          <span class="sub-tag">MIT 开源</span>
+        </div>
+        <div style="font-size:11.5px;color:var(--text-sec);line-height:1.65;display:flex;flex-direction:column;gap:5px;">
+          <div>1. 本工具为免费开源社区软件，仅用于《英雄联盟》大乱斗伤害统计与好友间纯虚拟趣味计分，非 Riot Games 或腾讯游戏官方产品。</div>
+          <div>2. 仅通过本机 <code>127.0.0.1</code> 只读接口（客户端本地 LCU + 官方 <code>127.0.0.1:2999</code>）读取当前登录账号的公开对局数据，零侵入、不查陌生人战绩；受游戏与安全机制更新影响，请自行评估后使用。</div>
+          <div>3. <strong>界面展示的全部数值与分值均为纯虚拟统计符号，无任何现实财产属性；因不当使用、滥用或擅自修改分发引发的一切后果与法律责任均由对应使用者或分发者自行承担。</strong></div>
+          <div>4. 在线房间同步为免费可选服务（活跃 14 天 / 归档 7 天自动清理），请勿在房名或昵称中输入违规及个人敏感信息。</div>
+          <div style="font-size:10.5px;color:var(--text-muted);">Not endorsed by Riot Games. League of Legends and Riot Games are trademarks or registered trademarks of Riot Games, Inc.</div>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="btn btn-sm" onclick="openDisclaimerModal(true)">查看使用须知弹窗</button>
+          <a class="btn btn-sm" href="https://github.com/ekko030120/hex-aram-ledger/blob/main/DISCLAIMER.md" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">完整免责声明</a>
+        </div>
       </div>
     </div>
   </aside>
@@ -2638,7 +2674,7 @@
       <strong style="font-size:15px;">给游戏账号写备注</strong>
       <div class="sub-tag" id="remarkModalAccount"></div>
       <input type="text" id="remarkModalInput" maxlength="24" placeholder="例如：老王（留空 = 去掉备注）" onkeydown="if (event.key === 'Enter') saveRemark()" />
-      <div class="sub-tag">备注会代替游戏名显示，今晚已结算的局也会一起改。同一个人的几个账号写同一个备注，记账和「按日期」统计就算一个人。</div>
+      <div class="sub-tag">备注会代替游戏名显示，今晚已结算的局也会一起改。同一个人的几个账号写同一个备注，算分和「按日期」统计就算一个人。</div>
       <div class="btn-row" style="justify-content:flex-end;">
         <button type="button" class="btn btn-sm" onclick="closeRemarkModal()">取消</button>
         <button type="button" class="btn btn-primary btn-sm" onclick="saveRemark()">保存</button>
@@ -2675,6 +2711,29 @@
     </div>
   </div>
 
+  <!-- First-Run Compliance & Disclaimer Modal -->
+  <div class="modal-wrap" id="disclaimerModal" onclick="if (event.target === this && state.disclaimerCanDismiss) closeDisclaimerModal()">
+    <div class="modal-box" style="max-width:560px;gap:12px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+        <strong style="font-size:15.5px;">使用前须知与免责声明</strong>
+        <button type="button" class="btn btn-sm" id="disclaimerCloseBtn" onclick="closeDisclaimerModal()" style="display:none;">关闭</button>
+      </div>
+      <div style="font-size:12.5px;color:var(--text-sec);line-height:1.72;display:flex;flex-direction:column;gap:8px;">
+        <div>欢迎使用本开源大乱斗伤害统计与牧场算分工具。开始使用前，请仔细阅读以下重要说明：</div>
+        <div>1. <strong>纯虚拟数据统计</strong>：本软件仅用于《英雄联盟》大乱斗对局伤害统计与好友间纯虚拟趣味计分，<strong>全部数值与分值均为纯虚拟统计符号，不具备任何现实财产属性</strong>。</div>
+        <div>2. <strong>非官方与技术边界</strong>：本项目为 MIT 免费开源社区工具，与 Riot Games 及腾讯游戏无官方关联。桌面端仅调用本机 <code>127.0.0.1</code> 只读接口（客户端本地 LCU + 官方 <code>127.0.0.1:2999</code>），零侵入且不改动客户端文件，<strong>但无法就未来游戏版本或安全机制更新作绝对兼容或零风险保证</strong>。</div>
+        <div>3. <strong>合法合规与责任自担</strong>：请严格遵守所在地区法律法规及《英雄联盟》用户协议，勿在在线房间名称或昵称中输入违规及个人敏感信息。<strong>本软件按“按原样（AS IS）”提供，因不当使用、恶意滥用、违反相关规定或第三方擅自修改分发引发的一切风险与法律责任，均由对应使用者或分发者自行承担。</strong></div>
+        <div style="font-size:11px;color:var(--text-muted);padding-top:4px;border-top:1px dashed var(--border);">
+          Not endorsed by Riot Games. League of Legends and Riot Games are trademarks or registered trademarks of Riot Games, Inc.
+        </div>
+      </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:4px;">
+        <a href="https://github.com/ekko030120/hex-aram-ledger/blob/main/DISCLAIMER.md" target="_blank" rel="noopener noreferrer" style="font-size:12px;color:var(--accent);text-decoration:underline;">查看完整开源协议与免责声明</a>
+        <button type="button" class="btn btn-primary" id="disclaimerAcceptBtn" onclick="acceptDisclaimer()">我已阅读并同意，继续使用</button>
+      </div>
+    </div>
+  </div>
+
   <div class="toast" id="toast"></div>
 
   <script>
@@ -2704,6 +2763,10 @@
       renamingPlayerId: null,
       updateModalOpen: false,
       updateModalAutoShownVer: '',
+      disclaimerVersion: '2026-04-v1',
+      disclaimerModalOpen: false,
+      disclaimerCanDismiss: false,
+      disclaimerLocalAccepted: false,
       bootPid: 0,
       bootVersion: '',
       reloadingForUpdate: false,
@@ -3137,6 +3200,49 @@
       return state.damage.groups.find(g => (g.playerIds || []).includes(playerId)) || null;
     }
 
+    function openDisclaimerModal(canDismiss = true) {
+      state.disclaimerModalOpen = true;
+      state.disclaimerCanDismiss = !!canDismiss;
+      const closeBtn = document.getElementById('disclaimerCloseBtn');
+      const acceptBtn = document.getElementById('disclaimerAcceptBtn');
+      if (closeBtn) closeBtn.style.display = state.disclaimerCanDismiss ? '' : 'none';
+      if (acceptBtn) acceptBtn.textContent = state.disclaimerCanDismiss ? '我已知晓' : '我已阅读并同意，继续使用';
+      document.getElementById('disclaimerModal')?.classList.add('open');
+    }
+
+    function closeDisclaimerModal() {
+      state.disclaimerModalOpen = false;
+      document.getElementById('disclaimerModal')?.classList.remove('open');
+    }
+
+    async function acceptDisclaimer() {
+      state.disclaimerLocalAccepted = true;
+      try { localStorage.setItem('hex_aram_disclaimer_v', state.disclaimerVersion); } catch {}
+      closeDisclaimerModal();
+      try {
+        const res = await fetch('/api/disclaimer/accept', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ version: state.disclaimerVersion })
+        });
+        if (res.ok) {
+          state.sys = await res.json();
+        }
+      } catch {}
+    }
+
+    function maybeShowDisclaimerModal() {
+      if (state.disclaimerModalOpen || state.disclaimerLocalAccepted) return;
+      const acceptedServer = (state.sys && state.sys.acceptedDisclaimerVersion) || '';
+      if (acceptedServer === state.disclaimerVersion) {
+        state.disclaimerLocalAccepted = true;
+        return;
+      }
+      if (state.sys) {
+        openDisclaimerModal(false);
+      }
+    }
+
     function renderAll(isPoll = false) {
       renderTopStatus();
       renderUpdateUI();
@@ -3146,6 +3252,7 @@
       renderTabSettlement();
       renderTabLeaderboard();
       renderSideDiagnostics();
+      maybeShowDisclaimerModal();
     }
 
     function formatPhasePillLabel(sys, count) {
@@ -3205,7 +3312,7 @@
           const cnt = (dmg?.history || []).length;
           setHTML(
             document.getElementById('offlineCheckoutText'),
-            `<strong>离线结账（只读）· ${esc(who)}</strong><span style="color:var(--text-sec);margin-left:6px;">客户端已关闭，保留今晚 ${cnt} 局结账视图（可切局回看、复制战报与总榜）。登录任意新号后将瞬间切换，或点击右侧归档/退出。</span>`
+            `<strong>离线清分（只读）· ${esc(who)}</strong><span style="color:var(--text-sec);margin-left:6px;">客户端已关闭，保留今晚 ${cnt} 局清分视图（可切局回看、复制战报与总榜）。登录任意新号后将瞬间切换，或点击右侧归档/退出。</span>`
           );
         }
       }
@@ -3234,7 +3341,7 @@
           const timePart = ov.lastTime ? ` · 最后一局 ${ov.lastTime}` : '';
           setHTML(
             document.getElementById('overnightText'),
-            `<strong>检测到${esc(dtLbl)}账本（共 ${cnt} 局${esc(timePart)}）</strong><span style="color:var(--text-sec);margin-left:6px;">继续沿用这份账本，还是把它存进「按日期」再开今晚新局？不选的话，今晚第一局结算时会自动存档。</span>`
+            `<strong>检测到${esc(dtLbl)}算分记录（共 ${cnt} 局${esc(timePart)}）</strong><span style="color:var(--text-sec);margin-left:6px;">继续沿用这份记录，还是把它存进「按日期」再开今晚新局？不选的话，今晚第一局结算时会自动存档。</span>`
           );
         }
       }
@@ -3248,7 +3355,7 @@
           const rangePart = ts.prevTimeRange ? `（${ts.prevTimeRange}）` : '';
           setHTML(
             document.getElementById('tableSwitchText'),
-            `<strong>检测到换桌 · 上一桌已打 ${ts.prevRounds || 0} 局${esc(rangePart)}</strong><span style="color:var(--text-sec);margin-left:6px;">${esc(ts.reason || '当前房间队友已变化')}。建议先将上一桌独立存档再开新桌，防止两桌账单混算。</span>`
+            `<strong>检测到换桌 · 上一桌已打 ${ts.prevRounds || 0} 局${esc(rangePart)}</strong><span style="color:var(--text-sec);margin-left:6px;">${esc(ts.reason || '当前房间队友已变化')}。建议先将上一桌独立存档再开新桌，防止两桌数据混算。</span>`
           );
         }
       }
@@ -3262,7 +3369,7 @@
           const names = (pc.suspectedNames || []).join('、') || '同队玩家';
           setHTML(
             document.getElementById('crewConfirmText'),
-            `<strong>疑似车友 · ${esc(names)}</strong><span style="color:var(--text-sec);margin-left:6px;">${esc(pc.reason || '近 20 局内连同 2 场，是否作为车友计入今晚账本？')}</span>`
+            `<strong>疑似车友 · ${esc(names)}</strong><span style="color:var(--text-sec);margin-left:6px;">${esc(pc.reason || '近 20 局内连同 2 场，是否作为车友计入今晚算分板？')}</span>`
           );
         }
       }
@@ -3368,7 +3475,7 @@
         if (sys?.account?.mode === 'offline_checkout') {
           pill.classList.add('warn');
           const who = sys.account?.name ? ` · ${sys.account.name}` : '';
-          txt.textContent = `离线结账${who}`;
+          txt.textContent = `离线清分${who}`;
         } else if (sys?.lcuStatus === 'elevation_required') {
           pill.classList.add('warn');
           txt.textContent = (sys?.liveTelemetry?.active && typeof sys.liveTelemetry.gameTimeSec === 'number')
@@ -3569,7 +3676,7 @@
       const activeHooksCount = (dmg.hooks || []).filter(h => h.active).length;
       const jumpHooksBtn = document.getElementById('jumpHooksBtn');
       if (jumpHooksBtn) {
-        jumpHooksBtn.textContent = activeHooksCount > 0 ? `⚔️ 把挂 / 挂包 (${activeHooksCount})` : '⚔️ 把挂 / 挂包';
+        jumpHooksBtn.textContent = activeHooksCount > 0 ? `⚔️ 把挂 / 单挑 (${activeHooksCount})` : '⚔️ 把挂 / 单挑';
       }
 
       const unlockBtn = document.getElementById('unlockBtn');
@@ -3640,7 +3747,7 @@
               <div class="row-actions">
                 <button type="button" class="mini-icon-btn" data-action="rename-start" data-pid="${esc(p.id)}" title="自定义主播/好友昵称">✏️</button>
                 <button type="button" class="mini-icon-btn" data-action="open-factor" data-pid="${esc(p.id)}" title="调整个人系数">调系数</button>
-                ${activePlayers.length >= 2 ? `<button type="button" class="mini-icon-btn" data-action="quick-hook" data-pid="${esc(p.id)}" title="为 ${esc(p.name)} 新增把挂或单局挂包">挂</button>` : ''}
+                ${activePlayers.length >= 2 ? `<button type="button" class="mini-icon-btn" data-action="quick-hook" data-pid="${esc(p.id)}" title="为 ${esc(p.name)} 新增把挂或单局单挑">挂</button>` : ''}
                 ${canExclude ? `<button type="button" class="mini-icon-btn danger-soft" data-action="exclude-player" data-pid="${esc(p.id)}" title="标记为路人不算（不计入分组与结算）">路人</button>` : ''}
               </div>
             </div>
@@ -3660,14 +3767,14 @@
               <div class="solo-lobby-head">
                 <div>
                   <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:15px;font-weight:700;">
-                    <span>${esc(who)} · 离线结账只读视图</span>
-                    <span class="crew-badge solo">离线结账</span>
+                    <span>${esc(who)} · 离线清分只读视图</span>
+                    <span class="crew-badge solo">离线清分</span>
                   </div>
-                  <div class="sub-tag" style="margin-top:4px;">英雄联盟客户端已关闭，实时大厅与 HUD 已清空；保留今晚 ${histCount} 局账本供散场算账（只读）。重新登录任意账号后将瞬间切换，或点击上方「归档并退出」/「退出离线结账」。</div>
+                  <div class="sub-tag" style="margin-top:4px;">英雄联盟客户端已关闭，实时大厅与 HUD 已清空；保留今晚 ${histCount} 局记录供散场清分（只读）。重新登录任意账号后将瞬间切换，或点击上方「归档并退出」/「退出离线清分」。</div>
                 </div>
                 <div class="btn-row">
                   ${histCount > 0 ? `<button type="button" class="btn btn-primary btn-sm" onclick="switchTab(1)">查看本局结算 (${histCount}局)</button>` : ''}
-                  ${histCount > 0 ? `<button type="button" class="btn btn-sm" onclick="switchTab(2)">查看总榜与结清</button>` : ''}
+                  ${histCount > 0 ? `<button type="button" class="btn btn-sm" onclick="switchTab(2)">查看总榜与清分</button>` : ''}
                 </div>
               </div>
             </div>
@@ -3677,11 +3784,11 @@
           const soloRow = renderPlayerRowHtml(activePlayers[0], false, false);
           const autoSoloOn = Boolean(state.sys?.autoRecordSolo);
           const soloBadgeHtml = autoSoloOn
-            ? '<span class="crew-badge crew">已开启单排自动记账</span>'
+            ? '<span class="crew-badge crew">已开启单排自动算分</span>'
             : '<span class="crew-badge solo">单排防污染已开启</span>';
           const soloSubText = autoSoloOn
-            ? '你已在管理抽屉开启「单排路人局也自动记账与推送云端」，单排局结束后将自动入账并同步；车友进房后名单将自动同步。'
-            : '单排路人局不会自动入账，也不会向好友共用云端房间推送局内状态（仅本机 HUD 显示）；车友进房后名单将自动同步。';
+            ? '你已在管理抽屉开启「单排路人局也自动算分与推送云端」，单排局结束后将自动计入并同步；车友进房后名单将自动同步。'
+            : '单排路人局不会自动计入，也不会向好友共用云端房间推送局内状态（仅本机 HUD 显示）；车友进房后名单将自动同步。';
           setHTML(container, `
             <div class="solo-lobby-card">
               <div class="solo-lobby-head">
@@ -3729,7 +3836,7 @@
                   <span>各自为战 · 参战名单</span>
                   <span class="factor-chip boosted">共 ${activePlayers.length} 人 · 不分组</span>
                 </div>
-                <span class="sub-tag">赛后按个人计分排名，最低的给其余每人记一份主盘${activePlayers.length === 5 ? '（4抓1）' : ''}</span>
+                <span class="sub-tag">赛后按个人计分排名，最低的给其余每人记一份主局${activePlayers.length === 5 ? '（4抓1）' : ''}</span>
               </div>
               <div class="solo-roster-grid">${soloRows || '<div class="sub-tag">等待加入参战玩家...</div>'}</div>
             </div>
@@ -3755,7 +3862,7 @@
                  </div>`
               : isOutside
               ? `<div class="solo-perk-box" style="background:var(--bg-recess);border-color:var(--border-strong);">
-                   <span>不计入 A/B 组主盘，可在下方绑定任意把挂</span>
+                   <span>不计入 A/B 组主局，可在下方绑定任意把挂</span>
                    <button type="button" class="btn btn-sm" style="height:24px;padding:0 8px;font-size:11px;" onclick="openHookFormForPlayer('${esc(players[0]?.id || '')}')">+ 绑定把挂</button>
                  </div>`
               : '';
@@ -3766,7 +3873,7 @@
                   <div class="group-name">
                     <span>${esc(g.label)}</span>
                     ${isSoloDouble ? '<span class="mult-tag">×2 单人双倍</span>' : ''}
-                    ${isOutside ? '<span class="factor-chip boosted">不计主盘</span>' : ''}
+                    ${isOutside ? '<span class="factor-chip boosted">不计主局</span>' : ''}
                   </div>
                   <span class="sub-tag">${esc(g.subtitle || (players.length + ' 人'))}</span>
                 </div>
@@ -3833,7 +3940,7 @@
       });
 
       if (hooks.length === 0) {
-        setHTML(listWrap, '<div class="sub-tag" style="padding:2px 2px 4px;">暂未设置把挂 / 挂包。点右上角「+ 新增把挂」（跨局累计比分）或「+ 单局挂包」（只算下一局），也可点任意玩家行末的「挂」快速绑定任意几比几伤害比（如 1 : 1、1 : 1.5、1 : 2）。</div>');
+        setHTML(listWrap, '<div class="sub-tag" style="padding:2px 2px 4px;">暂未设置把挂 / 单挑。点右上角「+ 新增把挂」（跨局累计比分）或「+ 单局单挑」（只算下一局），也可点任意玩家行末的「挂」快速绑定任意几比几伤害比（如 1 : 1、1 : 1.5、1 : 2）。</div>');
       } else {
         setHTML(listWrap, hooks.map(h => {
           const pA = pMap[h.playerAId];
@@ -3853,7 +3960,7 @@
           const grpA = dmg.mode !== 'solo' && groupLabelByPid[pA.id] ? `<span class="sub-tag" style="font-size:11px;">(${esc(groupLabelByPid[pA.id])})</span>` : '';
           const grpB = dmg.mode !== 'solo' && groupLabelByPid[pB.id] ? `<span class="sub-tag" style="font-size:11px;">(${esc(groupLabelByPid[pB.id])})</span>` : '';
           const kindBadge = h.singleRound
-            ? '<span class="factor-chip boosted" title="单局挂包：下一局结算完成后自动停用">单局挂包</span>'
+            ? '<span class="factor-chip boosted" title="单局单挑：下一局结算完成后自动停用">单局单挑</span>'
             : '<span class="factor-chip" title="持续把挂：每局自动结算并累计今晚比分">持续把挂</span>';
           const pauseTag = !h.active
             ? `<span class="sub-tag">${h.singleRound ? '本局已结' : '已暂停'}</span>`
@@ -3928,12 +4035,12 @@
       wrap.innerHTML = `
         <div class="hook-form">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-            <strong style="font-size:13px;">${state.editingHookId ? '修改把挂 / 挂包（类型 · 对象 · 几比几）' : (d.singleRound ? '新建单局挂包（只算下一局，打完自动停）' : '新建持续把挂（每局自动结算，累计今晚比分）')}</strong>
+            <strong style="font-size:13px;">${state.editingHookId ? '修改把挂 / 单挑（类型 · 对象 · 几比几）' : (d.singleRound ? '新建单局单挑（只算下一局，打完自动停）' : '新建持续把挂（每局自动结算，累计今晚比分）')}</strong>
             <button type="button" class="btn btn-sm" onclick="closeHookForm()">取消</button>
           </div>
           <div class="hook-kind-row" role="group" aria-label="把挂类型">
             <button type="button" class="hook-kind-pill ${!d.singleRound ? 'active' : ''}" onclick="setHookDraftKind(false)">⚔️ 持续把挂（每局自动算 · 累计比分）</button>
-            <button type="button" class="hook-kind-pill ${d.singleRound ? 'active' : ''}" onclick="setHookDraftKind(true)">🎁 单局挂包 / 临挂（只算这一局）</button>
+            <button type="button" class="hook-kind-pill ${d.singleRound ? 'active' : ''}" onclick="setHookDraftKind(true)">⚔️ 单局单挑 / 临挂（只算这一局）</button>
           </div>
           <div class="hook-form-grid">
             <div>
@@ -3964,7 +4071,7 @@
               <input type="checkbox" id="hookUsePersonalChk" ${d.usePersonalFactor ? 'checked' : ''} onchange="onHookFormChange()" style="width:auto;accent-color:var(--accent);" />
               <span>叠加个人系数（默认关闭，仅按原始伤害 × 几比几）</span>
             </label>
-            <input type="text" id="hookNoteInp" maxlength="24" value="${esc(d.note || '')}" placeholder="备注（如 场外把挂 / 这把挂1包）" oninput="onHookFormChange()" style="width:210px;height:30px;padding:4px 9px;font-size:12px;" />
+            <input type="text" id="hookNoteInp" maxlength="24" value="${esc(d.note || '')}" placeholder="备注（如 场外把挂 / 本局单挑）" oninput="onHookFormChange()" style="width:210px;height:30px;padding:4px 9px;font-size:12px;" />
           </div>
 
           <div class="hook-preview-box" id="hookPreviewText">📐 ${esc(preview)}</div>
@@ -3974,7 +4081,7 @@
             ${(state.damage?.activeRound && !state.damage.activeRound.isRemake)
               ? `<button type="button" class="btn btn-sm" onclick="saveHookForm(true)" title="保存并立即套用到第 ${state.damage.activeRound.roundNumber} 局结算">保存并套用到第 ${state.damage.activeRound.roundNumber} 局</button>`
               : ''}
-            <button type="button" class="btn btn-primary btn-sm" onclick="saveHookForm(false)">${state.editingHookId ? '保存修改' : (d.singleRound ? '确认添加单局挂包' : '确认添加持续把挂')}</button>
+            <button type="button" class="btn btn-primary btn-sm" onclick="saveHookForm(false)">${state.editingHookId ? '保存修改' : (d.singleRound ? '确认添加单局单挑' : '确认添加持续把挂')}</button>
           </div>
         </div>
       `;
@@ -4348,8 +4455,8 @@
       const hooksHtml = (r.hookResults && r.hookResults.length) ? `
         <div class="hooks-panel" style="margin-top:12px;">
           <div class="panel-head" style="margin-bottom:0;">
-            <span class="panel-title">⚔️ 本局独立把挂 / 挂包结算（几比几透明计算）</span>
-            <span class="sub-tag">独立于主盘胜负，支持原地补挂或删除</span>
+            <span class="panel-title">⚔️ 本局独立把挂 / 单挑结算（几比几透明计算）</span>
+            <span class="sub-tag">独立于主局胜负，支持原地补挂或删除</span>
           </div>
           <div class="hooks-list">
             ${r.hookResults.map(hk => {
@@ -4358,7 +4465,7 @@
                 ? '<span class="factor-chip">平局</span>'
                 : `<span class="factor-chip boosted">🏆 ${esc(hk.winnerName)} 胜</span>`;
               const kindBadge = hk.singleRound
-                ? '<span class="factor-chip boosted">单局挂包</span>'
+                ? '<span class="factor-chip boosted">单局单挑</span>'
                 : '<span class="factor-chip">持续把挂</span>';
               return `
                 <div class="hook-card settled-card">
@@ -4573,7 +4680,7 @@
 
       const outsideHtml = (r.outsidePlayers && r.outsidePlayers.length) ? `
         <div class="outside-strip" style="margin-top:10px;">
-          <strong style="color:var(--text);">场外把挂位（不计主盘）：</strong>
+          <strong style="color:var(--text);">场外把挂位（不计主局）：</strong>
           ${r.outsidePlayers.map(op =>
             `<span class="sp-pill" style="padding:3px 9px;">${esc(op.name)}${op.championName ? ` (${esc(op.championName)})` : ''} · 原始 <strong>${fmtNum(op.rawDamage)}</strong></span>`
           ).join('')}
@@ -4583,7 +4690,7 @@
       setHTML(body, infoMetaHtml + heroHtml + legendHtml + `<div class="settle-stack">${cardsHtml}</div>` + outsideHtml + renderRoundLedgerHtml(r, dmg) + hooksHtml);
     }
 
-    // 本局记账: what this game adds to tonight's ledger. Nothing is settled here.
+    // 本局算分: what this game adds to tonight's tally. Cleared at end of night.
     function renderRoundLedgerHtml(r, dmg) {
       const lines = r.ledger || [];
       if (!lines.length && !r.ledgerNote) return '';
@@ -4603,8 +4710,8 @@
       return `
         <div class="panel" style="margin-top:12px;">
           <div class="panel-head">
-            <span class="panel-title" style="display:inline-flex;align-items:center;gap:6px;"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M8 7h8"/><path d="M8 11h8"/><path d="M8 15h5"/></svg>本局记账 · 只记不结</span>
-            <span class="sub-tag">散场在「总榜」统一结清 · 主盘 ${fmtLedger(rule.mainStake)}${esc(unit)} · 挂包 ${fmtLedger(rule.hookStake)}${esc(unit)}</span>
+            <span class="panel-title" style="display:inline-flex;align-items:center;gap:6px;"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M8 7h8"/><path d="M8 11h8"/><path d="M8 15h5"/></svg>本局算分 · 自动累计</span>
+            <span class="sub-tag">散场在「总榜」统一清分 · 主局 ${fmtLedger(rule.mainStake)}${esc(unit)} · 单挑 ${fmtLedger(rule.hookStake)}${esc(unit)}</span>
           </div>
           ${lines.length ? `<div class="ledger-lines">${lines.map(ln => `
             <div class="ledger-line"><span>${esc(ln.fromName)} → ${esc(ln.toName)}</span><strong>${fmtLedger(ln.amount)} ${esc(unit)}</strong><span class="sub-tag">${esc(ln.note || '')}</span></div>`).join('')}
@@ -4622,7 +4729,7 @@
       if (lrBtn) lrBtn.disabled = readOnly;
       const rtBtn = document.getElementById('resetTonightBtn');
       if (rtBtn && !state.resetArmed) {
-        rtBtn.textContent = readOnly ? '归档并退出离线结账' : '结束今晚 · 存档';
+        rtBtn.textContent = readOnly ? '归档并退出离线清分' : '结束今晚 · 存档';
       }
       const lb = dmg.leaderboard || { validRounds: 0, remakeRounds: 0, entries: [] };
 
@@ -4712,7 +4819,7 @@
             <div class="hook-card">
               <div class="hook-top">
                 <div class="hook-matchup">
-                  <span class="factor-chip ${he.singleRound ? 'boosted' : ''}">${he.singleRound ? '单局挂包' : '持续把挂'}</span>
+                  <span class="factor-chip ${he.singleRound ? 'boosted' : ''}">${he.singleRound ? '单局单挑' : '持续把挂'}</span>
                   <span>${esc(he.playerAName)} vs ${esc(he.playerBName)}</span>
                   <span class="ratio-badge">${esc(he.ratioLabel)}</span>
                   ${he.note ? `<span class="sub-tag">· ${esc(he.note)}</span>` : ''}
@@ -4756,7 +4863,7 @@
                 <strong>第 ${r.roundNumber} 局</strong>
                 <span class="sub-tag">${esc(r.createdAt || '')} · ${modeTxt}</span>
                 <span class="factor-chip boosted">🏆 ${r.mode === 'solo' ? '#1 ' : ''}${esc((r.winnerLabels || []).join(' / '))}</span>
-                ${hkCount > 0 ? `<span class="ratio-badge">把挂/挂包×${hkCount}</span>` : ''}
+                ${hkCount > 0 ? `<span class="ratio-badge">把挂/单挑×${hkCount}</span>` : ''}
               </div>
               <div style="font-variant-numeric:tabular-nums;font-weight:700;">${fmtNum(topScore)} <span class="sub-tag">→</span></div>
             </div>
@@ -4765,7 +4872,7 @@
       }
     }
 
-    // 今晚记账: every person's net result and the few payments that settle the night.
+    // 今晚算分: every person's net points and the minimum-step clearance plan.
     function renderNightLedger(dmg) {
       const wrap = document.getElementById('nightLedgerWrap');
       if (!wrap) return;
@@ -4774,12 +4881,12 @@
       const unit = (nl.rule && nl.rule.unit) || ledgerUnit(dmg);
       const summary = document.getElementById('ledgerRuleSummary');
       if (summary) {
-        summary.textContent = `主盘 ${fmtLedger(rule.mainStake)}${unit} · 挂包 ${fmtLedger(rule.hookStake)}${unit}${rule.allPairsHook ? ' · 全员互挂' : ''} · 每局自动记，不用转`;
+        summary.textContent = `主局 ${fmtLedger(rule.mainStake)}${unit} · 单挑 ${fmtLedger(rule.hookStake)}${unit}${rule.allPairsHook ? ' · 全员互挂' : ''} · 每局自动累计`;
       }
       const copyBtn = document.getElementById('copyNightLedgerBtn');
       if (copyBtn) copyBtn.disabled = !nl.text;
       if (!nl.rounds) {
-        setHTML(wrap, '<div class="sub-tag" style="padding:10px 2px;">今晚还没有记账。每局打完会自动记一笔（不用转），散场在这里一次结清。</div>');
+        setHTML(wrap, '<div class="sub-tag" style="padding:10px 2px;">今晚还没有算分记录。每局打完会自动累计，散场在这里按最少步数清分。</div>');
         return;
       }
       const rows = (nl.balances || []).map(b => `
@@ -4793,18 +4900,26 @@
         <div class="ledger-grid">
           <div>
             <table>
-              <thead><tr><th>谁</th><th class="num">局数</th><th class="num">今晚净额</th></tr></thead>
+              <thead><tr><th>谁</th><th class="num">局数</th><th class="num">今晚净分</th></tr></thead>
               <tbody>${rows}</tbody>
             </table>
             <div class="sub-tag" style="margin:6px 2px 0;">同一个人用了几个号？在「结算」页点名字旁 ✏️ 写同一个备注，就会合成一行。</div>
           </div>
           <div>
-            <div class="panel-title" style="font-size:13px;margin-bottom:6px;">散场结清（${transfers.length} 笔）</div>
+            <div class="panel-title" style="font-size:13px;margin-bottom:6px;">散场最少步数清分（${transfers.length} 步）</div>
             ${transfers.length
               ? `<div class="ledger-lines">${transfers.map(t => `<div class="ledger-line"><span>${esc(t.fromName)} → ${esc(t.toName)}</span><strong>${fmtLedger(t.amount)} ${esc(unit)}</strong></div>`).join('')}</div>`
-              : '<div class="sub-tag">大家持平，不用结</div>'}
+              : '<div class="sub-tag">大家持平，无需清分</div>'}
           </div>
         </div>`);
+    }
+
+    function pickLedgerUnit(unit) {
+      const inp = document.getElementById('ledgerUnitInput');
+      if (inp) {
+        inp.value = unit;
+        inp.focus();
+      }
     }
 
     function toggleLedgerRuleForm(force) {
@@ -4835,12 +4950,12 @@
         });
         toggleLedgerRuleForm(false);
         renderAll();
-        showToast('记账规则已保存，今晚每一局已按新规则重算');
+        showToast('算分规则已保存，今晚每一局已按新规则重算');
       } catch (e) { showToast(e.message); }
     }
 
     async function copyNightLedger() {
-      await copyTextSafe(state.damage?.nightLedger?.text || '', '已复制今晚结清清单');
+      await copyTextSafe(state.damage?.nightLedger?.text || '', '已复制今晚清分清单');
     }
 
     // 按日期: archived nights (newest first) and all-time totals per person.
@@ -4873,7 +4988,7 @@
       }
       const totalsHtml = totals.length ? `
         <table>
-          <thead><tr><th>谁</th><th class="num">晚数</th><th class="num">局数</th><th class="num">胜场</th><th class="num">累计净额</th></tr></thead>
+          <thead><tr><th>谁</th><th class="num">晚数</th><th class="num">局数</th><th class="num">胜场</th><th class="num">累计净分</th></tr></thead>
           <tbody>${totals.map(t => `
             <tr>
               <td style="font-weight:700;">${esc(t.name)}</td>
@@ -4884,7 +4999,7 @@
             </tr>`).join('')}
           </tbody>
         </table>
-        <div class="sub-tag" style="margin:6px 2px 10px;">累计含今晚还没存档的对局；每晚按当晚的记账规则算（当前单位：${esc(unit)}）</div>` : '';
+        <div class="sub-tag" style="margin:6px 2px 10px;">累计含今晚还没存档的对局；每晚按当晚的算分规则算（当前单位：${esc(unit)}）</div>` : '';
       const nightsHtml = nights.map(n => {
         const people = (n.people || []).map(p =>
           `<span class="factor-chip ${p.net > 0 ? 'boosted' : ''}">${esc(p.name)} ${fmtLedgerSigned(p.net)}</span>`
@@ -4904,7 +5019,7 @@
               ${isReadOnlyCheckout() ? '' : `<button type="button" class="mini-icon-btn danger-soft ${armed ? 'armed' : ''}" data-action="archive-delete" data-date="${esc(key)}" title="删除这一桌存档（再点一次确认）">${armed ? '再点一次确认删除' : '删除'}</button>`}
             </div>
             <div style="display:flex;flex-wrap:wrap;gap:6px;">${people}</div>
-            <div class="sub-tag">结清：${settle || '持平，不用结'}</div>
+            <div class="sub-tag">清分：${settle || '持平，无需清分'}</div>
           </div>`;
       }).join('');
       setHTML(wrap, totalsHtml + `<div class="history-list">${nightsHtml}</div>`);
@@ -4962,7 +5077,7 @@
     function renderSideDiagnostics() {
       const sys = state.sys;
       if (!sys) return;
-      document.getElementById('verTag').textContent = 'v' + (sys.version || '2.5.2');
+      document.getElementById('verTag').textContent = 'v' + (sys.version || '2.5.3');
       const autoSoloChk = document.getElementById('autoRecordSoloChk');
       if (autoSoloChk) autoSoloChk.checked = Boolean(sys.autoRecordSolo);
       const crewDiagEl = document.getElementById('diagCrew');
@@ -5004,7 +5119,7 @@
         unbindBtn.style.display = hasCloudBinding ? 'inline-flex' : 'none';
       }
       if (readOnly) {
-        csTag.textContent = '离线结账（已暂停）';
+        csTag.textContent = '离线清分（已暂停）';
         csTag.style.color = 'var(--warn)';
       } else if (sys.cloudStatus === 'connected' && sys.roomCode) {
         csTag.textContent = `已连 ${sys.roomCode}`;
@@ -5302,7 +5417,7 @@
           ratioB: 100,
           usePersonalFactor: false,
           singleRound: Boolean(singleRound),
-          note: singleRound ? '本局挂包' : (outsideGroup ? '场外独立单挑' : '')
+          note: singleRound ? '本局单挑' : (outsideGroup ? '场外独立单挑' : '')
         };
       }
       state.hookFormOpen = true;
@@ -5313,8 +5428,8 @@
       state.hookDraft.singleRound = Boolean(singleRound);
       if (!state.editingHookId) {
         if (singleRound && (state.hookDraft.note === '' || state.hookDraft.note === '场外独立单挑')) {
-          state.hookDraft.note = '本局挂包';
-        } else if (!singleRound && state.hookDraft.note === '本局挂包') {
+          state.hookDraft.note = '本局单挑';
+        } else if (!singleRound && state.hookDraft.note === '本局单挑') {
           state.hookDraft.note = '';
         }
       }
@@ -5406,7 +5521,7 @@
             <button type="button" class="btn btn-sm" onclick="closeRoundHookForm()">收起</button>
           </div>
           <div class="hook-kind-row" role="group" aria-label="补挂类型">
-            <button type="button" class="hook-kind-pill ${d.singleRound ? 'active' : ''}" onclick="setRoundHookDraftKind(true)">🎁 单局挂包 / 补挂（仅记这一局）</button>
+            <button type="button" class="hook-kind-pill ${d.singleRound ? 'active' : ''}" onclick="setRoundHookDraftKind(true)">⚔️ 单局单挑 / 补挂（仅记这一局）</button>
             <button type="button" class="hook-kind-pill ${!d.singleRound ? 'active' : ''}" onclick="setRoundHookDraftKind(false)">⚔️ 计入持续把挂累计</button>
           </div>
           <div class="hook-form-grid">
@@ -5576,7 +5691,7 @@
         syncKnownRoundFromDamage(state.damage);
         closeRoundHookForm();
         renderAll();
-        showToast('已从账本删除该局记录');
+        showToast('已从算分板删除该局记录');
       } catch (e) { showToast(e.message); }
     }
 
@@ -5584,7 +5699,7 @@
       try {
         state.damage = await postJSON('/api/damage/overnight/continue', {});
         renderAll();
-        showToast('已继续沿用昨日账本');
+        showToast('已继续沿用昨日算分记录');
       } catch (e) { showToast(e.message); }
     }
 
@@ -5659,7 +5774,7 @@
         syncKnownRoundFromDamage(state.damage);
         renderAll();
         loadArchive(false);
-        showToast('旧账本已存进「按日期」，开启今晚新局');
+        showToast('昨日记录已存进「按日期」，开启今晚新局');
       } catch (e) { showToast(e.message); }
     }
 
@@ -5676,9 +5791,9 @@
         renderAll();
         if (action === 'accept') {
           if (state.autoSwitchSettle) switchTab(1);
-          showToast('已确认车友并计入今晚账本');
+          showToast('已确认车友并计入今晚算分板');
         } else {
-          showToast('已按路人忽略本局，未计入今晚账本');
+          showToast('已按路人忽略本局，未计入今晚算分板');
         }
       } catch (e) { showToast(e.message); }
     }
@@ -5701,7 +5816,7 @@
         }
         renderAll();
         if (state.autoSwitchSettle) switchTab(1);
-        showToast('已将该局补记入今晚账本');
+        showToast('已将该局补记入今晚算分板');
       } catch (e) { showToast(e.message); }
     }
 
@@ -5710,8 +5825,8 @@
         state.sys = await postJSON('/api/prefs/solo-guard', { autoRecordSolo: Boolean(enabled) });
         renderAll();
         showToast(enabled
-          ? '已开启：单排路人局也会自动入账并推送云端'
-          : '已恢复单排防污染门禁：纯单排仅本机 HUD 显示，不自动入账与推云端');
+          ? '已开启：单排路人局也会自动计入并推送云端'
+          : '已恢复单排防污染门禁：纯单排仅本机 HUD 显示，不自动计入与推云端');
       } catch (e) { showToast(e.message); }
     }
 
@@ -5827,7 +5942,7 @@
             singleRound: d.singleRound,
             note: d.note
           });
-          showToast('已更新把挂 / 挂包设置');
+          showToast('已更新把挂 / 单挑设置');
         } else {
           state.damage = await postJSON('/api/damage/hook/add', {
             playerAId: d.playerAId,
@@ -5838,7 +5953,7 @@
             singleRound: d.singleRound,
             note: d.note
           });
-          showToast(d.singleRound ? '已添加单局挂包，下一局结算后自动停用' : '已添加持续把挂，每局赛后自动按比例结算');
+          showToast(d.singleRound ? '已添加单局单挑，下一局结算后自动停用' : '已添加持续把挂，每局赛后自动按比例结算');
         }
         closeHookForm();
         if (applyToActiveRound && state.damage?.activeRound && !state.damage.activeRound.isRemake) {
@@ -6070,7 +6185,7 @@
               actionHtml = `<span class="factor-chip">本桌已全部存档</span>`;
             } else if (hasOtherOpenRounds) {
               actionHtml = `
-                <button type="button" class="btn btn-primary btn-sm" data-action="import-table" data-tid="${esc(t.id)}" data-archive="1" title="先把当前账本存进「按日期」，再完整导入这一桌，防止两桌混账">存档当前桌并导入 (${remainCount}局)</button>
+                <button type="button" class="btn btn-primary btn-sm" data-action="import-table" data-tid="${esc(t.id)}" data-archive="1" title="先把当前记录存进「按日期」，再完整导入这一桌，防止两桌串桌">存档当前桌并导入 (${remainCount}局)</button>
                 <button type="button" class="btn btn-sm" data-action="import-table" data-tid="${esc(t.id)}" data-archive="0">追加导入</button>
               `;
             } else {
@@ -6225,7 +6340,7 @@
         loadArchive(false);
         switchTab(2);
         const tblName = tbl.tableNumber > 0 ? `第 ${tbl.tableNumber} 桌` : '该疑似车友组';
-        const parts = [`已导入${tblName}共 ${res.importedCount || 0} 局到本地账本`];
+        const parts = [`已导入${tblName}共 ${res.importedCount || 0} 局到本地算分板`];
         if (res.skippedImported) parts.push(`跳过已导入 ${res.skippedImported} 局`);
         if (res.skippedArchived) parts.push(`跳过已存档 ${res.skippedArchived} 局`);
         if (res.failedCount) parts.push(`失败 ${res.failedCount} 局`);
@@ -6253,7 +6368,7 @@
         if (state.damage?.activeRound) {
           switchTab(1);
         }
-        const localSuffix = state.sys?.cloudStatus === 'connected' ? '（仅本地账本，未推送云端房）' : '';
+        const localSuffix = state.sys?.cloudStatus === 'connected' ? '（仅本地算分板，未推送云端房）' : '';
         showToast(res.matchOutcome === 'remake'
           ? '已导入该局（提前重开作废局）'
           : `已导入「${res.queueName || '海克斯大乱斗'}」（${res.playerCount || 0}人），按「${modeDisplayLabel(state.damage?.activeRound?.mode)}」结算${localSuffix}`);
@@ -6315,7 +6430,7 @@
           syncKnownRoundFromDamage(res.damage);
         }
         renderAll();
-        showToast('已退出离线结账，切换至干净离线手动工作区');
+        showToast('已退出离线清分，切换至干净离线手动工作区');
       } catch (e) { showToast(e.message); }
     }
 
@@ -6349,7 +6464,7 @@
         if (nextDmg?.accountId) state.lastDamageAccountId = nextDmg.accountId;
         syncKnownRoundFromDamage(nextDmg);
         await refreshData({ force: true, damage: true });
-        showToast('已归档该账号今晚账本，并切换至离线手动工作区');
+        showToast('已归档该账号今晚记录，并切换至离线手动工作区');
       } catch (e) { showToast(e.message); }
     }
 
@@ -6358,14 +6473,14 @@
       if (!state.resetArmed) {
         state.resetArmed = true;
         if (btn) {
-          btn.textContent = isReadOnlyCheckout() ? '再点一次：归档并退出离线结账' : '再点一次：存档并开始新的一晚';
+          btn.textContent = isReadOnlyCheckout() ? '再点一次：归档并退出离线清分' : '再点一次：存档并开始新的一晚';
           btn.classList.add('btn-danger');
         }
         clearTimeout(state.resetConfirmTimer);
         state.resetConfirmTimer = setTimeout(() => {
           state.resetArmed = false;
           if (btn) {
-            btn.textContent = isReadOnlyCheckout() ? '归档并退出离线结账' : '结束今晚 · 存档';
+            btn.textContent = isReadOnlyCheckout() ? '归档并退出离线清分' : '结束今晚 · 存档';
             btn.classList.remove('btn-danger');
           }
         }, 3200);
@@ -6374,7 +6489,7 @@
       state.resetArmed = false;
       clearTimeout(state.resetConfirmTimer);
       if (btn) {
-        btn.textContent = isReadOnlyCheckout() ? '归档并退出离线结账' : '结束今晚 · 存档';
+        btn.textContent = isReadOnlyCheckout() ? '归档并退出离线清分' : '结束今晚 · 存档';
         btn.classList.remove('btn-danger');
       }
       try {
@@ -6384,7 +6499,7 @@
         syncKnownRoundFromDamage(state.damage);
         if (wasOfflineCo) {
           await refreshData({ force: true, damage: true });
-          showToast('已归档该账号今晚账本，并切换至离线手动工作区');
+          showToast('已归档该账号今晚记录，并切换至离线手动工作区');
           return;
         }
         renderAll();
@@ -6808,7 +6923,7 @@
         }
       }
       if (sideSum) {
-        const curV = u.currentVersion || sys.version || '2.5.2';
+        const curV = u.currentVersion || sys.version || '2.5.3';
         const checked = u.checkedAt ? ` · 上次检查 ${u.checkedAt}` : '';
         if (u.updateAvailable && u.latestVersion) {
           sideSum.textContent = `当前 v${curV} → 最新 v${u.latestVersion}${u.downloadSize ? ' (' + fmtMB(u.downloadSize) + ')' : ''}${checked}`;
@@ -6948,7 +7063,7 @@
         } else if (res.phase === 'error') {
           showToast('检查更新失败：' + (res.error || '网络异常'));
         } else {
-          showToast(`当前 v${res.currentVersion || state.sys?.version || '2.5.2'} 已是最新版本`);
+          showToast(`当前 v${res.currentVersion || state.sys?.version || '2.5.3'} 已是最新版本`);
         }
       } catch (e) {
         showToast('检查更新失败：' + e.message);

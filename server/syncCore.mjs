@@ -394,7 +394,7 @@ export function validateRoomPayload(room) {
         if (!Number.isFinite(bd.totalCents)) {
           return {
             ok: false,
-            error: `第 ${rd.roundNumber} 局存在非法金额，拒绝同步。`,
+            error: `第 ${rd.roundNumber} 局存在非法分值，拒绝同步。`,
           };
         }
         sum += Math.round(bd.totalCents);
@@ -409,7 +409,7 @@ export function validateRoomPayload(room) {
   }
   for (const pay of room.settlementPayments) {
     if (!pay || !Number.isFinite(pay.amountCents) || pay.amountCents < 0) {
-      return { ok: false, error: '房间存在非法结清流水记录，拒绝同步。' };
+      return { ok: false, error: '房间存在非法清分记录，拒绝同步。' };
     }
   }
   return { ok: true };
@@ -2169,7 +2169,7 @@ export function createSyncServer(options = {}) {
             if (record.status === 'settled') {
               sendJson(res, 423, {
                 error: 'table_settled',
-                message: '本桌已标记结算封账，无法再报名入座。',
+                message: '本桌已标记清分归档，无法再报名入座。',
               });
               return;
             }
@@ -2483,7 +2483,7 @@ export function createSyncServer(options = {}) {
               sendJson(res, 423, {
                 error: 'table_settled',
                 message:
-                  '本桌已标记结算封账（只读归档）。如需补录或修改，请先点击「重新开启记账」。',
+                  '本桌已标记清分归档（只读视图）。如需补录或修改，请先点击「重新开启算分」。',
               });
               return;
             }
@@ -2668,7 +2668,7 @@ export function createSyncServer(options = {}) {
             if (record.status === 'settled') {
               sendJson(res, 423, {
                 error: 'table_settled',
-                message: '本桌已结算封账，无法接收实时对局遥测。',
+                message: '本桌已清分归档，无法接收实时对局遥测。',
               });
               return;
             }
@@ -2735,7 +2735,7 @@ export function createSyncServer(options = {}) {
             if (record.status === 'settled') {
               sendJson(res, 423, {
                 error: 'table_settled',
-                message: '本桌已结算封账，无法接收分组同步。',
+                message: '本桌已清分归档，无法接收分组同步。',
               });
               return;
             }
@@ -2792,7 +2792,7 @@ export function createSyncServer(options = {}) {
             if (record.status === 'settled') {
               sendJson(res, 423, {
                 error: 'table_settled',
-                message: '本桌已结算封账，无法接收新的自动战绩推送。',
+                message: '本桌已清分归档，无法接收新的自动战绩推送。',
               });
               return;
             }
@@ -2900,7 +2900,7 @@ export function createSyncServer(options = {}) {
             if (record.status === 'settled') {
               sendJson(res, 423, {
                 error: 'table_settled',
-                message: '本桌已结算封账，无法修改待处理战绩状态。',
+                message: '本桌已清分归档，无法修改待处理战绩状态。',
               });
               return;
             }

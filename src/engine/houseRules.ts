@@ -30,7 +30,7 @@ function buildBuiltinProfiles(): HouseRuleProfile[] {
   friendsRules.pentakill.bountyPerTeammateCents = friendsChicken;
   friendsRules.pentakill.exemptFromBottom = true;
 
-  // 2. 主播牧场大桌 (100 / 1000 / 10000 · 4抓1拼手气 + 伤害牛牛)
+  // 2. 大比分牧场桌 (100 / 1000 / 10000 · 4抓1随机分池 + 伤害凑十)
   const streamerPreset = deepClone(DEFAULT_UNIT_PRESETS[0]);
   const streamerChicken = 100 * AMOUNT_SCALE;
   const streamerRules = createDefaultRules(streamerChicken);
@@ -73,7 +73,7 @@ function buildBuiltinProfiles(): HouseRuleProfile[] {
       id: 'house_friends_classic',
       name: '车队经典 5黑 4抓1 + 禁炸家规',
       description:
-        '亲友十进制 (1鸡=10/1羊=100/1牛=1000) · 4抓1 每份1鸡 · 输局×2 · 五杀免垫底 · 内置禁炸/点水晶/抢五杀罚则',
+        '亲友十进制 (1鸡=10/1羊=100/1牛=1000) · 4抓1 每份1鸡 · 输局×2 · 五杀免垫底 · 内置禁炸/点水晶/抢五杀规则',
       isBuiltin: true,
       createdAt: BUILTIN_TIMESTAMP,
       updatedAt: BUILTIN_TIMESTAMP,
@@ -84,7 +84,7 @@ function buildBuiltinProfiles(): HouseRuleProfile[] {
         {
           id: 'sp_banned_bomb_1',
           category: 'banned_augment',
-          label: '选禁炸三禁海克斯 (赔全队+强制垫底)',
+          label: '选禁炸三禁海克斯 (向全队记分+强制垫底)',
           pattern: 'one_pays_others',
           amountPerPersonCents: friendsChicken,
           forceBottom: true,
@@ -93,7 +93,7 @@ function buildBuiltinProfiles(): HouseRuleProfile[] {
         {
           id: 'sp_hit_nexus_1',
           category: 'hit_nexus',
-          label: '偷点水晶/违规早投 (赔每人2鸡)',
+          label: '偷点水晶/违规早投 (向每人记2鸡)',
           pattern: 'one_pays_others',
           amountPerPersonCents: 2 * friendsChicken,
           forceBottom: false,
@@ -101,14 +101,14 @@ function buildBuiltinProfiles(): HouseRuleProfile[] {
         {
           id: 'sp_steal_penta_1',
           category: 'steal_penta',
-          label: '抢队友五杀 (定向赔2鸡)',
+          label: '抢队友五杀 (定向记2鸡)',
           pattern: 'direct',
           amountPerPersonCents: 2 * friendsChicken,
         },
         {
           id: 'sp_zero_death_1',
           category: 'zero_death',
-          label: '全场0阵亡超神赏金 (全队赏1鸡)',
+          label: '全场0阵亡铁人加分 (全队各加1鸡)',
           pattern: 'others_pay_one',
           amountPerPersonCents: friendsChicken,
         },
@@ -116,9 +116,9 @@ function buildBuiltinProfiles(): HouseRuleProfile[] {
     },
     {
       id: 'house_streamer_ranch',
-      name: '主播牧场大桌 (4抓1拼手气 + 伤害牛牛)',
+      name: '大比分牧场桌 (4抓1随机分池 + 伤害凑十)',
       description:
-        '主播大桌档 (1鸡=100/1羊=1000/1牛=10000) · 4鸡总包拼手气 · 同步开1鸡牛牛 · 输局×2 · 五杀注×2',
+        '大比分档 (1鸡=100/1羊=1000/1牛=10000) · 4鸡随机分池 · 同步开1鸡伤害凑十 · 输局×2 · 五杀主局×2',
       isBuiltin: true,
       createdAt: BUILTIN_TIMESTAMP,
       updatedAt: BUILTIN_TIMESTAMP,
@@ -129,7 +129,7 @@ function buildBuiltinProfiles(): HouseRuleProfile[] {
         {
           id: 'sp_ranch_bomb',
           category: 'banned_augment',
-          label: '禁炸违约 (赔每人1鸡+强制垫底)',
+          label: '禁炸违约 (向每人记1鸡+强制垫底)',
           pattern: 'one_pays_others',
           amountPerPersonCents: streamerChicken,
           forceBottom: true,
@@ -137,14 +137,14 @@ function buildBuiltinProfiles(): HouseRuleProfile[] {
         {
           id: 'sp_ranch_nexus',
           category: 'hit_nexus',
-          label: '点水晶违约 (赔每人2鸡)',
+          label: '点水晶违约 (向每人记2鸡)',
           pattern: 'one_pays_others',
           amountPerPersonCents: 2 * streamerChicken,
         },
         {
           id: 'sp_ranch_first_blood',
           category: 'first_blood',
-          label: '开局一血赏金 (全队赏1鸡)',
+          label: '开局一血高光加分 (全队各加1鸡)',
           pattern: 'others_pay_one',
           amountPerPersonCents: streamerChicken,
         },
@@ -165,14 +165,14 @@ function buildBuiltinProfiles(): HouseRuleProfile[] {
         {
           id: 'sp_gentle_dice',
           category: 'dice_fine',
-          label: '禁骰局买骰/选Ban英雄 (赔每人1鸡)',
+          label: '禁骰局买骰/选Ban英雄 (向每人记1鸡)',
           pattern: 'one_pays_others',
           amountPerPersonCents: gentleChicken,
         },
         {
           id: 'sp_gentle_quadra',
           category: 'quadra_kill',
-          label: '四杀高光赏金 (全队赏1鸡)',
+          label: '四杀高光加分 (全队各加1鸡)',
           pattern: 'others_pay_one',
           amountPerPersonCents: gentleChicken,
         },
@@ -232,7 +232,7 @@ export function validateHouseRuleProfile(
   if (!p.defaultRules || !p.defaultRules.main || !p.defaultRules.metric) {
     return {
       ok: false,
-      error: `家规模板 "${p.name}" 缺少默认主盘或计分规则。`,
+      error: `家规模板 "${p.name}" 缺少默认主玩法或计分规则。`,
     };
   }
   if (
@@ -241,7 +241,7 @@ export function validateHouseRuleProfile(
   ) {
     return {
       ok: false,
-      error: `家规模板 "${p.name}" 的主盘底注数值非法。`,
+      error: `家规模板 "${p.name}" 的主玩法基准分数值非法。`,
     };
   }
   const penalties = Array.isArray(p.specialPenaltyPresets)
@@ -257,7 +257,7 @@ export function validateHouseRuleProfile(
     ) {
       return {
         ok: false,
-        error: `家规模板 "${p.name}" 包含无效的特殊罚则项。`,
+        error: `家规模板 "${p.name}" 包含无效的特殊规则项。`,
       };
     }
   }

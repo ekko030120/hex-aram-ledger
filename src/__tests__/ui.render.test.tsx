@@ -22,7 +22,7 @@ describe('UI component render smoke tests (all 6 tabs)', () => {
         onSaveRound={() => {}}
       />
     );
-    expect(htmlNew).toContain('本局主盘玩法');
+    expect(htmlNew).toContain('本局主局玩法');
     expect(htmlNew).toContain('零和守恒校验误差');
     expect(htmlNew).not.toContain('NaN');
 
@@ -50,7 +50,7 @@ describe('UI component render smoke tests (all 6 tabs)', () => {
         onImportJson={() => ({ ok: true })}
       />
     );
-    expect(html).toContain('局末全局最优结算方案');
+    expect(html).toContain('局末全局最优清分方案');
     expect(html).toContain('Bitmask DP');
     expect(html).toContain('炫神');
     expect(html).not.toContain('NaN');
@@ -90,15 +90,15 @@ describe('UI component render smoke tests (all 6 tabs)', () => {
     );
     expect(html).toContain('第 1 局');
     expect(html).toContain('第 4 局');
-    expect(html).toContain('主盘作废');
+    expect(html).toContain('主局作废');
     expect(html).not.toContain('NaN');
   });
 
   it('renders ToolkitTab cleanly with NiuNiu sandbox, Jinhua, and Lucky split', () => {
     const html = renderToStaticMarkup(<ToolkitTab room={room} />);
-    expect(html).toContain('五小加炸(神龙炸弹)');
-    expect(html).toContain('伤害尾数炸金花');
-    expect(html).toContain('虚拟拼手气拆包模拟器');
+    expect(html).toContain('五小四同(21111满贯)');
+    expect(html).toContain('伤害末三位数字快速比拼');
+    expect(html).toContain('趣味随机分池模拟器');
     expect(html).not.toContain('NaN');
   });
 

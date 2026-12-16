@@ -73,7 +73,7 @@ export const RulesEncyclopediaTab: React.FC<RulesEncyclopediaTabProps> = ({
             ))}
           </div>
           <p className="text-[11px] text-zinc-400 leading-relaxed">
-            注：主播大桌（炫神/龙神牧场）实证为 <strong className="text-[#f2dfb0]">1鸡=100、1羊=1,000、1牛=10,000</strong>，馒头指基础筹码零头；亲友局可在顶部或「房间配置」中任意缩放或自定义名称。
+            注：大比分牧场档为 <strong className="text-[#f2dfb0]">1鸡=100、1羊=1,000、1牛=10,000</strong>，馒头指基础积分零头；亲友局可在顶部或「房间配置」中任意缩放或自定义名称。
           </p>
         </section>
 
@@ -85,7 +85,7 @@ export const RulesEncyclopediaTab: React.FC<RulesEncyclopediaTabProps> = ({
               海克斯“禁炸局”精确三禁海克斯名单
             </h2>
             <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-rose-500/12 border border-rose-400/25 text-rose-200">
-              违约判垫底 / 罚款 / 流局
+              违约判垫底 / 扣分 / 流局
             </span>
           </div>
           <div className="space-y-2 text-xs">
@@ -127,7 +127,7 @@ export const RulesEncyclopediaTab: React.FC<RulesEncyclopediaTabProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-sm font-bold text-zinc-100">
             <BookOpen className="w-4 h-4 text-[#e8cb8a]" />
-            海克斯大乱斗红包局 6 大正交维度玩法全集（共 {RULES_ENCYCLOPEDIA.length} 类）
+            海克斯大乱斗伤害局 6 大正交维度玩法全集（共 {RULES_ENCYCLOPEDIA.length} 类）
           </div>
           <div className="relative w-full sm:w-72">
             <Search className="w-4 h-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -135,7 +135,7 @@ export const RulesEncyclopediaTab: React.FC<RulesEncyclopediaTabProps> = ({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="搜索玩法：212 / 牛牛 / 马喽 / 护送王子..."
+              placeholder="搜索玩法：212 / 凑十 / 马喽 / 护送王子..."
               className="w-full pl-9 pr-3 py-1.5 rounded-xl input-luxe text-xs text-zinc-100 focus:outline-none focus:border-[#d8b56c]/65"
             />
           </div>
@@ -234,7 +234,7 @@ export const RulesEncyclopediaTab: React.FC<RulesEncyclopediaTabProps> = ({
                   <button
                     type="button"
                     disabled={isReadOnlyView}
-                    title={isReadOnlyView ? '只读/封账模式下不可修改房间规则' : undefined}
+                    title={isReadOnlyView ? '只读/归档模式下不可修改房间规则' : undefined}
                     onClick={() => onQuickApplyRule(rule.quickApply!.patch)}
                     className="px-3 py-1 rounded-lg bg-[#d8b56c]/16 hover:bg-[#d8b56c]/24 disabled:opacity-40 border border-[#d8b56c]/38 text-[#f2dfb0] text-xs font-semibold flex items-center gap-1 cursor-pointer"
                   >

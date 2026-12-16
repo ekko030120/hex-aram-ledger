@@ -28,11 +28,11 @@ export const ToolkitTab: React.FC<ToolkitTabProps> = ({ room }) => {
   const [niuInputs, setNiuInputs] = useState<
     Array<{ id: string; name: string; damage: number }>
   >([
-    { id: 't1', name: '玩家A (神龙炸弹示例)', damage: 21111 },
+    { id: 't1', name: '玩家A (21111五小四同示例)', damage: 21111 },
     { id: 't2', name: '玩家B (7位选最优示例)', damage: 1921111 },
     { id: 't3', name: '玩家C (0口径差异示例)', damage: 10231 },
     { id: 't4', name: '玩家D (4位数示例)', damage: 8520 },
-    { id: 't5', name: '玩家E (顺子/牛牛示例)', damage: 67890 },
+    { id: 't5', name: '玩家E (五连顺/满十示例)', damage: 67890 },
   ]);
   const [digitMode, setDigitMode] = useState<NiuNiuDigitMode>('best_5');
   const [zeroMode, setZeroMode] = useState<NiuNiuZeroMode>('poker_ten');
@@ -148,15 +148,15 @@ export const ToolkitTab: React.FC<ToolkitTabProps> = ({ room }) => {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-base font-semibold text-[#f5efe0]">
-              5位数伤害算牛牛实时实验台（支持 C(n,5) 最优枚举 &amp; 21111 神龙炸弹）
+              5位数伤害凑十实时实验台（支持 C(n,5) 最优枚举 &amp; 21111 五小四同）
             </h2>
             <p className="text-xs text-zinc-400 mt-0.5">
-              即时验证任意 4~7 位数伤害牌型，直观对比「0=10 扑克口径」与「0=0 纯数字口径」的差异。
+              即时验证任意 4~7 位数伤害数字组合，直观对比「0=10 进位口径」与「0=0 纯数字口径」的差异。
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <select
-              aria-label="牛牛取位模式"
+              aria-label="伤害凑十取位模式"
               value={digitMode}
               onChange={(e) => setDigitMode(e.target.value as NiuNiuDigitMode)}
               className="px-2.5 py-1.5 rounded-lg input-luxe"
@@ -166,12 +166,12 @@ export const ToolkitTab: React.FC<ToolkitTabProps> = ({ room }) => {
               <option value="first_5">固定取前5位</option>
             </select>
             <select
-              aria-label="牛牛0口径"
+              aria-label="伤害凑十0口径"
               value={zeroMode}
               onChange={(e) => setZeroMode(e.target.value as NiuNiuZeroMode)}
               className="px-2.5 py-1.5 rounded-lg input-luxe"
             >
-              <option value="poker_ten">扑克口径 (0 = 10)</option>
+              <option value="poker_ten">进位口径 (0 = 10)</option>
               <option value="pure_zero">纯数字口径 (0 = 0)</option>
             </select>
             <select
@@ -183,7 +183,7 @@ export const ToolkitTab: React.FC<ToolkitTabProps> = ({ room }) => {
               className="px-2.5 py-1.5 rounded-lg input-luxe"
             >
               <option value="pad_zero">4位数高位补0</option>
-              <option value="no_niu">4位数判没牛</option>
+              <option value="no_niu">4位数判无凑十</option>
             </select>
             <select
               aria-label="平局判定规则"
@@ -198,17 +198,17 @@ export const ToolkitTab: React.FC<ToolkitTabProps> = ({ room }) => {
               <option value="draw">平局和局</option>
             </select>
             <select
-              aria-label="牛牛结算拓扑"
+              aria-label="伤害凑十对比方式"
               value={topology}
               onChange={(e) => setTopology(e.target.value as NiuNiuTopology)}
               className="px-2.5 py-1.5 rounded-lg input-luxe"
             >
-              <option value="round_robin">两两通比 C(N,2)</option>
-              <option value="banker">庄闲制 (A为庄)</option>
-              <option value="winner_takes_all">最大通吃</option>
+              <option value="round_robin">两两对比 C(N,2)</option>
+              <option value="banker">擂主挑战制 (A为擂主)</option>
+              <option value="winner_takes_all">榜首独揽</option>
             </select>
             <label className="flex items-center gap-1">
-              <span className="text-zinc-400">底注:</span>
+              <span className="text-zinc-400">基准分:</span>
               <input
                 type="number"
                 value={niuBaseStake}
@@ -321,7 +321,7 @@ export const ToolkitTab: React.FC<ToolkitTabProps> = ({ room }) => {
         {/* Jinhua */}
         <section className="rounded-2xl surface-card p-4 space-y-3 text-xs">
           <h3 className="text-sm font-semibold text-[#f5efe0]">
-            伤害尾数炸金花快速比牌（末3位：豹子 &gt; 顺子 &gt; 对子 &gt; 散牌）
+            伤害末三位数字快速比拼（三连同 &gt; 三连号 &gt; 双同号 &gt; 单数）
           </h3>
           <input
             type="text"
@@ -358,11 +358,11 @@ export const ToolkitTab: React.FC<ToolkitTabProps> = ({ room }) => {
         {/* Virtual Lucky Red Packet Simulator */}
         <section className="rounded-2xl surface-card p-4 space-y-3 text-xs">
           <h3 className="text-sm font-semibold text-[#f5efe0]">
-            虚拟拼手气拆包模拟器（二倍均值法 · 整数分严格零和）
+            趣味随机分池模拟器（二倍均值法 · 整数严格零和）
           </h3>
           <div className="flex flex-wrap items-center gap-2">
             <label className="flex items-center gap-1.5">
-              <span className="text-zinc-400">总包金额:</span>
+              <span className="text-zinc-400">分池总分:</span>
               <input
                 type="number"
                 min={1}
@@ -400,7 +400,7 @@ export const ToolkitTab: React.FC<ToolkitTabProps> = ({ room }) => {
               }
               className="px-3.5 py-1.5 rounded-lg btn-gold font-semibold flex items-center gap-1 cursor-pointer"
             >
-              <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" /> 现场拆包
+              <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" /> 生成随机分配
             </button>
           </div>
 
@@ -417,7 +417,7 @@ export const ToolkitTab: React.FC<ToolkitTabProps> = ({ room }) => {
                   }`}
                 >
                   <div className="text-[11px] text-zinc-400">
-                    第 {idx + 1} 包 {isBest ? '· 手气王' : ''}
+                    第 {idx + 1} 份 {isBest ? '· 最高分' : ''}
                   </div>
                   <div className="text-sm font-bold tabular-nums mt-0.5">
                     {formatNumeric(sh)}
@@ -431,7 +431,7 @@ export const ToolkitTab: React.FC<ToolkitTabProps> = ({ room }) => {
           </div>
           <div className="text-[11px] text-emerald-400">
             ✓ 拆分总和校验：
-            {formatNumeric(luckyShares.reduce((a, b) => a + b, 0))}（与总包完全一致）
+            {formatNumeric(luckyShares.reduce((a, b) => a + b, 0))}（与分池总分完全一致）
           </div>
         </section>
       </div>

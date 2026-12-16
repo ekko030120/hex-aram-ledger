@@ -330,7 +330,7 @@ func (e *Engine) accountContextLocked() AccountContext {
 }
 
 // IsOfflineCheckoutReadOnly reports whether the assistant is currently holding a disconnected account's
-// read-only checkout ledger ("离线结账").
+// read-only checkout view ("离线清分").
 func (e *Engine) IsOfflineCheckoutReadOnly() bool {
 	e.mu.RLock()
 	ro := e.accountMode == AccountModeOfflineCheckout
@@ -353,9 +353,9 @@ func (e *Engine) ExitOfflineCheckout() bool {
 	}
 	e.switchToManualWorkspaceLocked()
 	if prevName != "" {
-		e.addLog("info", fmt.Sprintf("已退出「%s」的离线结账视图，切换至离线手动工作区", prevName))
+		e.addLog("info", fmt.Sprintf("已退出「%s」的离线清分视图，切换至离线手动工作区", prevName))
 	} else {
-		e.addLog("info", "已退出离线结账视图，切换至离线手动工作区")
+		e.addLog("info", "已退出离线清分视图，切换至离线手动工作区")
 	}
 	return true
 }
@@ -371,7 +371,7 @@ func (e *Engine) CompleteOfflineCheckoutArchive() error {
 	prevName := e.accountName
 	e.mu.RUnlock()
 	if !isOffline {
-		return fmt.Errorf("当前不在离线结账模式")
+		return fmt.Errorf("当前不在离线清分模式")
 	}
 	e.damage.SetReadOnly(false)
 	if err := e.damage.ResetTonight(); err != nil {
@@ -381,9 +381,9 @@ func (e *Engine) CompleteOfflineCheckoutArchive() error {
 	e.ClearLastIngestForGame("")
 	e.switchToManualWorkspaceLocked()
 	if prevName != "" {
-		e.addLog("ok", fmt.Sprintf("已将「%s」今晚账本归档至其专属历史，并切换至离线手动工作区", prevName))
+		e.addLog("ok", fmt.Sprintf("已将「%s」今晚数据归档至其专属历史，并切换至离线手动工作区", prevName))
 	} else {
-		e.addLog("ok", "已完成离线结账归档并切换至离线手动工作区")
+		e.addLog("ok", "已完成离线清分归档并切换至离线手动工作区")
 	}
 	return nil
 }
@@ -645,10 +645,10 @@ func (e *Engine) applyCurrentSummoner(ctx context.Context, client *lcu.Client, i
 			if disp == "" {
 				disp = accountID
 			}
-			e.addLog("ok", fmt.Sprintf("已将历史旧账本按参战账号无损迁移至「%s」独立目录", disp))
+			e.addLog("ok", fmt.Sprintf("已将历史旧数据按参战账号无损迁移至「%s」独立目录", disp))
 		}
 		if switchedBetweenRealAccounts && name != "" {
-			e.addLog("info", fmt.Sprintf("检测到切换账号，已瞬间切换至「%s」专属账本", name))
+			e.addLog("info", fmt.Sprintf("检测到切换账号，已瞬间切换至「%s」专属算分板", name))
 		} else if name != "" {
 			e.addLog("info", fmt.Sprintf("当前登录召唤师: %s", name))
 		}
@@ -699,7 +699,7 @@ func (e *Engine) applyCurrentSummoner(ctx context.Context, client *lcu.Client, i
 
 		e.damage.SetReadOnly(false)
 		if name != "" {
-			e.addLog("ok", fmt.Sprintf("客户端已重新登录「%s」，已退出离线结账并恢复可写账本", name))
+			e.addLog("ok", fmt.Sprintf("客户端已重新登录「%s」，已退出离线清分并恢复可写算分板", name))
 		}
 		e.syncHUD()
 		if needVerify {

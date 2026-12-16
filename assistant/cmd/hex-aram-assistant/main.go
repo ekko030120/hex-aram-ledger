@@ -366,7 +366,7 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 	rejectIfOfflineReadOnly := func(w http.ResponseWriter) bool {
 		if eng.IsOfflineCheckoutReadOnly() {
 			writeJSON(w, http.StatusConflict, map[string]any{
-				"error": "当前处于「离线结账」只读模式，如需修改请先重新打开客户端或退出离线结账",
+				"error": "当前处于「离线清分」只读模式，如需修改请先重新打开客户端或退出离线清分",
 			})
 			return true
 		}
@@ -933,7 +933,7 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 		eng.ClearLastIngestForGame("")
 		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
 	})
-	// 记账规则：主盘 / 挂包 (hundredths of a unit), unit name, 全员互挂. Re-records tonight's games.
+	// 算分规则：主局 / 单挑 (hundredths of a unit), unit name, 全员互挂. Re-records tonight's games.
 	mux.HandleFunc("/api/damage/ledger-rule", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
@@ -1385,6 +1385,22 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 			go eng.Updater().TryAutoInstallIfIdle()
 		}
 		writeJSON(w, http.StatusOK, snap)
+	})
+
+	// --- First-run disclaimer confirmation ---
+	mux.HandleFunc("/api/disclaimer/accept", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		var body struct {
+			Version string `json:"version"`
+		}
+		if r.Body != nil {
+			_ = json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&body)
+		}
+		eng.AcceptDisclaimer(body.Version)
+		writeJSON(w, http.StatusOK, eng.Snapshot())
 	})
 
 	// --- Smart Crew Detection & Solo-Queue Guard APIs ---

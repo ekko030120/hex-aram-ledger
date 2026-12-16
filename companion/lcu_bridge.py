@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-海克斯大乱斗 · Windows 本机 LCU 战绩自动推送伴侣脚本
+海克斯大乱斗 · Windows 本机 LCU 战绩自动推送伴侣工具
 ================================================================
 零第三方依赖（仅使用 Python 3 标准库），支持：
 1. 三通道 LCU 凭证发现（适配国服 WeGame 0 字节 lockfile 与高权限场景）：
@@ -1558,7 +1558,7 @@ def deliver_payload(args: argparse.Namespace, payload: Dict[str, Any]) -> bool:
 
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="海克斯大乱斗 · Windows 本机 LCU 战绩自动推送伴侣脚本"
+        description="海克斯大乱斗 · Windows 本机 LCU 战绩自动推送伴侣工具"
     )
     parser.add_argument(
         "--server",
@@ -1650,7 +1650,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 if args.push_latest:
                     print("[ERR] 未检测到运行中的英雄联盟客户端 (LeagueClientUx.exe)。")
                     print(f"      诊断信息: {', '.join(diags)}")
-                    print("      若以管理员权限启动了 WeGame，请尝试以相同权限运行本脚本。")
+                    print("      若以管理员权限启动了 WeGame，请尝试以相同权限运行本工具。")
                     return 1
                 print("[等待] 未检测到运行中的英雄联盟客户端，将在 5 秒后重试...")
                 time.sleep(5.0)

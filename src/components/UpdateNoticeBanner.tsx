@@ -111,7 +111,7 @@ export const UpdateNoticeBanner: React.FC<UpdateNoticeBannerProps> = ({
     const ok = await copyTextToClipboard(text);
     if (ok) {
       setCopiedLink(true);
-      onNotify?.('已复制电脑版下载链接，可发到微信/电脑浏览器打开下载');
+      onNotify?.('已复制电脑版下载链接，可发给好友或用电脑浏览器打开下载');
       setTimeout(() => setCopiedLink(false), 2000);
     }
   };
@@ -154,7 +154,7 @@ export const UpdateNoticeBanner: React.FC<UpdateNoticeBannerProps> = ({
           <div className="flex items-center gap-2 min-w-0">
             <RefreshCw className="w-4 h-4 text-emerald-300 shrink-0" aria-hidden="true" />
             <span className="font-medium">
-              网页端已发布新版本，点击刷新即可加载最新功能（本地房间与账本数据不受影响）。
+              网页端已发布新版本，点击刷新即可加载最新功能（本地房间与战绩数据不受影响）。
             </span>
           </div>
           <button

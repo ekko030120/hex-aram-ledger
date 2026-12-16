@@ -71,8 +71,8 @@ server.listen(port, host, () => {
   console.log('==============================================================');
   console.log(
     deployMode === 'cloud'
-      ? '  海克斯大乱斗牧场账本 · 云端多桌实时统计与结算服务已启动'
-      : '  海克斯大乱斗牧场账本 · 轻量多人实时联机同步服务已启动'
+      ? '  海克斯大乱斗牧场算分 · 云端多桌实时统计与清分服务已启动'
+      : '  海克斯大乱斗牧场算分 · 轻量多人实时联机同步服务已启动'
   );
   console.log('==============================================================');
   console.log(`  运行模式: ${deployMode} (trustProxy=${trustProxy})`);
@@ -95,9 +95,9 @@ server.listen(port, host, () => {
     }`
   );
   console.log(
-    `  多桌容量与清理: 最多 ${maxRooms} 桌 · 活跃留存 ${roomTtlDays} 天 / 封账留存 ${settledRoomTtlDays} 天`
+    `  多桌容量与清理: 最多 ${maxRooms} 桌 · 活跃留存 ${roomTtlDays} 天 / 归档留存 ${settledRoomTtlDays} 天`
   );
-  console.log(`  房间数据持久化目录: ${dataDir ?? '纯内存模式'}`);
+  console.log(`  房间数据持久化目录: ${dataDir ?? '非持久化临时模式'}`);
   console.log(
     `  桌面助手下载托管: ${
       hasDownloads

@@ -891,7 +891,7 @@ export const RoomSettingsTab: React.FC<RoomSettingsTabProps> = ({
                   ))}
                 </select>
                 <label className="inline-flex items-center gap-1">
-                  <span className="text-zinc-400">挂注:</span>
+                  <span className="text-zinc-400">单局分值:</span>
                   <input
                     type="number"
                     min={0.01}
@@ -951,13 +951,13 @@ export const RoomSettingsTab: React.FC<RoomSettingsTabProps> = ({
                     />
                   </span>
                   <span className="inline-flex items-center gap-1">
-                    <span className="text-zinc-400">筹码赔率(A押:B押):</span>
+                    <span className="text-zinc-400">系数比(A系数:B系数):</span>
                     <input
                       type="number"
                       min={0.1}
                       max={10}
                       step={0.1}
-                      aria-label="设置赔率比A"
+                      aria-label="设置系数比A"
                       value={hookPayoutRatioA}
                       onChange={(e) => setHookPayoutRatioA(e.target.value)}
                       className="w-12 px-1 py-0.5 rounded input-luxe text-center text-emerald-300 tabular-nums"
@@ -968,7 +968,7 @@ export const RoomSettingsTab: React.FC<RoomSettingsTabProps> = ({
                       min={0.1}
                       max={10}
                       step={0.1}
-                      aria-label="设置赔率比B"
+                      aria-label="设置系数比B"
                       value={hookPayoutRatioB}
                       onChange={(e) => setHookPayoutRatioB(e.target.value)}
                       className="w-12 px-1 py-0.5 rounded input-luxe text-center text-emerald-300 tabular-nums"
@@ -1084,7 +1084,7 @@ export const RoomSettingsTab: React.FC<RoomSettingsTabProps> = ({
                             {(normalizeHookRatio(h.payoutRatioA) !== 1 ||
                               normalizeHookRatio(h.payoutRatioB) !== 1) && (
                               <span className="px-1.5 py-0.2 rounded bg-emerald-500/15 text-emerald-200 text-[10px] font-semibold tabular-nums">
-                                赔率 {formatHookRatioLabel(h.payoutRatioA, h.payoutRatioB)}
+                                系数比 {formatHookRatioLabel(h.payoutRatioA, h.payoutRatioB)}
                               </span>
                             )}
                             <span className="text-zinc-400 tabular-nums">
@@ -1099,12 +1099,12 @@ export const RoomSettingsTab: React.FC<RoomSettingsTabProps> = ({
                             )}
                           </div>
                           <div className="flex items-center gap-2 text-zinc-400">
-                            <span>挂注：</span>
+                            <span>单局分值：</span>
                             <input
                               type="number"
                               min={0.01}
                               step="any"
-                              aria-label="编辑挂注金额"
+                              aria-label="编辑单局分值"
                               value={hookRowStakeDrafts[h.id] ?? String(fromCents(h.stakeCents))}
                               onChange={(e) => {
                                 const raw = e.target.value;
@@ -1278,6 +1278,39 @@ export const RoomSettingsTab: React.FC<RoomSettingsTabProps> = ({
             )}
           </section>
         )}
+
+      {/* 5. About & Compliance Disclaimer */}
+      <details className="rounded-2xl surface-card p-4 text-xs">
+        <summary className="cursor-pointer select-none font-semibold text-zinc-200 flex items-center justify-between gap-2">
+          <span>关于本项目与免责声明（MIT 开源 · 纯虚拟统计）</span>
+          <span className="text-[11px] text-zinc-500">点击展开</span>
+        </summary>
+        <div className="pt-3 mt-3 border-t border-white/[0.08] space-y-2 text-zinc-400 leading-relaxed">
+          <p>
+            1. 本工具为基于 MIT 协议免费开源的社区软件，仅用于《英雄联盟》大乱斗伤害统计与好友间纯虚拟趣味计分，非 Riot Games 或腾讯游戏官方产品。
+          </p>
+          <p>
+            2. 配套桌面端仅调用本机 <code>127.0.0.1</code> 只读接口（客户端本地 LCU + 官方 <code>127.0.0.1:2999</code>），零侵入、不改动客户端文件、不查陌生人战绩；因游戏版本与安全机制可能随时更新，不作绝对兼容或零风险保证，请自行评估后使用。
+          </p>
+          <p className="text-zinc-300">
+            3. <strong>界面展示的全部数值与分值均为纯虚拟统计符号，无任何现实财产属性。请严格遵守所在地法律法规及游戏服务条款，因不当使用、恶意滥用或擅自修改分发引发的一切后果与法律责任，均由对应使用者或分发者自行承担。</strong>
+          </p>
+          <p>
+            4. 在线房间同步为免费可选社区服务（默认活跃 14 天 / 归档 7 天自动清理），请勿在房名、昵称或备注中填写违规内容或个人敏感信息。
+          </p>
+          <p className="text-[11px] text-zinc-500">
+            Not endorsed by Riot Games. League of Legends and Riot Games are trademarks or registered trademarks of Riot Games, Inc.{' '}
+            <a
+              href="https://github.com/ekko030120/hex-aram-ledger/blob/main/DISCLAIMER.md"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-[#e8cb8a] hover:underline ml-1"
+            >
+              查看完整 DISCLAIMER.md
+            </a>
+          </p>
+        </div>
+      </details>
     </div>
   );
 };

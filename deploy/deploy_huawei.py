@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-海克斯大乱斗牧场账本 · 华为云服务器一键构建与安全部署脚本
+海克斯大乱斗牧场算分 · 华为云服务器一键构建与安全部署工具
 ============================================================
 特性：
 1. 仅在本地执行 `npm run build` 生成静态产物，绝不在 2C2G 华为云主机上跑 `npm install` 或 Vite 编译。
@@ -310,7 +310,7 @@ def main(argv: list[str] | None = None) -> int:
         remote_script = build_remote_deploy_script(args, remote_tar)
 
         if args.dry_run:
-            print("[DRY-RUN] 未连接服务器。将执行的远端部署脚本预览：")
+            print("[DRY-RUN] 未连接服务器。将执行的远端部署指令预览：")
             print("--------------------------------------------------")
             print(remote_script)
             print("--------------------------------------------------")

@@ -236,8 +236,8 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
     ? needsPinUnlock
       ? '请先验证本桌编辑口令 PIN 后再操作'
       : tableStatus === 'settled'
-      ? '本桌已结算封账（只读归档），重新开启记账后可操作'
-      : '只读观战模式已锁定结清操作'
+      ? '本桌已清分归档（只读视图），重新开启算分后可操作'
+      : '只读观战模式已锁定清分操作'
     : undefined;
 
   return (
@@ -255,12 +255,12 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
             {tableStatus === 'settled' ? (
               <>
                 <CheckCircle2 className="w-4 h-4 text-[#e5c886]" aria-hidden="true" />
-                <span>云端桌 {liveRoomCode} 已完成结算封账（只读归档）</span>
+                <span>云端桌 {liveRoomCode} 已完成清分归档（只读视图）</span>
               </>
             ) : (
               <>
                 <ShieldCheck className="w-4 h-4 text-emerald-400" aria-hidden="true" />
-                <span>云端桌 {liveRoomCode} · 群内结清后可点右侧封账锁定</span>
+                <span>云端桌 {liveRoomCode} · 散场清分后可点右侧归档锁定</span>
               </>
             )}
           </div>
@@ -288,12 +288,12 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
               {tableStatus === 'settled' ? (
                 <>
                   <Unlock className="w-3.5 h-3.5" aria-hidden="true" />
-                  {settledBusy ? '处理中…' : '重新开启记账'}
+                  {settledBusy ? '处理中…' : '重新开启算分'}
                 </>
               ) : (
                 <>
                   <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-                  {settledBusy ? '封账中…' : '结算封账'}
+                  {settledBusy ? '归档中…' : '清分归档'}
                 </>
               )}
             </button>
@@ -306,10 +306,10 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-base font-semibold text-[#f5efe0]">
-              局末全局最优结算方案
+              局末全局最优清分方案
             </h2>
             <span className="px-2 py-0.5 rounded-full text-[11px] bg-[#d8b56c]/14 border border-[#d8b56c]/35 text-[#f2dfb0] tabular-nums">
-              最少 {optimalPlan.transfers.length} 笔 ·{' '}
+              最少 {optimalPlan.transfers.length} 步 ·{' '}
               {optimalPlan.algorithm === 'exact_bitmask_dp' ? 'Bitmask DP' : '化简'}
             </span>
           </div>
@@ -345,13 +345,13 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
             role="alert"
             className="p-4 rounded-xl bg-rose-500/12 border border-rose-500/35 text-center text-xs text-rose-200 font-medium"
           >
-            检测到账本零和偏差 ({ledger.unsettledZeroSumCents} 分)，已暂停转账计算，请核对对局流水。
+            检测到积分零和偏差 ({ledger.unsettledZeroSumCents} 分)，已暂停清分计算，请核对对局流水。
           </div>
         ) : optimalPlan.transfers.length === 0 ? (
           <div className="p-5 rounded-xl surface-recessed text-center text-xs text-emerald-300 font-medium">
             {ledger.totalRounds === 0
-              ? '还没有记录对局，去「记一局」录完战绩后这里会自动算出最少转账方案。'
-              : '全员待结余额均为 0，无需转账。'}
+              ? '还没有记录对局，去「记一局」录完战绩后这里会自动算出最少步数清分方案。'
+              : '全员待清积分均为 0，无需清分。'}
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
@@ -423,7 +423,7 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-semibold text-[#f5efe0]">全员战绩排行</h2>
           <span className="text-[11px] text-zinc-500">
-            若有人提前离场，可点右侧「提前结清」
+            若有人提前离场，可点右侧「提前清分」
           </span>
         </div>
 
@@ -463,7 +463,7 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
                 {hasMidGameCheckouts && (
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] pt-1 border-t border-white/[0.06] text-zinc-400">
                     <span className="tabular-nums">
-                      已结清：
+                      已清分：
                       {settledNet === 0
                         ? '-'
                         : formatAmount(settledNet, room.unitPreset, displayMode, {
@@ -472,7 +472,7 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
                           })}
                     </span>
                     <span className="inline-flex items-center gap-1">
-                      待结：
+                      待清：
                       {p.unsettledCents === 0 ? (
                         <span className="text-emerald-300 font-medium">已清零</span>
                       ) : (
@@ -504,7 +504,7 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
                       className="px-2.5 py-1 rounded-lg btn-ghost border-[#d8b56c]/30 text-[#f2dfb0] disabled:opacity-40 inline-flex items-center gap-1 cursor-pointer"
                     >
                       <LogOut className="w-3 h-3" aria-hidden="true" />
-                      提前结清
+                      提前清分
                     </button>
                   )}
                 </div>
@@ -519,11 +519,11 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
             <thead>
               <tr className="border-b border-white/[0.08] text-zinc-400">
                 <th className="py-2 pr-2 font-medium">排名 / 玩家</th>
-                <th className="py-2 px-2 text-right font-medium">牧场总净额</th>
+                <th className="py-2 px-2 text-right font-medium">牧场总积分</th>
                 {hasMidGameCheckouts && (
                   <>
-                    <th className="py-2 px-2 text-right font-medium">已结清</th>
-                    <th className="py-2 px-2 text-right font-medium">当前待结</th>
+                    <th className="py-2 px-2 text-right font-medium">已清分</th>
+                    <th className="py-2 px-2 text-right font-medium">当前待清</th>
                   </>
                 )}
                 <th className="py-2 px-2 text-right font-medium">局 / 首 / 垫</th>
@@ -608,7 +608,7 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
                           className="px-2.5 py-1 rounded-lg btn-ghost border-[#d8b56c]/30 text-[#f2dfb0] disabled:opacity-40 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
                         >
                           <LogOut className="w-3 h-3" aria-hidden="true" />
-                          提前结清
+                          提前清分
                         </button>
                       ) : (
                         <span className="text-[11px] text-zinc-600">-</span>
@@ -654,7 +654,7 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
                         {(normalizeHookRatio(hs.hook.payoutRatioA) !== 1 ||
                           normalizeHookRatio(hs.hook.payoutRatioB) !== 1) && (
                           <span className="px-1.5 py-0.2 rounded text-[10px] bg-emerald-500/15 text-emerald-200 tabular-nums">
-                            赔率 {formatHookRatioLabel(hs.hook.payoutRatioA, hs.hook.payoutRatioB)}
+                            系数比 {formatHookRatioLabel(hs.hook.payoutRatioA, hs.hook.payoutRatioB)}
                           </span>
                         )}
                         {!hs.hook.active && (
@@ -682,7 +682,7 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
           {hasMidGameCheckouts && (
             <section className="rounded-2xl surface-card p-4 space-y-2.5">
               <h3 className="text-sm font-semibold text-[#f5efe0]">
-                已登记中途结清 ({room.settlementPayments.length})
+                已登记中途清分 ({room.settlementPayments.length})
               </h3>
               <div className="space-y-2">
                 {room.settlementPayments.map((sp) => (
@@ -706,10 +706,10 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
                     {!isReadOnlyView && (
                       <button
                         type="button"
-                        aria-label="撤销这笔结清记录"
+                        aria-label="撤销这步清分记录"
                         onClick={() => onDeletePayment(sp.id)}
                         className="p-1.5 rounded-lg btn-ghost hover:bg-rose-500/18 text-zinc-400 hover:text-rose-300 cursor-pointer"
-                        title="撤销结清记录"
+                        title="撤销清分记录"
                       >
                         <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
                       </button>
@@ -759,7 +759,7 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
                 needsPinUnlock
                   ? '请先验证编辑口令 PIN 后再导入'
                   : isReadOnlyView
-                  ? '只读/封账模式不可导入覆盖'
+                  ? '只读/归档模式不可导入覆盖'
                   : undefined
               }
               className="px-2.5 py-1 rounded-lg btn-ghost disabled:opacity-40 text-[#f2dfb0] border-[#d8b56c]/30 inline-flex items-center gap-1 cursor-pointer"
@@ -782,7 +782,7 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
             role="status"
             className="px-3 py-2 rounded-lg bg-[#d8b56c]/14 border border-[#d8b56c]/35 text-[#f2dfb0]"
           >
-            当前浏览器限制自动复制，请长按或全选下方战报文字复制发送至微信群。
+            当前浏览器限制自动复制，请长按或全选下方战报文字复制发送至开黑群。
           </div>
         )}
 
@@ -812,16 +812,16 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
           className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overscroll-contain"
           role="dialog"
           aria-modal="true"
-          aria-label="中途下桌单人结清"
+          aria-label="中途下桌单人清分"
         >
           <div className="w-full max-w-md max-h-[calc(100dvh-1.5rem)] sm:max-h-[90dvh] overflow-y-auto overscroll-contain rounded-2xl surface-card border-[#d8b56c]/35 p-4 sm:p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-semibold text-[#f5efe0]">
-                提前结清 · {nameOf(checkoutTargetId)}
+                提前清分 · {nameOf(checkoutTargetId)}
               </h3>
               <button
                 type="button"
-                aria-label="关闭结清弹窗"
+                aria-label="关闭清分弹窗"
                 onClick={() => setCheckoutTargetId(null)}
                 className="p-1.5 rounded-lg hover:bg-white/[0.08] text-zinc-400 hover:text-zinc-100 cursor-pointer"
               >
@@ -831,13 +831,13 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
 
             <div className="space-y-2.5 text-xs">
               <label className="block space-y-1">
-                <span className="text-zinc-300 font-medium">结清对象</span>
+                <span className="text-zinc-300 font-medium">清分对象</span>
                 <select
                   value={checkoutProxyId}
                   onChange={(e) => setCheckoutProxyId(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl input-luxe text-zinc-100"
                 >
-                  <option value="">自动匹配反向余额玩家（推荐）</option>
+                  <option value="">自动匹配反向积分玩家（推荐）</option>
                   {room.players
                     .filter((p) => p.id !== checkoutTargetId)
                     .sort((a, b) => Number(b.active) - Number(a.active) || a.seat - b.seat)
@@ -857,7 +857,7 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
                   className="mt-0.5"
                 />
                 <span>
-                  结清后标记为「已下桌」，后续默认不上场
+                  清分后标记为「已下桌」，后续默认不上场
                   {checkoutActiveHookCount > 0
                     ? `并暂停 ${checkoutActiveHookCount} 条把挂`
                     : ''}
@@ -867,7 +867,7 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
 
             <div className="p-3 rounded-xl surface-recessed space-y-1.5 text-xs">
               {checkoutPreview.length === 0 ? (
-                <div className="text-emerald-300 font-medium">当前待结余额已为 0。</div>
+                <div className="text-emerald-300 font-medium">当前待清积分已为 0。</div>
               ) : (
                 checkoutPreview.map((cp) => (
                   <div
@@ -903,7 +903,7 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
                 onClick={handleConfirmCheckout}
                 className="px-4 py-2 rounded-xl btn-gold disabled:opacity-40 text-xs font-semibold cursor-pointer"
               >
-                确认结清
+                确认清分
               </button>
             </div>
           </div>
@@ -948,7 +948,7 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
                     className="max-w-full h-auto rounded-xl border border-white/[0.08]"
                   />
                   <p className="text-[11px] text-zinc-400">
-                    手机 / 微信端可直接长按图片保存或转发给好友
+                    手机端可直接长按图片保存或转发给好友
                   </p>
                 </>
               ) : (

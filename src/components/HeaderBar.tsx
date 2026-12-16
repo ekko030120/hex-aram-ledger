@@ -182,12 +182,12 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                 </svg>
               </div>
               <h1 className="text-sm sm:text-[15px] font-semibold tracking-tight text-[#f5efe0] truncate">
-                海克斯牧场账本
+                海克斯牧场算分
               </h1>
               {!zeroSumOk && (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-rose-500/15 text-rose-300 border border-rose-400/35">
                   <AlertTriangle className="w-3 h-3" aria-hidden="true" />
-                  账本需核对
+                  积分需核对
                 </span>
               )}
             </div>
@@ -273,7 +273,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                       {!isViewingSyncedRoom
                         ? ' (其他桌)'
                         : liveTableSettled
-                        ? ' · 已封账'
+                        ? ' · 已归档'
                         : liveRole === 'viewer'
                         ? ' · 观战'
                         : ''}

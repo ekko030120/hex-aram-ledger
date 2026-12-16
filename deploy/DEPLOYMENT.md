@@ -1,6 +1,6 @@
 # 云服务器部署与公网域名接入指南
 
-本方案适用于常规 2C2G Linux 云主机（如 Ubuntu 24.04），遵循独立目录规范（`/data/projects/`）与低内存、零裸端口暴露原则，**不改动也不影响**宿主机上其它既有服务。
+本方案适用于常规 2C2G Linux 云主机（如 Ubuntu 24.04），遵循独立目录规范（`/data/projects/`）与低资源占用、零裸端口暴露原则，**不改动也不影响**宿主机上其它既有服务。
 
 ---
 
@@ -17,7 +17,7 @@
 云服务器 127.0.0.1:8787
        ▼
 hex-aram-ledger (单进程零依赖 Node 22: SPA + 多桌 REST API + 实时 SSE)
-  ├── 内存上限: 192M (实际常驻 ~35~50 MB)
+  ├── RAM 上限: 192M (实际常驻 ~35~50 MB)
   ├── 持久化目录: /data/projects/hex-aram-ledger/data (每桌独立原子 JSON)
   ├── 隐私隔离: 默认私密桌仅凭 6 位房号/邀请链接进入；公开桌仅展示摘要卡片
   └── 安全保护: IP 限流、PIN 防爆破、房间上限 (500桌)、不活跃自动 TTL 清理
@@ -30,7 +30,7 @@ hex-aram-ledger (单进程零依赖 Node 22: SPA + 多桌 REST API + 实时 SSE)
 在本地开发机 `hex-aram-ledger` 目录下执行：
 
 ```bash
-# 先试跑检查打包体积与远端脚本（不做任何远端修改）
+# 先试跑检查打包体积与远端指令（不做任何远端修改）
 python deploy/deploy_huawei.py --public-origin https://aram.example.com --dry-run
 
 # 正式部署（自动本地编译 dist/，上传至 /data/projects/hex-aram-ledger，启动容器并校验 /api/health）
@@ -42,7 +42,7 @@ python deploy/deploy_huawei.py --public-origin https://aram.example.com
 >
 > 注：容器以非 root 用户 `node` (UID `1000`) 运行，`deploy_huawei.py` 会自动对 `/data/projects/hex-aram-ledger/data` 执行 `chown -R 1000:1000`；若手动部署 Docker 请同步执行该授权，否则无法写入房间 JSON。
 
-### 备选：原生 `systemd` 部署（若主机已安装 Node 20/22，内存更低约 35MB）
+### 备选：原生 `systemd` 部署（若主机已安装 Node 20/22，RAM 占用更低约 35MB）
 
 ```bash
 python deploy/deploy_huawei.py --mode systemd --public-origin https://aram.example.com
@@ -65,7 +65,7 @@ python deploy/deploy_huawei.py --mode systemd --public-origin https://aram.examp
 5. 本服务已针对 Cloudflare Tunnel 做过专项适配：
    - 实时 SSE 每 15 秒发送保活心跳（避免 100s 空闲超时断连）且附带 `X-Accel-Buffering: no` 与 `Cache-Control: no-cache, no-transform`；
    - 自动识别 `CF-Connecting-IP` 与 `X-Forwarded-Proto` / `X-Forwarded-Host`，不会泄露 ECS 内网 VPC IP 或主机名；
-   - Windows LCU 推送脚本已设置合规 `User-Agent`，避免触发 Cloudflare Error 1010 拦截。
+   - Windows LCU 推送工具已设置合规 `User-Agent`，避免触发 Cloudflare Error 1010 拦截。
 
 ### 方式 B：已备案域名直连华为云（Nginx 反向代理）
 
@@ -79,10 +79,10 @@ python deploy/deploy_huawei.py --mode systemd --public-origin https://aram.examp
 # 查看服务健康与当前在线多桌统计
 curl -s http://127.0.0.1:8787/api/health
 
-# 查看容器状态与内存占用（Docker 模式）
+# 查看容器状态与资源占用（Docker 模式）
 docker ps --filter name=hex-aram-ledger
 docker stats --no-stream hex-aram-ledger
 
-# 备份所有活跃/封账房间数据
+# 备份所有活跃/归档房间数据
 tar -czf /data/backups/hex-aram-ledger_$(date +%Y%m%d).tar.gz -C /data/projects/hex-aram-ledger data
 ```

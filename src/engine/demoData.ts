@@ -88,13 +88,13 @@ export function createDemoRoom(): Room {
     };
   };
 
-  // Round 1: 4抓1 + 伤害牛牛 (demo_p3 hits 21111 神龙炸弹!) + 把挂
+  // Round 1: 4抓1 + 伤害凑十 (demo_p3 hits 21111 五小四同!) + 把挂
   const r1Rules = JSON.parse(JSON.stringify({ ...defaultRules, unitPresetSnapshot: streamerPreset }));
   r1Rules.main.mode = 'grab_1';
-  r1Rules.main.baseStakeCents = 4 * chicken; // 1总包 4鸡 拼手气
+  r1Rules.main.baseStakeCents = 4 * chicken; // 4鸡随机分池
   r1Rules.main.grab1PayoutStyle = 'pool_lucky';
   r1Rules.niuniu.enabled = true;
-  r1Rules.niuniu.baseStakeCents = chicken; // 1鸡基注
+  r1Rules.niuniu.baseStakeCents = chicken; // 1鸡基准分
 
   const round1 = buildRound({
     id: 'demo_r1',
@@ -102,7 +102,7 @@ export function createDemoRoom(): Room {
     createdAt: new Date(Date.now() - 3600_000 * 3).toISOString(),
     matchOutcome: 'win',
     variantTags: ['禁炸局', '明牌伤害局'],
-    note: '开局热身：4抓1拼手气 + 伤害牛牛，阿伟 21,111 触发五小加炸(神龙炸弹)横扫全场！',
+    note: '开局热身：4抓1随机分池 + 伤害凑十，阿伟 21,111 触发五小四同(21111满贯)横扫全场！',
     voidScope: 'none',
     luckySeed: 20260401,
     ruleSnapshot: r1Rules,
@@ -119,10 +119,10 @@ export function createDemoRoom(): Room {
     sideBets: [],
   });
 
-  // Round 2: 212 楼层分组 (经典综合分 + 3F单人x2) + 五杀赏金 + 把挂
+  // Round 2: 212 楼层分组 (经典综合分 + 3F单人x2) + 五杀高光加分 + 把挂
   const r2Rules = JSON.parse(JSON.stringify({ ...defaultRules, unitPresetSnapshot: streamerPreset }));
   r2Rules.main.mode = 'mode_212';
-  r2Rules.main.baseStakeCents = 4 * chicken; // 每队总筹码 4鸡（双人各2鸡，3F单人4鸡）
+  r2Rules.main.baseStakeCents = 4 * chicken; // 每队基准分 4鸡（双人各2鸡，3F单人4鸡）
   r2Rules.metric.metricType = 'classic_composite';
   r2Rules.pentakill.bountyPerTeammateCents = 2 * chicken;
 
@@ -149,7 +149,7 @@ export function createDemoRoom(): Room {
     sideBets: [],
   });
 
-  // Round 3: 5人保三加重 + 输局2x + 禁炸违约罚款 + 外围买马
+  // Round 3: 5人保三加重 + 输局2x + 禁炸规则扣分 + 观战互动加分
   const r3Rules = JSON.parse(JSON.stringify({ ...defaultRules, unitPresetSnapshot: streamerPreset }));
   r3Rules.main.mode = 'grab_2';
   r3Rules.main.grab2Variant = 'keep3_double_last';
@@ -163,7 +163,7 @@ export function createDemoRoom(): Room {
     createdAt: new Date(Date.now() - 3600_000).toISOString(),
     matchOutcome: 'loss',
     variantTags: ['禁炸局', '马喽局(下家选人)'],
-    note: '输局×2！老陈误选禁炸海克斯「俯冲轰炸(1025)」直接违约罚款，观战老王买马压中炫神！',
+    note: '输局×2！老陈误选禁炸海克斯「俯冲轰炸(1025)」触发规则扣分，观战老王互动预测命中炫神！',
     voidScope: 'none',
     luckySeed: 20260403,
     ruleSnapshot: r3Rules,
@@ -191,7 +191,7 @@ export function createDemoRoom(): Room {
     sideBets: [
       {
         id: 'demo_bet_1',
-        label: '观战老王买马炫神拿第1',
+        label: '观战老王互动预测炫神拿第1',
         fromPlayerId: 'demo_p2',
         toPlayerId: 'demo_spec',
         amountCents: 3 * chicken,
@@ -199,7 +199,7 @@ export function createDemoRoom(): Room {
     ],
   });
 
-  // Round 4: 主盘作废(对面怨恨锁链), 仅把挂独立结算
+  // Round 4: 主局作废(对面怨恨锁链), 仅把挂独立结算
   const r4Rules = JSON.parse(JSON.stringify({ ...defaultRules, unitPresetSnapshot: streamerPreset }));
   const round4 = buildRound({
     id: 'demo_r4',
@@ -207,9 +207,9 @@ export function createDemoRoom(): Room {
     createdAt: new Date(Date.now() - 1800_000).toISOString(),
     matchOutcome: 'loss',
     variantTags: ['禁炸局'],
-    note: '对面出怨恨锁链针对导致主盘流局作废，但炫神与龙神的把挂独立照常结算。',
+    note: '对面出怨恨锁链针对导致主局流局作废，但炫神与龙神的把挂独立照常结算。',
     voidScope: 'main_only',
-    voidReason: '怨恨锁链主盘作废',
+    voidReason: '怨恨锁链主局作废',
     luckySeed: 20260404,
     ruleSnapshot: r4Rules,
     playerStats: [

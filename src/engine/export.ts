@@ -40,13 +40,13 @@ export function generateWeChatReport(
     .join(' / ');
 
   const lines: string[] = [];
-  lines.push(`🏆 【${room.name}】海克斯大乱斗结算战报`);
+  lines.push(`🏆 【${room.name}】海克斯大乱斗牧场算分战报`);
   lines.push(
     `📅 ${new Date().toLocaleDateString('zh-CN')} · 共 ${ledger.totalRounds} 局（有效 ${ledger.validRounds} / 流局 ${ledger.voidedRounds}）`
   );
   lines.push(`🐮 单位换算：${unitLegend}`);
   lines.push(`──────────────────`);
-  lines.push(`📊 总战绩排行（历史净盈亏）：`);
+  lines.push(`📊 总战绩排行（累计净积分）：`);
 
   ledger.players.forEach((p, idx) => {
     const medal = idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `${idx + 1}.`;
@@ -84,7 +84,7 @@ export function generateWeChatReport(
         ratioParts.push(`伤害${hs.hook.scoreRatioA ?? 1}:${hs.hook.scoreRatioB ?? 1}`);
       }
       if ((hs.hook.payoutRatioA ?? 1) !== 1 || (hs.hook.payoutRatioB ?? 1) !== 1) {
-        ratioParts.push(`赔率${hs.hook.payoutRatioA ?? 1}:${hs.hook.payoutRatioB ?? 1}`);
+        ratioParts.push(`系数${hs.hook.payoutRatioA ?? 1}:${hs.hook.payoutRatioB ?? 1}`);
       }
       const ratioTag = ratioParts.length > 0 ? `[${ratioParts.join('/')}]` : '';
       lines.push(
@@ -97,7 +97,7 @@ export function generateWeChatReport(
 
   if (room.settlementPayments.length > 0) {
     lines.push(`──────────────────`);
-    lines.push(`✅ 已记录中途下桌结清（${room.settlementPayments.length}笔）：`);
+    lines.push(`✅ 已记录中途下桌清分（${room.settlementPayments.length}步）：`);
     for (const sp of room.settlementPayments) {
       lines.push(
         `• ${nameOf(sp.fromPlayerId)} → ${nameOf(sp.toPlayerId)}：${formatAmount(
@@ -112,12 +112,12 @@ export function generateWeChatReport(
 
   lines.push(`──────────────────`);
   if (plan.transfers.length === 0) {
-    lines.push(`🎉 所有待结余额已全部清零，无需转账！`);
+    lines.push(`🎉 所有待清积分已全部归零，无需清分！`);
   } else {
     lines.push(
-      `💸 局末最优结算方案（${
+      `✨ 局末最优清分方案（${
         plan.algorithm === 'exact_bitmask_dp' ? '全局最少' : '化简后'
-      } ${plan.transfers.length} 笔转账）：`
+      } ${plan.transfers.length} 步清分）：`
     );
     plan.transfers.forEach((t, idx) => {
       const amtRanch = formatRanch(t.amountCents, room.unitPreset, {
@@ -133,7 +133,7 @@ export function generateWeChatReport(
   }
 
   lines.push(`──────────────────`);
-  lines.push(`※ 纯熟人开黑娱乐积分记账统计，零和校验通过 (误差 ${ledger.unsettledZeroSumCents})。`);
+  lines.push(`※ 免费开源大乱斗伤害统计与纯虚拟趣味算分工具，全部数值无现实财产属性，非游戏官方产品，零和校验通过 (误差 ${ledger.unsettledZeroSumCents}) · hd.thewzy.com`);
 
   return lines.join('\n');
 }
@@ -329,15 +329,15 @@ export function renderSettlementCardToCanvas(
   ctx.textAlign = 'left';
   ctx.fillStyle = '#f8fafc';
   ctx.font = `700 18px ${fontSans}`;
-  ctx.fillText('总战绩排行榜（历史净盈亏 / 待结余额）', padding + 22, y + 36);
+  ctx.fillText('总战绩排行榜（累计净积分 / 待清积分）', padding + 22, y + 36);
 
   ctx.fillStyle = '#64748b';
   ctx.font = `500 13px ${fontSans}`;
   ctx.fillText('玩家', colPlayerX, y + 60);
   ctx.fillText('对局 / 垫底 / 五杀', colStatsX, y + 60);
   ctx.textAlign = 'right';
-  ctx.fillText('历史总盈亏', colGameNetRightX, y + 60);
-  ctx.fillText('当前待结', colUnsettledRightX, y + 60);
+  ctx.fillText('累计净积分', colGameNetRightX, y + 60);
+  ctx.fillText('当前待清', colUnsettledRightX, y + 60);
 
   let rowY = y + 72;
   ledger.players.forEach((p, idx) => {
@@ -427,7 +427,7 @@ export function renderSettlementCardToCanvas(
       const prB = normalizeHookRatio(hs.hook.payoutRatioB);
       const ratioBits: string[] = [];
       if (srA !== 1 || srB !== 1) ratioBits.push(`伤害${srA}:${srB}`);
-      if (prA !== 1 || prB !== 1) ratioBits.push(`赔率${prA}:${prB}`);
+      if (prA !== 1 || prB !== 1) ratioBits.push(`系数${prA}:${prB}`);
       const ratioTag = ratioBits.length > 0 ? ` [${ratioBits.join('/')}]` : '';
       ctx.textAlign = 'left';
       ctx.fillStyle = '#e2e8f0';
@@ -470,11 +470,11 @@ export function renderSettlementCardToCanvas(
   ctx.font = `700 18px ${fontSans}`;
   const transferTitle =
     ledger.unsettledZeroSumCents !== 0
-      ? '局末结算方案（余额零和异常，请核对流水）'
-      : `局末全局最优结算方案（${
+      ? '局末清分方案（积分零和异常，请核对流水）'
+      : `局末全局最优清分方案（${
           plan.transfers.length === 0
-            ? '全部已清零'
-            : `仅需 ${plan.transfers.length} 笔转账 · ${
+            ? '全部已归零'
+            : `仅需 ${plan.transfers.length} 步清分 · ${
                 plan.algorithm === 'exact_bitmask_dp' ? 'Bitmask DP 最优' : '化简方案'
               }`
         }）`;
@@ -486,8 +486,8 @@ export function renderSettlementCardToCanvas(
     ctx.font = `600 16px ${fontSans}`;
     ctx.fillText(
       ledger.unsettledZeroSumCents === 0
-        ? '所有玩家待结余额均为 0，本桌完美结清！'
-        : `检测到账本零和偏差 (${ledger.unsettledZeroSumCents})，无法生成最优转账。`,
+        ? '所有玩家待清积分均为 0，本桌完美清分！'
+        : `检测到积分零和偏差 (${ledger.unsettledZeroSumCents})，无法生成最优清分方案。`,
       padding + 24,
       ty + 20
     );
@@ -532,7 +532,7 @@ export function renderSettlementCardToCanvas(
   ctx.fillStyle = '#71717a';
   ctx.font = `400 13px ${fontSans}`;
   ctx.fillText(
-    '声明：纯熟人开黑战绩统计与娱乐积分记账工具，仅做多桌对局统计与最少转账测算，不涉及真实资金支付 · hd.thewzy.com',
+    '说明：免费开源大乱斗伤害统计与纯虚拟趣味计分工具，全部数值无现实财产属性 · 非游戏官方产品 · hd.thewzy.com',
     padding,
     y + 16
   );
@@ -610,7 +610,7 @@ export function parseAndValidateImportJson(
             if (!Number.isFinite(bd.totalCents)) {
               return {
                 ok: false,
-                error: `房间 "${room.name}" 第 ${rd.roundNumber} 局存在非法金额，拒绝导入。`,
+                error: `房间 "${room.name}" 第 ${rd.roundNumber} 局存在非法分值，拒绝导入。`,
               };
             }
             roundSum += Math.round(bd.totalCents);
@@ -618,7 +618,7 @@ export function parseAndValidateImportJson(
           if (roundSum !== 0) {
             return {
               ok: false,
-              error: `房间 "${room.name}" 第 ${rd.roundNumber} 局账目未满足零和守恒（偏差 ${roundSum} 分），拒绝导入！`,
+              error: `房间 "${room.name}" 第 ${rd.roundNumber} 局积分未满足零和守恒（偏差 ${roundSum} 分），拒绝导入！`,
             };
           }
         }
@@ -627,7 +627,7 @@ export function parseAndValidateImportJson(
         if (!pay || !Number.isFinite(pay.amountCents) || pay.amountCents < 0) {
           return {
             ok: false,
-            error: `房间 "${room.name}" 存在非法的结清流水记录，拒绝导入。`,
+            error: `房间 "${room.name}" 存在非法的清分记录，拒绝导入。`,
           };
         }
       }
@@ -635,7 +635,7 @@ export function parseAndValidateImportJson(
         if (!Array.isArray(room.customPenaltyPresets)) {
           return {
             ok: false,
-            error: `房间 "${room.name}" 的特殊罚则配置格式非法，拒绝导入。`,
+            error: `房间 "${room.name}" 的特殊规则配置格式非法，拒绝导入。`,
           };
         }
         for (const sp of room.customPenaltyPresets) {
@@ -648,7 +648,7 @@ export function parseAndValidateImportJson(
           ) {
             return {
               ok: false,
-              error: `房间 "${room.name}" 包含非法的特殊罚则条目，拒绝导入。`,
+              error: `房间 "${room.name}" 包含非法的特殊规则条目，拒绝导入。`,
             };
           }
         }

@@ -332,7 +332,7 @@ def capture_web_ranch_shots(edge: Path, profile_dir: Path) -> None:
         time.sleep(0.45)
         cdp.screenshot(SHOTS_DIR / "11_web_ranch_settlement.png")
 
-        # Shot 12: Web Round History (expand Round 1: 4抓1 + 伤害牛牛 21111 神龙炸弹 + 把挂)
+        # Shot 12: Web Round History (expand Round 1: 4抓1 + 伤害凑十 21111 五小四同 + 把挂)
         assert click_button_text("对局流水"), "Failed to click 对局流水 sub-tab"
         cdp.call(
             "Emulation.setDeviceMetricsOverride",
@@ -366,7 +366,7 @@ def capture_web_ranch_shots(edge: Path, profile_dir: Path) -> None:
         time.sleep(0.65)
         cdp.screenshot(SHOTS_DIR / "13_web_ranch_history.png")
 
-        # Shot 13 (12_web_niuniu_dragon): 5-digit Damage NiuNiu Sandbox (C(n,5) + 21111 神龙炸弹)
+        # Shot 13 (12_web_niuniu_dragon): 5-digit Damage Sum-10 Sandbox (C(n,5) + 21111 五小四同)
         # Frame all 5 NiuNiu players + BOTH intact bottom cards (all 5 ZJH players + Red Packet Simulator)
         cdp.call(
             "Emulation.setDeviceMetricsOverride",
@@ -553,7 +553,7 @@ def main() -> None:
             except Exception:
                 proc.terminate()
 
-    # Capture Web Ranch Ledger screenshots (Bitmask DP + 鸡/羊/牛 + 把挂 + 伤害算牛牛 21111 神龙炸弹)
+    # Capture Web Ranch Scorer screenshots (Bitmask DP + 鸡/羊/牛 + 把挂 + 伤害凑十 21111 五小四同)
     with tempfile.TemporaryDirectory(prefix="hex_web_cdp_") as web_prof:
         capture_web_ranch_shots(edge, Path(web_prof))
 

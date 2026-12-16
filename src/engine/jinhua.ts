@@ -10,10 +10,10 @@ export const JINHUA_RANK_META: Record<
   JinhuaRankKey,
   { order: number; label: string }
 > = {
-  high_card: { order: 0, label: '散牌' },
-  pair: { order: 1, label: '对子' },
-  straight: { order: 2, label: '顺子' },
-  leopard: { order: 3, label: '豹子' },
+  high_card: { order: 0, label: '单数' },
+  pair: { order: 1, label: '双同号' },
+  straight: { order: 2, label: '三连号' },
+  leopard: { order: 3, label: '三连同' },
 };
 
 interface EvaluatedJinhua {
@@ -40,7 +40,7 @@ export function evaluateJinhua(
         rawDamage: 0,
         last3Digits: '---',
         rankKey: 'high_card',
-        rankLabel: '无牌(0伤)',
+        rankLabel: '无记录(0伤)',
         rankOrder: -1,
         multiplier: multipliers.high_card ?? 1,
       },
@@ -133,7 +133,7 @@ export function settleJinhua(
               toPlayerId: evals[i].result.playerId,
               amountCents: amount,
               category: 'jinhua',
-              note: `尾数炸金花: ${evals[i].result.rankLabel}(${evals[i].result.last3Digits}, ${evals[i].result.multiplier}×) 胜 ${evals[j].result.rankLabel}(${evals[j].result.last3Digits})`,
+              note: `末三位比拼: ${evals[i].result.rankLabel}(${evals[i].result.last3Digits}, ${evals[i].result.multiplier}×) 胜 ${evals[j].result.rankLabel}(${evals[j].result.last3Digits})`,
             });
           }
         } else if (cmp < 0) {
@@ -144,7 +144,7 @@ export function settleJinhua(
               toPlayerId: evals[j].result.playerId,
               amountCents: amount,
               category: 'jinhua',
-              note: `尾数炸金花: ${evals[j].result.rankLabel}(${evals[j].result.last3Digits}, ${evals[j].result.multiplier}×) 胜 ${evals[i].result.rankLabel}(${evals[i].result.last3Digits})`,
+              note: `末三位比拼: ${evals[j].result.rankLabel}(${evals[j].result.last3Digits}, ${evals[j].result.multiplier}×) 胜 ${evals[i].result.rankLabel}(${evals[i].result.last3Digits})`,
             });
           }
         }
@@ -162,7 +162,7 @@ export function settleJinhua(
             toPlayerId: winner.result.playerId,
             amountCents: amount,
             category: 'jinhua',
-            note: `尾数炸金花最大通吃: ${winner.result.rankLabel}(${winner.result.last3Digits}, ${winner.result.multiplier}×)`,
+            note: `末三位榜首独揽: ${winner.result.rankLabel}(${winner.result.last3Digits}, ${winner.result.multiplier}×)`,
           });
         }
       }
@@ -179,7 +179,7 @@ export function settleJinhua(
             toPlayerId: sorted[i].result.playerId,
             amountCents: amount,
             category: 'jinhua',
-            note: `尾数炸金花最小发包: ${loser.result.rankLabel}(${loser.result.last3Digits})`,
+            note: `末三位末位让分: ${loser.result.rankLabel}(${loser.result.last3Digits})`,
           });
         }
       }

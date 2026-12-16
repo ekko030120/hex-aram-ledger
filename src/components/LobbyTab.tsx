@@ -250,7 +250,7 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
     const res = await onCreateCloudTable(req);
     setCreateBusy(false);
     if (!res.ok) {
-      setFeedbackError(res.error || '开桌失败，请重试或使用本地离线记账。');
+      setFeedbackError(res.error || '开桌失败，请重试或使用本地离线算分。');
     } else {
       setTableName('');
       setHostPin('');
@@ -317,11 +317,11 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
               </h2>
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] bg-emerald-500/10 text-emerald-300 border border-emerald-400/25">
                 <ShieldCheck className="w-3 h-3" aria-hidden="true" />
-                仅做战绩统计与最终结算
+                仅做战绩统计与最少步数清分
               </span>
             </div>
             <p className="text-xs text-zinc-400">
-              开一桌发链接给朋友，每局录伤害，散场自动算清最少转账。
+              开一桌发链接给朋友，每局录伤害，散场自动算清最少步数清分方案。
             </p>
           </div>
 
@@ -334,7 +334,7 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
             ) : (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#d8b56c]/12 border border-[#d8b56c]/30 text-[#f2dfb0]">
                 <WifiOff className="w-3.5 h-3.5" aria-hidden="true" />
-                {serverOnline === null ? '连接云端中…' : '离线模式（可本地记账）'}
+                {serverOnline === null ? '连接云端中…' : '离线模式（可本地算分）'}
               </span>
             )}
             <button
@@ -457,7 +457,7 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
               </span>
               <span className="text-zinc-400 tabular-nums">
                 {participantsCount}台在线 · {bannerRoom.rounds.length}局
-                {session.status === 'settled' ? ' · 已封账' : ''}
+                {session.status === 'settled' ? ' · 已归档' : ''}
               </span>
             </div>
             <div className="text-[11px] text-zinc-400 truncate">
@@ -504,7 +504,7 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
               onClick={() => onGoToTable('record')}
               className="px-3 py-1.5 rounded-lg btn-gold font-semibold cursor-pointer"
             >
-              去记账
+              去算分
             </button>
             <button
               type="button"
@@ -560,7 +560,7 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
             </label>
 
             <label className="space-y-1 block">
-              <span className="text-zinc-300 font-medium">底注与规则预设</span>
+              <span className="text-zinc-300 font-medium">玩法与规则预设</span>
               <select
                 value={templateKey}
                 onChange={(e) => setSelectedTemplateKey(e.target.value)}
@@ -700,7 +700,7 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
             {createBusy
               ? '正在创建房间…'
               : serverOnline === false && onCreateLocalTable
-              ? '创建本地离线房间并开始记账'
+              ? '创建本地离线房间并开始算分'
               : '一键开桌并生成邀请链接'}
           </button>
         </form>
@@ -745,7 +745,7 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
                   aria-label="加入身份"
                   className="px-2.5 py-2 rounded-xl input-luxe text-zinc-200"
                 >
-                  <option value="editor">协作记账</option>
+                  <option value="editor">协作算分</option>
                   <option value="viewer">只读观战</option>
                 </select>
                 <input
@@ -791,7 +791,7 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
                         <span className="text-zinc-200 truncate">{rt.name}</span>
                         {rt.status === 'settled' && (
                           <span className="px-1.5 py-0.2 rounded bg-white/[0.06] text-[#f2dfb0] text-[10px]">
-                            已封账
+                            已归档
                           </span>
                         )}
                       </div>
@@ -872,7 +872,7 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
                         [
                           { key: 'all', label: '全部' },
                           { key: 'open', label: '进行中' },
-                          { key: 'settled', label: '已封账' },
+                          { key: 'settled', label: '已归档' },
                         ] as const
                       ).map((tab) => (
                         <button
@@ -951,7 +951,7 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
                                 : 'bg-emerald-500/15 text-emerald-300'
                             }`}
                           >
-                            {t.status === 'settled' ? '已封账' : '进行中'}
+                            {t.status === 'settled' ? '已归档' : '进行中'}
                           </span>
                           {t.hasPin && (
                             <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[#d8b56c]/12 text-[#f2dfb0] text-[10px]">

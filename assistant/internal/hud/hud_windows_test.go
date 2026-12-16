@@ -162,8 +162,8 @@ func TestFormatHUDBadgeSoloPausedAndReconnect(t *testing.T) {
 		t.Fatalf("expected graceful fallback ('待机中', 'muted') when Live==nil, got (%q, %q)", got, kind)
 	}
 	// Offline checkout badge & 212->solo downgrade badge
-	if got, kind := formatHUDBadge(HUDState{OfflineCheckout: true}, false); got != "离线结账" || kind != "gold" {
-		t.Fatalf("expected ('离线结账', 'gold') on OfflineCheckout=true, got (%q, %q)", got, kind)
+	if got, kind := formatHUDBadge(HUDState{OfflineCheckout: true}, false); got != "离线清分" || kind != "gold" {
+		t.Fatalf("expected ('离线清分', 'gold') on OfflineCheckout=true, got (%q, %q)", got, kind)
 	}
 	if got, kind := formatHUDBadge(HUDState{
 		MatchMode: "solo",

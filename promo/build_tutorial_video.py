@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
 """
-Render the polished 1080p 30fps v2.5.2 Bilibili Tutorial Video
-(promo/hex-aram-tutorial-v252.mp4) and high-CTR Cover (promo/bilibili-cover-v252.png).
+Render the polished 1080p 30fps v2.5.3 Bilibili Tutorial Video
+(promo/hex-aram-tutorial-v253.mp4) and high-CTR Cover (promo/bilibili-cover-v253.png + promo/bilibili-cover.png).
 
-Showcases Desktop EXE v2.5.2 + Web (https://hd.thewzy.com) end-to-end with
-real 无关风月#86762 Hex ARAM match data, auto 1p/3p/5p lobby detection,
-auto 1F-5F ChampSelect floor & 212 grouping, and Ranch (鸡/羊/牛) settlement.
+Showcases Desktop EXE v2.5.3 + Web (https://hd.thewzy.com) end-to-end with
+5 virtual streamer aliases (炫神 / 石页 / 迷离之道 / 冰块哥 / 酱油瓶) over real Hex ARAM match data,
+auto 1p/3p/5p lobby detection, auto 1F-5F ChampSelect floor & 212 grouping, and Ranch (鸡/羊/牛) settlement.
 
-Enforces an automated ZERO-SENSITIVE-WORD compliance check across every rendered string.
+Enforces an automated ZERO-SENSITIVE-WORD & ZERO-REAL-IGN compliance check across every rendered string.
 """
 
 from __future__ import annotations
 
 import json
 import math
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -26,8 +27,9 @@ PROJECT_ROOT = PROMO_DIR.parent
 SHOTS_DIR = PROMO_DIR / "tutorial_shots"
 AUDIO_DIR = PROMO_DIR / "tutorial_audio"
 FAVICON_PATH = PROJECT_ROOT / "assistant" / "internal" / "ui" / "favicon.png"
-OUT_MP4 = PROMO_DIR / "hex-aram-tutorial-v252.mp4"
-OUT_COVER = PROMO_DIR / "bilibili-cover-v252.png"
+OUT_MP4 = PROMO_DIR / "hex-aram-tutorial-v253.mp4"
+OUT_COVER = PROMO_DIR / "bilibili-cover-v253.png"
+README_COVER = PROMO_DIR / "bilibili-cover.png"
 
 sys.path.insert(0, str(PROMO_DIR))
 from generate_tutorial_audio import assert_compliant
@@ -218,7 +220,6 @@ def draw_info_card(
         fill=(34, 34, 32, int(236 * a)),
         outline=(accent[0], accent[1], accent[2], int(165 * a)), width=2,
     )
-    # Small top tag pill
     tb = od.textbbox((0, 0), tag, font=F_SMALL)
     tw = (tb[2] - tb[0]) + 22
     od.rounded_rectangle(
@@ -327,15 +328,15 @@ def paste_scaled_centered(
 
 
 def build_cover(studio: Image.Image, emblem: Image.Image, shot_212: Image.Image, shot_lb: Image.Image) -> None:
-    """Render 1920x1080 zero-sensitive-word Bilibili tutorial cover."""
+    """Render 1920x1080 zero-sensitive-word & zero-real-IGN Bilibili tutorial cover."""
     cover_texts = [
-        "LOL 海克斯大乱斗 · v2.5.2 开源免费",
+        "海克斯大乱斗 · v2.5.3 MIT 开源免费",
         "212 自动认楼层",
-        "牧场账本全教程",
-        "桌面端 + 网页端联动 · 自动算伤害 · 鸡羊牛记账",
+        "牧场算分全教程",
+        "桌面端 + 网页端联动 · 自动算伤害 · 鸡羊牛清分",
         "进对局自动识别 1F-5F 与 212 自动分组",
-        "实测无关风月战绩 · 牧场按鸡散场结清",
-        "9.23 MB 免安装 · 严格只读官方本地接口",
+        "虚拟主播案例实测 · Bitmask DP 最少步数清分",
+        "9.24 MB 免安装 · 本地只读接口 · 纯虚拟统计",
         "hd.thewzy.com   ·   github.com/ekko030120/hex-aram-ledger",
     ]
     for idx, t in enumerate(cover_texts):
@@ -391,46 +392,47 @@ def build_cover(studio: Image.Image, emblem: Image.Image, shot_212: Image.Image,
 
     draw.text((lx, 948), cover_texts[7], font=load_font(22, True), fill=(184, 180, 170, 255))
     cover.convert("RGB").save(OUT_COVER, format="PNG", optimize=True)
-    print(f"[OK] Saved Bilibili 1920x1080 cover -> {OUT_COVER}")
+    shutil.copy2(OUT_COVER, README_COVER)
+    print(f"[OK] Saved Bilibili 1920x1080 cover -> {OUT_COVER} & {README_COVER}")
 
 
 def validate_all_onscreen_strings() -> None:
-    """Assert 0 forbidden words across EVERY hardcoded on-screen text string in the tutorial."""
+    """Assert 0 forbidden words & 0 real IGNs across EVERY hardcoded on-screen text string in the tutorial."""
     onscreen = [
         "海克斯大乱斗 · 桌面端 + 网页端完整教程",
-        "v2.5.2 评论区反馈全修复 · 实机战绩演示",
-        "已修复 #1", "进对局自动识别 1F-5F 与 212",
+        "v2.5.3 自动认 212 楼层 · 牧场算分与最少步数清分演示",
+        "亮点 #1", "进对局自动识别 1F-5F 与 212",
         "选人阶段 / 途中启动全场景自动锁楼层", "1-2楼 A组 · 3楼 B组(×2) · 4-5楼 C组",
-        "已修复 #2", "赛后自动牧场记账与散场汇总",
-        "自动抓取对英雄伤害，本局按鸡计数", "总榜自动统计净额，散场最少步数结清",
-        "实测战绩", "无关风月五黑车队真实海斗数据",
-        "全程严格只读官方本地接口", "桌面端 + 网页端 hd.thewzy.com 全打通",
+        "亮点 #2", "赛后自动牧场算分与全局最优清分",
+        "自动抓取对英雄伤害，支持分/鸡/羊/牛", "桌面与网页同用 Bitmask DP 最少步数清分",
+        "案例演示", "炫神 / 石页 / 迷离之道 / 冰块哥 / 酱油瓶",
+        "全程本地只读接口 · 纯虚拟趣味统计", "桌面端 + 网页端 hd.thewzy.com 全打通",
         "01 / 房间检测", "大厅实时人数检测 · 1人 / 3人 / 5人自动适配",
         "当前 1 人：单排防污染自动开启", "当前 3 人：自动切换各自为战", "当前 5 人：自动切回 212 分组就绪",
         "02 / 自动212", "进对局自动识别 1F-5F 楼层 · 212 自动排组零手调",
         "1F-5F 楼层已锁定 · A组(1-2楼) / B组(3楼×2) / C组(4-5楼) 自动就位",
-        "03 / 战绩实测", "无关风月第 1 局实测 · 精准伤害结算 + 本局记账",
-        "4F 无关风月 (不落魔锋)", "原始对英雄伤害 66,417 · 全队最高",
-        "3F ElectronicsS (暗黑元首)", "原始 66,351 × 单人双倍 = 132,702 胜出",
-        "本局牧场自动记账", "C 组输给 B 组 · 每人记 1 鸡", "散场统一在总榜自动汇总结清",
-        "04 / 多局回看", "无关风月第 2 局实测 · 1F 无极剑圣 119,749 伤害",
-        "切局器回看第 2 / 3 局", "1F 折木夏凪 (无极剑圣) 29/14/22", "A 组总计 133,940 拿下第 2 局",
-        "4F 无关风月 (未来守护者) 57,889", "每局自动记录，随时切换原局重算",
-        "05 / 自动记账", "总榜与今晚牧场记账 · 按鸡汇总两步散场结清",
-        "3 局自动汇总 · 散场结清仅需 2 笔 · 100% 平衡",
-        "06 / 网页联机", "网页端一键开桌扫码协作 · 桌面真名与楼层零点击同步",
+        "03 / 第1局演示", "第 1 局伤害实测 · 精准伤害结算 + 本局算分",
+        "4F 炫神 (不落魔锋)", "原始对英雄伤害 66,417 · 全队最高", "同组 5F 酱油瓶 28,001 · C组总计 94,418",
+        "3F 石页 (暗黑元首)", "原始 66,351 × 单人双倍 = 132,702 胜出", "同刻度双层横条：原始 25.3% → 最终 40.3%",
+        "本局牧场自动算分", "C 组向 B 组记分 · 每人记 1 鸡", "散场统一在总榜自动汇总清分",
+        "04 / 多局回看", "第 2 局实测 · 1F 迷离之道 119,749 伤害领跑",
+        "切局器回看第 2 / 3 局", "1F 迷离之道 (无极剑圣) 29/14/22", "A 组总计 133,940 拿下第 2 局",
+        "4F 炫神 (未来守护者) 57,889", "每局自动记录，随时切换原局重算", "自动识别 3 分钟重开局不计入总榜",
+        "05 / 自动算分", "总榜与今晚牧场算分 · 按鸡汇总两步散场清分",
+        "3 局自动汇总 · Bitmask DP 散场清分仅需 2 步 · 100% 平衡",
+        "06 / 网页联机", "网页端一键开桌扫码协作 · 桌面昵称与楼层零点击同步",
         "hd.thewzy.com 一键开桌 · 6 位房号与双二维码",
         "填入房号零点击同步 · 已按选人楼层自动分组 (1F-5F)",
-        "07 / 网页结算", "赛后自动推送核对 · 牧场鸡羊牛最少步数结清",
+        "07 / 网页结算", "赛后自动推送核对 · 牧场鸡羊牛最少步数清分",
         "1F-5F 自动映射 5/5 人 · 3F B组自动标明单人×2",
-        "牧场视图 鸡/羊/牛 · 桌面网页同口径 · 两步结清 100% 平衡",
+        "牧场视图 鸡/羊/牛 · 桌面网页同口径 · 两步清分 100% 平衡",
         "08 / 更多特性", "置顶悬浮窗 HUD · 暖羊皮纸浅色 · >2/3 系数投票",
         "无边框游戏内置顶悬浮窗 (1F-5F)", "暖炭灰暗色 / 暖羊皮纸浅色一键切换",
         "系数投票严格 >2/3 生效 · 当事回避", "内置桌面一键自动更新检查",
-        "海克斯大乱斗 · 牧场账本 & 桌面助手 v2.5.2",
-        "自动识别 212 楼层 · 精准对英雄伤害 · 鸡羊牛牧场自动记账",
-        "9.23 MB", "单文件免安装 · 双击即用",
-        "严格只读", "官方本地接口 · 不改游戏",
+        "海克斯大乱斗 · 牧场算分 & 桌面助手 v2.5.3",
+        "自动识别 212 楼层 · 精准对英雄伤害 · 鸡羊牛牧场算分与最少步数清分",
+        "9.24 MB", "单文件免安装 · 双击即用",
+        "本地只读", "纯虚拟统计 · 零侵入干扰",
         "MIT 开源", "免费使用 · 支持自动更新",
         "在线网页端 & 高速直连下载：https://hd.thewzy.com",
         "GitHub 开源仓库：github.com/ekko030120/hex-aram-ledger",
@@ -438,7 +440,7 @@ def validate_all_onscreen_strings() -> None:
     ]
     for i, s in enumerate(onscreen):
         assert_compliant(f"onscreen:{i}", s)
-    print(f"[PASS] Zero-sensitive-word check passed on all {len(onscreen)} on-screen strings.")
+    print(f"[PASS] Zero-sensitive-word & zero-real-IGN check passed on all {len(onscreen)} on-screen strings.")
 
 
 def main() -> None:
@@ -458,13 +460,12 @@ def main() -> None:
     studio = make_studio_base()
     emblem = Image.open(FAVICON_PATH).convert("RGBA")
 
-    # Pre-scale all 2x Retina real app windows cleanly within vertical safe area (y=118..955)
     win_l1, _ = make_framed_window(SHOTS_DIR / "01_lobby_1p.png", 1120)
     win_l3, _ = make_framed_window(SHOTS_DIR / "02_lobby_3p.png", 1120)
     win_l5, _ = make_framed_window(SHOTS_DIR / "03_lobby_5p.png", 1120)
     win_cs, _ = make_framed_window(SHOTS_DIR / "04_champselect_212.png", 1130, border_rgba=(91, 185, 140, 175))
-    win_r1, _ = make_framed_window(SHOTS_DIR / "05_settle_r1_wuguan.png", 825, border_rgba=(217, 119, 87, 165))
-    win_r2, _ = make_framed_window(SHOTS_DIR / "06_settle_r2_yi.png", 825, border_rgba=(217, 119, 87, 165))
+    win_r1, _ = make_framed_window(SHOTS_DIR / "05_settle_r1.png", 825, border_rgba=(217, 119, 87, 165))
+    win_r2, _ = make_framed_window(SHOTS_DIR / "06_settle_r2.png", 825, border_rgba=(217, 119, 87, 165))
     win_lb, _ = make_framed_window(SHOTS_DIR / "07_leaderboard_ledger.png", 1015, border_rgba=(229, 185, 92, 168))
     win_qr, _ = make_framed_window(SHOTS_DIR / "08_web_room_qr.png", 1140, border_rgba=(91, 185, 140, 165))
     win_wsync, _ = make_framed_window(SHOTS_DIR / "09_web_212_floor_sync.png", 1090, border_rgba=(229, 185, 92, 170))
@@ -475,7 +476,7 @@ def main() -> None:
 
     build_cover(studio, emblem, win_cs, win_lb)
 
-    rng = np.random.default_rng(2511)
+    rng = np.random.default_rng(2531)
     particles = [
         (float(rng.uniform(40, W - 40)), float(rng.uniform(0, H)), float(rng.uniform(14, 42)), float(rng.uniform(2.0, 4.5)), int(rng.integers(0, 2)))
         for _ in range(30)
@@ -529,12 +530,12 @@ def main() -> None:
                 blit(frame, emblem.resize((96, 96), Image.Resampling.LANCZOS), (W - 96) // 2, 76 + int((1 - ep) * 22))
                 draw = ImageDraw.Draw(frame, "RGBA")
                 draw_centered_text(draw, W // 2, 194 + int((1 - ep) * 18), "海克斯大乱斗 · 桌面端 + 网页端完整教程", F_HERO, (*C_TEXT, int(255 * ep)))
-                draw_centered_text(draw, W // 2, 266 + int((1 - ep) * 14), "v2.5.2 评论区反馈全修复 · 实机战绩演示", load_font(30, True), (*C_ACCENT_BRIGHT, int(255 * ep)))
+                draw_centered_text(draw, W // 2, 266 + int((1 - ep) * 14), "v2.5.3 自动认 212 楼层 · 牧场算分与最少步数清分演示", load_font(30, True), (*C_ACCENT_BRIGHT, int(255 * ep)))
 
                 cards = [
-                    ("已修复 #1", "进对局自动识别 1F-5F 与 212", ["选人阶段 / 途中启动全场景自动锁楼层", "1-2楼 A组 · 3楼 B组(×2) · 4-5楼 C组"], C_OK, C_OK_BRIGHT),
-                    ("已修复 #2", "赛后自动牧场记账与散场汇总", ["自动抓取对英雄伤害，本局按鸡计数", "总榜自动统计净额，散场最少步数结清"], C_ACCENT, C_ACCENT_BRIGHT),
-                    ("实测战绩", "无关风月五黑车队真实海斗数据", ["全程严格只读官方本地接口", "桌面端 + 网页端 hd.thewzy.com 全打通"], C_GOLD, C_GOLD_BRIGHT),
+                    ("亮点 #1", "进对局自动识别 1F-5F 与 212", ["选人阶段 / 途中启动全场景自动锁楼层", "1-2楼 A组 · 3楼 B组(×2) · 4-5楼 C组"], C_OK, C_OK_BRIGHT),
+                    ("亮点 #2", "赛后自动牧场算分与全局最优清分", ["自动抓取对英雄伤害，支持分/鸡/羊/牛", "桌面与网页同用 Bitmask DP 最少步数清分"], C_ACCENT, C_ACCENT_BRIGHT),
+                    ("案例演示", "炫神 / 石页 / 迷离之道 / 冰块哥 / 酱油瓶", ["全程本地只读接口 · 纯虚拟趣味统计", "桌面端 + 网页端 hd.thewzy.com 全打通"], C_GOLD, C_GOLD_BRIGHT),
                 ]
                 cw, ch, gap = 530, 195, 34
                 sx = (W - (cw * 3 + gap * 2)) // 2
@@ -575,8 +576,8 @@ def main() -> None:
                     pa = min(1.0, (p - 0.20) / 0.10)
                     draw_pill(frame, W // 2, box[1] - 4, "1F-5F 楼层已锁定 · A组(1-2楼) / B组(3楼×2) / C组(4-5楼) 自动就位", F_BADGE, bg=(42, 138, 96, int(242 * pa)), fg=(255, 255, 255, int(255 * pa)), pad_x=22, pad_y=7, centered=True)
 
-            elif sid == "wuguan_r1":
-                draw_header_ribbon(frame, "03 / 战绩实测", "无关风月第 1 局实测 · 精准伤害结算 + 本局记账", p, C_ACCENT, C_ACCENT_BRIGHT)
+            elif sid == "demo_r1":
+                draw_header_ribbon(frame, "03 / 第1局演示", "第 1 局伤害实测 · 精准伤害结算 + 本局算分", p, C_ACCENT, C_ACCENT_BRIGHT)
                 ep = ease_out_cubic(min(1.0, p / 0.15))
                 box = paste_scaled_centered(frame, win_r1, 560, win_cy + int((1 - ep) * 24), scale=0.97 + 0.03 * ep)
                 bw, bh = box[2] - box[0], box[3] - box[1]
@@ -588,12 +589,12 @@ def main() -> None:
                     draw_spotlight_box(frame, (box[0] + int(bw * 0.05), box[1] + int(bh * 0.82), box[0] + int(bw * 0.95), box[1] + int(bh * 0.96)), t, sa, C_GOLD, C_GOLD_BRIGHT)
 
                 rx = 1040
-                draw_info_card(frame, rx, 190, 780, 175, "原始伤害第一", "4F 无关风月 (不落魔锋)", ["原始对英雄伤害 66,417 · 全队最高", "同组 5F 寒冰 28,001 · C组总计 94,418"], ease_out_cubic(min(1.0, max(0.0, (p - 0.10) / 0.16))), C_ACCENT, C_ACCENT_BRIGHT)
-                draw_info_card(frame, rx, 390, 780, 175, "212 单人双倍反超", "3F ElectronicsS (暗黑元首)", ["原始 66,351 × 单人双倍 = 132,702 胜出", "同刻度双层横条：原始 25.3% → 最终 40.3%"], ease_out_cubic(min(1.0, max(0.0, (p - 0.30) / 0.16))), C_OK, C_OK_BRIGHT)
-                draw_info_card(frame, rx, 590, 780, 185, "本局自动记账", "本局牧场自动记账", ["C 组输给 B 组 · 每人记 1 鸡", "散场统一在总榜自动汇总结清"], ease_out_cubic(min(1.0, max(0.0, (p - 0.56) / 0.16))), C_GOLD, C_GOLD_BRIGHT)
+                draw_info_card(frame, rx, 190, 780, 175, "原始伤害第一", "4F 炫神 (不落魔锋)", ["原始对英雄伤害 66,417 · 全队最高", "同组 5F 酱油瓶 28,001 · C组总计 94,418"], ease_out_cubic(min(1.0, max(0.0, (p - 0.10) / 0.16))), C_ACCENT, C_ACCENT_BRIGHT)
+                draw_info_card(frame, rx, 390, 780, 175, "212 单人双倍反超", "3F 石页 (暗黑元首)", ["原始 66,351 × 单人双倍 = 132,702 胜出", "同刻度双层横条：原始 25.3% → 最终 40.3%"], ease_out_cubic(min(1.0, max(0.0, (p - 0.30) / 0.16))), C_OK, C_OK_BRIGHT)
+                draw_info_card(frame, rx, 590, 780, 185, "本局自动算分", "本局牧场自动算分", ["C 组向 B 组记分 · 每人记 1 鸡", "散场统一在总榜自动汇总清分"], ease_out_cubic(min(1.0, max(0.0, (p - 0.56) / 0.16))), C_GOLD, C_GOLD_BRIGHT)
 
-            elif sid == "wuguan_r2":
-                draw_header_ribbon(frame, "04 / 多局回看", "无关风月第 2 局实测 · 1F 无极剑圣 119,749 伤害", p, C_ACCENT, C_ACCENT_BRIGHT)
+            elif sid == "demo_r2":
+                draw_header_ribbon(frame, "04 / 多局回看", "第 2 局实测 · 1F 迷离之道 119,749 伤害领跑", p, C_ACCENT, C_ACCENT_BRIGHT)
                 ep = ease_out_cubic(min(1.0, p / 0.16))
                 box = paste_scaled_centered(frame, win_r2, 560, win_cy + int((1 - ep) * 22), scale=0.97 + 0.03 * ep)
                 bw, bh = box[2] - box[0], box[3] - box[1]
@@ -603,21 +604,21 @@ def main() -> None:
                     draw_spotlight_box(frame, (box[0] + int(bw * 0.05), box[1] + int(bh * 0.42), box[0] + int(bw * 0.95), box[1] + int(bh * 0.58)), t, sa, C_ACCENT, C_ACCENT_BRIGHT)
 
                 rx = 1040
-                draw_info_card(frame, rx, 240, 780, 195, "多局不漏记", "切局器回看第 2 / 3 局", ["1F 折木夏凪 (无极剑圣) 29/14/22", "A 组总计 133,940 拿下第 2 局"], ease_out_cubic(min(1.0, max(0.0, (p - 0.12) / 0.18))), C_ACCENT, C_ACCENT_BRIGHT)
-                draw_info_card(frame, rx, 470, 780, 195, "随时切换重算", "4F 无关风月 (未来守护者) 57,889", ["每局自动记录，随时切换原局重算", "自动识别 3 分钟重开局不计入总榜"], ease_out_cubic(min(1.0, max(0.0, (p - 0.38) / 0.18))), C_OK, C_OK_BRIGHT)
+                draw_info_card(frame, rx, 240, 780, 195, "多局不漏记", "切局器回看第 2 / 3 局", ["1F 迷离之道 (无极剑圣) 29/14/22", "A 组总计 133,940 拿下第 2 局"], ease_out_cubic(min(1.0, max(0.0, (p - 0.12) / 0.18))), C_ACCENT, C_ACCENT_BRIGHT)
+                draw_info_card(frame, rx, 470, 780, 195, "随时切换重算", "4F 炫神 (未来守护者) 57,889", ["每局自动记录，随时切换原局重算", "自动识别 3 分钟重开局不计入总榜"], ease_out_cubic(min(1.0, max(0.0, (p - 0.38) / 0.18))), C_OK, C_OK_BRIGHT)
 
             elif sid == "desktop_ledger":
-                draw_header_ribbon(frame, "05 / 自动记账", "总榜与今晚牧场记账 · 按鸡汇总两步散场结清", p, C_GOLD, C_GOLD_BRIGHT)
+                draw_header_ribbon(frame, "05 / 自动算分", "总榜与今晚牧场算分 · 按鸡汇总两步散场清分", p, C_GOLD, C_GOLD_BRIGHT)
                 ep = ease_out_cubic(min(1.0, p / 0.15))
                 box = paste_scaled_centered(frame, win_lb, W // 2, win_cy + int((1 - ep) * 24), scale=0.97 + 0.03 * ep + 0.012 * p)
                 bw, bh = box[2] - box[0], box[3] - box[1]
                 if p > 0.18:
                     sa = min(1.0, (p - 0.18) / 0.10)
                     draw_spotlight_box(frame, (box[0] + int(bw * 0.05), box[1] + int(bh * 0.31), box[0] + int(bw * 0.95), box[1] + int(bh * 0.625)), t, sa, C_GOLD, C_GOLD_BRIGHT)
-                    draw_pill(frame, W // 2, box[1] - 4, "3 局自动汇总 · 散场结清仅需 2 笔 · 100% 平衡", F_BADGE, bg=(184, 134, 42, int(244 * sa)), fg=(255, 252, 240, int(255 * sa)), pad_x=24, pad_y=7, centered=True)
+                    draw_pill(frame, W // 2, box[1] - 4, "3 局自动汇总 · Bitmask DP 散场清分仅需 2 步 · 100% 平衡", F_BADGE, bg=(184, 134, 42, int(244 * sa)), fg=(255, 252, 240, int(255 * sa)), pad_x=24, pad_y=7, centered=True)
 
             elif sid == "web_sync":
-                draw_header_ribbon(frame, "06 / 网页联机", "网页端一键开桌扫码协作 · 桌面真名与楼层零点击同步", p, C_OK, C_OK_BRIGHT)
+                draw_header_ribbon(frame, "06 / 网页联机", "网页端一键开桌扫码协作 · 桌面昵称与楼层零点击同步", p, C_OK, C_OK_BRIGHT)
                 if p < 0.44:
                     lp = p / 0.44
                     ep = ease_out_cubic(min(1.0, lp / 0.24))
@@ -634,7 +635,7 @@ def main() -> None:
                     draw_pill(frame, W // 2, box[1] - 4, "填入房号零点击同步 · 已按选人楼层自动分组 (1F-5F)", F_BADGE, bg=(184, 134, 42, int(244 * ep)), fg=(255, 252, 240, int(255 * ep)), pad_x=24, pad_y=7, centered=True)
 
             elif sid == "web_ranch":
-                draw_header_ribbon(frame, "07 / 网页结算", "赛后自动推送核对 · 牧场鸡羊牛最少步数结清", p, C_GOLD, C_GOLD_BRIGHT)
+                draw_header_ribbon(frame, "07 / 网页结算", "赛后自动推送核对 · 牧场鸡羊牛最少步数清分", p, C_GOLD, C_GOLD_BRIGHT)
                 if p < 0.48:
                     lp = p / 0.48
                     ep = ease_out_cubic(min(1.0, lp / 0.22))
@@ -652,7 +653,7 @@ def main() -> None:
                     if lp > 0.16:
                         sa = min(1.0, (lp - 0.16) / 0.14)
                         draw_spotlight_box(frame, (box[0] + int(bw * 0.10), box[1] + int(bh * 0.395), box[0] + int(bw * 0.90), box[1] + int(bh * 0.62)), t, sa, C_GOLD, C_GOLD_BRIGHT)
-                    draw_pill(frame, W // 2, box[1] - 4, "牧场视图 鸡/羊/牛 · 桌面网页同口径 · 两步结清 100% 平衡", F_BADGE, bg=(184, 134, 42, int(244 * ep)), fg=(255, 252, 240, int(255 * ep)), pad_x=24, pad_y=7, centered=True)
+                    draw_pill(frame, W // 2, box[1] - 4, "牧场视图 鸡/羊/牛 · 桌面网页同口径 · 两步清分 100% 平衡", F_BADGE, bg=(184, 134, 42, int(244 * ep)), fg=(255, 252, 240, int(255 * ep)), pad_x=24, pad_y=7, centered=True)
 
             elif sid == "extras":
                 draw_header_ribbon(frame, "08 / 更多特性", "置顶悬浮窗 HUD · 暖羊皮纸浅色 · >2/3 系数投票", p, C_ACCENT, C_ACCENT_BRIGHT)
@@ -681,12 +682,12 @@ def main() -> None:
                 ep = ease_out_cubic(min(1.0, p / 0.18))
                 blit(frame, emblem.resize((100, 100), Image.Resampling.LANCZOS), (W - 100) // 2, 70 + int((1 - ep) * 22))
                 draw = ImageDraw.Draw(frame, "RGBA")
-                draw_centered_text(draw, W // 2, 190 + int((1 - ep) * 16), "海克斯大乱斗 · 牧场账本 & 桌面助手 v2.5.2", F_HERO, (*C_TEXT, int(255 * ep)))
-                draw_centered_text(draw, W // 2, 264 + int((1 - ep) * 14), "自动识别 212 楼层 · 精准对英雄伤害 · 鸡羊牛牧场自动记账", load_font(28, True), (*C_TEXT_SEC, int(255 * ep)))
+                draw_centered_text(draw, W // 2, 190 + int((1 - ep) * 16), "海克斯大乱斗 · 牧场算分 & 桌面助手 v2.5.3", F_HERO, (*C_TEXT, int(255 * ep)))
+                draw_centered_text(draw, W // 2, 264 + int((1 - ep) * 14), "自动识别 212 楼层 · 精准对英雄伤害 · 鸡羊牛牧场算分与最少步数清分", load_font(28, True), (*C_TEXT_SEC, int(255 * ep)))
 
                 cards = [
-                    ("9.23 MB", "单文件免安装 · 双击即用"),
-                    ("严格只读", "官方本地接口 · 不改游戏"),
+                    ("9.24 MB", "单文件免安装 · 双击即用"),
+                    ("本地只读", "纯虚拟统计 · 零侵入干扰"),
                     ("MIT 开源", "免费使用 · 支持自动更新"),
                 ]
                 cw, ch, gap = 390, 138, 34

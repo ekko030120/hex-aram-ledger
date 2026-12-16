@@ -874,7 +874,7 @@ func paintHUD(hwnd, hdc uintptr, st HUDState, dpi int32) {
 
 	// Footer
 	_, _, _ = procSelectObject.Call(memDC, fontSmall)
-	footer := "仅官方只读接口 · 无边框窗口置顶 · 按住任意空白处拖动"
+	footer := "本地只读接口 · 独立无边框置顶 · 按住空白处拖动"
 	footerColor := muted
 	if st.Live != nil && st.Live.Active {
 		if len(st.Live.RecentEvents) > 0 {
@@ -901,7 +901,7 @@ func paintHUD(hwnd, hdc uintptr, st HUDState, dpi int32) {
 
 func formatHUDBadge(st HUDState, liveVisible bool) (badge string, colorKind string) {
 	if st.OfflineCheckout {
-		return "离线结账", "gold"
+		return "离线清分", "gold"
 	}
 	if liveVisible && st.Live != nil {
 		if st.Live.Phase == "ChampSelect" {

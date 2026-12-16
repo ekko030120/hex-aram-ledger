@@ -24,7 +24,7 @@ import (
 )
 
 // AppVersion is the semantic version of this binary (overridable via -ldflags -X).
-var AppVersion = "2.5.2"
+var AppVersion = "2.5.3"
 
 // SavedConfig persists non-sensitive assistant settings under %LOCALAPPDATA%\HexAramAssistant.
 type SavedConfig struct {
@@ -34,9 +34,10 @@ type SavedConfig struct {
 	IncludeAllTeams      bool   `json:"includeAllTeams,omitempty"`
 	AutoOpenHUD          bool   `json:"autoOpenHud,omitempty"`
 	AutoRecordSolo       bool   `json:"autoRecordSolo,omitempty"`
-	AutoCheckUpdate      *bool  `json:"autoCheckUpdate,omitempty"`
-	AutoInstallUpdate    bool   `json:"autoInstallUpdate,omitempty"`
-	SkippedUpdateVersion string `json:"skippedUpdateVersion,omitempty"`
+	AutoCheckUpdate           *bool  `json:"autoCheckUpdate,omitempty"`
+	AutoInstallUpdate         bool   `json:"autoInstallUpdate,omitempty"`
+	SkippedUpdateVersion      string `json:"skippedUpdateVersion,omitempty"`
+	AcceptedDisclaimerVersion string `json:"acceptedDisclaimerVersion,omitempty"`
 }
 
 // LogEntry records an assistant status event for display in the local UI.
@@ -86,7 +87,8 @@ type Snapshot struct {
 	// ModeNotice explains that the running game / current lobby is not ARAM and is ignored.
 	ModeNotice string `json:"modeNotice,omitempty"`
 	// Update exposes current version check / self-update progress and preferences.
-	Update updater.UpdateSnapshot `json:"update"`
+	Update                    updater.UpdateSnapshot `json:"update"`
+	AcceptedDisclaimerVersion string                 `json:"acceptedDisclaimerVersion,omitempty"`
 
 	// Smart crew detection & solo-queue guard status
 	AutoRecordSolo                bool                     `json:"autoRecordSolo"`
@@ -312,6 +314,7 @@ func New(opts Options) *Engine {
 			cfg.AutoCheckUpdate = loaded.AutoCheckUpdate
 			cfg.AutoInstallUpdate = loaded.AutoInstallUpdate
 			cfg.SkippedUpdateVersion = strings.TrimSpace(loaded.SkippedUpdateVersion)
+			cfg.AcceptedDisclaimerVersion = strings.TrimSpace(loaded.AcceptedDisclaimerVersion)
 		}
 	}
 
@@ -420,7 +423,7 @@ func New(opts Options) *Engine {
 		},
 		CanAutoInstall: e.IsSafeToAutoInstall,
 	})
-	e.addLog("info", "海克斯大乱斗桌面助手已启动（严格只读官方本地接口，零内存读取、零游戏修改）")
+	e.addLog("info", "海克斯大乱斗桌面助手已启动（本地只读接口模式，零侵入、纯净零干扰）")
 	go e.runDamageFanout()
 	return e
 }
@@ -534,7 +537,7 @@ func (e *Engine) syncHUD() {
 				}
 				hkKind := "把挂"
 				if hk.SingleRound {
-					hkKind = "单局挂包"
+					hkKind = "单局单挑"
 				}
 				winnerSummary += fmt.Sprintf(" | %s(%s) %s", hkKind, hk.RatioLabel, hkWin)
 			}
@@ -649,9 +652,9 @@ func (e *Engine) syncHUD() {
 		st.Live = nil
 		st.LastIngest = nil
 		st.SoloRows = nil
-		st.SetupTitle = "离线结账 · 仅主面板只读展示"
-		st.SetupGroups = "重新登录客户端后将自动切换对应账号账本"
-		st.StatusDetail = "英雄联盟客户端已关闭（离线结账）"
+		st.SetupTitle = "离线清分 · 仅主面板只读展示"
+		st.SetupGroups = "重新登录客户端后将自动切换对应账号数据"
+		st.StatusDetail = "英雄联盟客户端已关闭（离线清分）"
 	} else {
 		st.SetupTitle, st.SetupGroups = hudSetupLines(dsnap)
 		if label := e.gameSkipLabelLocked(); label != "" {
@@ -740,6 +743,7 @@ func (e *Engine) Snapshot() Snapshot {
 		SetupSync:                     setupSyncLabel(setupView, e.cfg.RoomCode, e.cloudStatus == "connected"),
 		ModeNotice:                    e.modeNoticeLocked(),
 		Update:                        e.upd.Snapshot(),
+		AcceptedDisclaimerVersion:     e.cfg.AcceptedDisclaimerVersion,
 		AutoRecordSolo:                e.cfg.AutoRecordSolo,
 		LiveTelemetryCloudPaused:      liveCloudPaused,
 		LiveTelemetryCloudPauseReason: livePauseReason,
@@ -754,6 +758,21 @@ func (e *Engine) SetProtocolRegistered(ok bool) {
 	e.mu.Lock()
 	e.protoRegistered = ok
 	e.mu.Unlock()
+}
+
+// AcceptDisclaimer records the disclaimer version confirmed by the user so the first-run modal only appears once per policy version.
+func (e *Engine) AcceptDisclaimer(version string) {
+	v := strings.TrimSpace(version)
+	if v == "" {
+		v = "2026-04-v1"
+	}
+	e.mu.Lock()
+	if e.cfg.AcceptedDisclaimerVersion != v {
+		e.cfg.AcceptedDisclaimerVersion = v
+		e.saveConfigLocked()
+	}
+	e.mu.Unlock()
+	e.notifyUI()
 }
 
 func (e *Engine) ToggleHUD() bool {
@@ -1264,7 +1283,8 @@ func (e *Engine) pullMatchByIDWithMode(ctx context.Context, gameID string, modeO
 	puuid := e.localPUUID
 	sid := e.localSummonerID
 	floors := e.floors
-	includeAll := e.cfg.IncludeAllTeams || e.damage.Mode() == damage.ModeCustom10 || modeOverride == damage.ModeCustom10
+	// Restrict live in-game telemetry strictly to friendly team unless in 10p custom mode.
+	includeAll := e.damage.Mode() == damage.ModeCustom10 || modeOverride == damage.ModeCustom10
 	e.mu.RUnlock()
 
 	dCtx, dCancel := context.WithTimeout(ctx, 5*time.Second)
@@ -1291,7 +1311,7 @@ func (e *Engine) pullMatchByIDWithMode(ctx context.Context, gameID string, modeO
 	if date, ok := e.damage.ArchivedGameDate(p.GameID); ok {
 		return nil, fmt.Errorf("这局已经存进「按日期」里 %s 那晚，不会重复计算", date)
 	}
-	e.addLog("info", fmt.Sprintf("手动导入历史战绩（仅写入本地账本）：%s (gameId=%s · %d人)", p.QueueName, p.GameID, len(p.Players)))
+	e.addLog("info", fmt.Sprintf("手动导入历史战绩（仅写入本地算分板）：%s (gameId=%s · %d人)", p.QueueName, p.GameID, len(p.Players)))
 	if err := e.deliverMatchIngestFullWithOptions(ctx, client, p, true, lcu.ExtractGameCreationMs(detail), modeOverride, false); err != nil {
 		return nil, err
 	}
@@ -1320,7 +1340,8 @@ func (e *Engine) PullLatestMatch(ctx context.Context) (*cloud.MatchIngestPayload
 	puuid := e.localPUUID
 	sid := e.localSummonerID
 	floors := e.floors
-	includeAll := e.cfg.IncludeAllTeams || e.damage.Mode() == damage.ModeCustom10
+	// Restrict live in-game telemetry strictly to friendly team unless in 10p custom mode.
+	includeAll := e.damage.Mode() == damage.ModeCustom10
 	e.mu.RUnlock()
 
 	var payload *cloud.MatchIngestPayload
@@ -1793,7 +1814,7 @@ func (e *Engine) resetLCUSessionState() {
 			if disp == "" {
 				disp = prevAccountID
 			}
-			e.addLog("info", fmt.Sprintf("客户端已关闭：保留「%s」今晚 %d 局只读离线结账视图，重新登录新号后将自动切换", disp, len(dsnap.History)))
+			e.addLog("info", fmt.Sprintf("客户端已关闭：保留「%s」今晚 %d 局只读离线清分视图，重新登录新号后将自动切换", disp, len(dsnap.History)))
 		} else {
 			e.switchToManualWorkspaceLocked()
 			if wasConnected {
@@ -2833,7 +2854,8 @@ func (e *Engine) handleTelemetryPushError(err error) {
 func (e *Engine) applyLiveClientData(ctx context.Context, data *liveclient.AllGameData) {
 	e.mu.RLock()
 	floors := e.floors
-	includeAll := e.cfg.IncludeAllTeams || e.damage.Mode() == damage.ModeCustom10
+	// Restrict live in-game telemetry strictly to friendly team unless in 10p custom mode.
+	includeAll := e.damage.Mode() == damage.ModeCustom10
 	srv := e.cfg.ServerURL
 	code := e.cfg.RoomCode
 	pin := e.cfg.Pin
@@ -3245,7 +3267,8 @@ func (e *Engine) deliverNormalizedMatchDetail(ctx context.Context, client *lcu.C
 	puuid := e.localPUUID
 	sid := e.localSummonerID
 	floors := e.floors
-	includeAll := e.cfg.IncludeAllTeams || e.damage.Mode() == damage.ModeCustom10
+	// Restrict live in-game telemetry strictly to friendly team unless in 10p custom mode.
+	includeAll := e.damage.Mode() == damage.ModeCustom10
 	e.mu.RUnlock()
 
 	if rec := lcu.ExtractCoplayFromMatchDetail(detail, puuid, sid); rec != nil {
@@ -3374,7 +3397,8 @@ func (e *Engine) processEogPayload(ctx context.Context, client *lcu.Client, eog 
 	puuid := e.localPUUID
 	sid := e.localSummonerID
 	floors := e.floors
-	includeAll := e.cfg.IncludeAllTeams || e.damage.Mode() == damage.ModeCustom10
+	// Restrict live in-game telemetry strictly to friendly team unless in 10p custom mode.
+	includeAll := e.damage.Mode() == damage.ModeCustom10
 	e.mu.RUnlock()
 
 	// Extract full coplay record (allies + enemies + remake metadata) directly from EOG teams
@@ -3611,12 +3635,12 @@ func (e *Engine) deliverMatchIngestFullWithOptions(ctx context.Context, client *
 				isL1Solo := eval.Source == "L1_solo_lobby"
 				if !autoSolo && (isL1Solo || !isManualRoster) {
 					// Pure solo random queue: intercept local ledger settlement AND cloud push,
-					// while retaining the payload for 1-click manual override ("这局是开黑 · 立刻记账")
+					// while retaining the payload for 1-click manual override ("这局是开黑 · 立刻计入")
 					// in case a non-friend voice-chat premade launched mid-game without L1/L2 proof.
 					savedSoloPayload := payloadCopy
 					savedSoloPayload.Players = append([]cloud.MatchIngestPlayer(nil), payloadCopy.Players...)
 					e.crew.mu.Lock()
-					e.crew.lastSoloSkip = fmt.Sprintf("刚才的%s判定为%s，已自动拦截未计入今晚总榜与云端房间（若实际为开黑可点右侧「立刻记账」）", payloadCopy.QueueName, eval.BadgeLabel)
+					e.crew.lastSoloSkip = fmt.Sprintf("刚才的%s判定为%s，已自动拦截未计入今晚总榜与云端房间（若实际为开黑可点右侧「立刻计入」）", payloadCopy.QueueName, eval.BadgeLabel)
 					e.crew.lastSoloSkipGameID = payloadCopy.GameID
 					e.crew.lastSoloSkipPayload = &savedSoloPayload
 					e.crew.mu.Unlock()
@@ -3626,7 +3650,7 @@ func (e *Engine) deliverMatchIngestFullWithOptions(ctx context.Context, client *
 				}
 				if autoSolo {
 					ingestOpts.KeepLiveRoster = true
-					ingestOpts.CrewSummary = "单排(已开启自动记账)"
+					ingestOpts.CrewSummary = "单排(已开启自动算分)"
 					ingestOpts.CrewSource = "solo_override"
 				}
 			case CrewVerdictSuspected:
@@ -3644,7 +3668,7 @@ func (e *Engine) deliverMatchIngestFullWithOptions(ctx context.Context, client *
 						crewEval:       eval,
 					}
 					e.crew.mu.Unlock()
-					e.addLog("warn", fmt.Sprintf("检测到疑似车友（%s · 连同 2 场）：等待顶部确认条确认后再入账", strings.Join(eval.SuspectedNames, "、")))
+					e.addLog("warn", fmt.Sprintf("检测到疑似车友（%s · 连同 2 场）：等待顶部确认条确认后再计入", strings.Join(eval.SuspectedNames, "、")))
 					e.syncHUD()
 					return nil
 				}
@@ -3705,7 +3729,7 @@ func (e *Engine) deliverMatchIngestFullWithOptions(ctx context.Context, client *
 	}
 
 	if !pushToCloud {
-		e.addLog("info", fmt.Sprintf("已导入历史战绩到本地账本（%s · %d人，未自动推送至云端房；如需同步可点「补推最近战绩」）", payload.QueueName, len(payload.Players)))
+		e.addLog("info", fmt.Sprintf("已导入历史战绩到本地算分板（%s · %d人，未自动推送至云端房；如需同步可点「补推最近战绩」）", payload.QueueName, len(payload.Players)))
 		return nil
 	}
 

@@ -49,17 +49,17 @@ const MAIN_MODE_LABELS: Record<MainMode, string> = {
   mode_212: '212楼层 / 2v2',
   custom_10p: '10人内战 / 护送王子',
   vote_culprit: '暗投战犯 / 抓卧底',
-  none: '无主盘(仅副盘)',
+  none: '无主局(仅互动玩法)',
 };
 
 const PENALTY_CATEGORY_OPTIONS: Array<{ key: BonusFineCategory; label: string }> = [
   { key: 'banned_augment', label: '禁炸海克斯违约' },
   { key: 'hit_nexus', label: '点水晶 / 早投违约' },
-  { key: 'steal_penta', label: '抢五杀罚款' },
-  { key: 'dice_fine', label: '禁骰/Ban英雄罚款' },
-  { key: 'first_blood', label: '一血赏金' },
-  { key: 'quadra_kill', label: '四杀赏金' },
-  { key: 'zero_death', label: '0死/超神赏金' },
+  { key: 'steal_penta', label: '抢五杀扣分' },
+  { key: 'dice_fine', label: '禁骰/Ban英雄扣分' },
+  { key: 'first_blood', label: '一血加分' },
+  { key: 'quadra_kill', label: '四杀加分' },
+  { key: 'zero_death', label: '0死/超神加分' },
   { key: 'manual', label: '自定义特殊家规' },
 ];
 
@@ -95,7 +95,7 @@ export const HouseRulesSection: React.FC<HouseRulesSectionProps> = ({
   const handleStartNewFromCurrentRoom = () => {
     const draft = buildHouseRuleProfileFromRoom(room, {
       name: `${room.name} · 车队家规`,
-      description: '从当前房间的鸡/羊/牛比例、底注、主副盘规则与特殊罚则保存',
+      description: '从当前房间的鸡/羊/牛比例、基准分、主/互动规则与特殊扣加分保存',
       includeRoster: true,
     });
     setEditingProfile(draft);
@@ -158,7 +158,7 @@ export const HouseRulesSection: React.FC<HouseRulesSectionProps> = ({
     const nextItem: SpecialPenaltyPreset = {
       id: `sp_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
       category: 'manual',
-      label: '新特殊罚则 (如: 选禁英雄赔1鸡)',
+      label: '新特殊规则 (如: 选禁英雄让1鸡)',
       pattern: 'one_pays_others',
       amountPerPersonCents: baseStake,
       forceBottom: false,
@@ -250,10 +250,10 @@ export const HouseRulesSection: React.FC<HouseRulesSectionProps> = ({
         <div>
           <h2 className="text-sm font-bold text-[#e8cb8a] flex items-center gap-1.5">
             <Sparkles className="w-4 h-4" />
-            0. 车队专属家规默认值（鸡/羊/牛比例 · 底注 · 主副盘 · 特殊罚则模板）
+            0. 车队专属家规默认值（鸡/羊/牛比例 · 基准分 · 主/互动玩法 · 特殊规则模板）
           </h2>
           <p className="text-xs text-zinc-400 mt-0.5">
-            把你们车队常用的牧场换算、底注、主副盘开关、常驻名单与特殊罚则保存成可复用家规；新建房间默认继承，特殊罚则可在记账页一键触发。
+            把你们车队常用的牧场换算、基准分、主/互动玩法开关、常驻名单与特殊规则保存成可复用家规；新建房间默认继承，特殊规则可在算分页一键触发。
           </p>
         </div>
         <button
@@ -283,8 +283,8 @@ export const HouseRulesSection: React.FC<HouseRulesSectionProps> = ({
             .map((u) => `1${u.name}=${fromCents(u.valueCents)}`)
             .join(' / ');
           const sidePots: string[] = [];
-          if (prof.defaultRules.niuniu.enabled) sidePots.push('牛牛');
-          if (prof.defaultRules.jinhua.enabled) sidePots.push('炸金花');
+          if (prof.defaultRules.niuniu.enabled) sidePots.push('伤害凑十');
+          if (prof.defaultRules.jinhua.enabled) sidePots.push('末三位比拼');
           if (prof.defaultRules.damageDiff.enabled) sidePots.push('伤害差额');
           if (prof.defaultRules.winLoss.enabled) {
             sidePots.push(`输局×${prof.defaultRules.winLoss.lossMultiplier}`);
@@ -330,7 +330,7 @@ export const HouseRulesSection: React.FC<HouseRulesSectionProps> = ({
                     <span className="text-[#f2dfb0] font-medium">{unitSummary}</span>
                   </div>
                   <div>
-                    <span className="text-zinc-500">主盘 & 底注：</span>
+                    <span className="text-zinc-500">主局 & 基准分：</span>
                     <span>
                       {MAIN_MODE_LABELS[prof.defaultRules.main.mode]} ·{' '}
                       <strong className="text-[#e8cb8a]">
@@ -343,14 +343,14 @@ export const HouseRulesSection: React.FC<HouseRulesSectionProps> = ({
                     </span>
                   </div>
                   <div>
-                    <span className="text-zinc-500">计分与副盘：</span>
+                    <span className="text-zinc-500">计分与互动：</span>
                     <span>
                       {METRIC_META_MAP[prof.defaultRules.metric.metricType]?.label}
                       {sidePots.length > 0 ? ` · ${sidePots.join(' / ')}` : ''}
                     </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                    <span className="text-zinc-500">特殊罚则：</span>
+                    <span className="text-zinc-500">特殊规则：</span>
                     <span className="px-1.5 py-0.2 rounded bg-rose-500/15 text-rose-300 border border-rose-500/30">
                       {prof.specialPenaltyPresets.length} 条预设
                     </span>
@@ -486,7 +486,7 @@ export const HouseRulesSection: React.FC<HouseRulesSectionProps> = ({
             checked={applyRosterOpt}
             onChange={(e) => setApplyRosterOpt(e.target.checked)}
           />
-          当前为空房间（0局流水且无把挂/结清记录），应用家规时同时覆盖为家规里的车队常驻成员名单
+          当前为空房间（0局流水且无把挂/清分记录），应用家规时同时覆盖为家规里的车队常驻成员名单
         </label>
       )}
 
@@ -627,11 +627,11 @@ export const HouseRulesSection: React.FC<HouseRulesSectionProps> = ({
           {/* Default Main Mode, Stake, Metric, Multipliers & Side Pots */}
           <div className="p-3 rounded-xl surface-card space-y-3">
             <div className="font-semibold text-[#e8cb8a]">
-              2. 默认主盘玩法、底注大小与副盘开关
+              2. 默认主局玩法、基准分大小与互动开关
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
               <label className="space-y-1">
-                <span className="text-zinc-400">默认主盘玩法</span>
+                <span className="text-zinc-400">默认主局玩法</span>
                 <select
                   value={editingProfile.defaultRules.main.mode}
                   onChange={(e) =>
@@ -658,7 +658,7 @@ export const HouseRulesSection: React.FC<HouseRulesSectionProps> = ({
 
               <label className="space-y-1">
                 <span className="text-zinc-400">
-                  主盘默认底注 (≈{' '}
+                  主局默认基准分 (≈{' '}
                   {formatRanch(
                     editingProfile.defaultRules.main.baseStakeCents,
                     editingProfile.unitPreset
@@ -720,7 +720,7 @@ export const HouseRulesSection: React.FC<HouseRulesSectionProps> = ({
               </label>
 
               <label className="space-y-1">
-                <span className="text-zinc-400">五杀赏金/每人</span>
+                <span className="text-zinc-400">五杀高光加分/每人</span>
                 <input
                   type="number"
                   min={0}
@@ -751,7 +751,7 @@ export const HouseRulesSection: React.FC<HouseRulesSectionProps> = ({
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-1">
               {editingProfile.defaultRules.main.mode === 'grab_1' && (
                 <label className="inline-flex items-center gap-1.5">
-                  <span className="text-zinc-400">抓1发包方式:</span>
+                  <span className="text-zinc-400">抓1分配方式:</span>
                   <select
                     value={editingProfile.defaultRules.main.grab1PayoutStyle}
                     onChange={(e) =>
@@ -770,8 +770,8 @@ export const HouseRulesSection: React.FC<HouseRulesSectionProps> = ({
                     className="px-2 py-0.5 rounded input-luxe"
                   >
                     <option value="per_winner">每人固定1份</option>
-                    <option value="pool_equal">单包平分</option>
-                    <option value="pool_lucky">虚拟拼手气</option>
+                    <option value="pool_equal">分池平分</option>
+                    <option value="pool_lucky">趣味随机分池</option>
                   </select>
                 </label>
               )}
@@ -797,8 +797,8 @@ export const HouseRulesSection: React.FC<HouseRulesSectionProps> = ({
                     className="px-2 py-0.5 rounded input-luxe"
                   >
                     <option value="keep3_paired">保三对位</option>
-                    <option value="keep3_pool_equal">奖池平分</option>
-                    <option value="keep3_pool_lucky">奖池拼手气</option>
+                    <option value="keep3_pool_equal">分池平分</option>
+                    <option value="keep3_pool_lucky">分池随机分配</option>
                     <option value="keep3_double_last">保三加重</option>
                     <option value="full_ladder">全梯度排位</option>
                   </select>
@@ -842,7 +842,7 @@ export const HouseRulesSection: React.FC<HouseRulesSectionProps> = ({
                     })
                   }
                 />
-                <span>五杀主盘×2</span>
+                <span>五杀主局×2</span>
               </label>
 
               <label className="inline-flex items-center gap-1.5 cursor-pointer">
@@ -926,7 +926,7 @@ export const HouseRulesSection: React.FC<HouseRulesSectionProps> = ({
                     })
                   }
                 />
-                <span>默认开伤害牛牛 (底注:</span>
+                <span>默认开伤害凑十 (基准分:</span>
                 <input
                   type="number"
                   min={0}
@@ -971,7 +971,7 @@ export const HouseRulesSection: React.FC<HouseRulesSectionProps> = ({
                     })
                   }
                 />
-                <span>默认开尾数炸金花 (底注:</span>
+                <span>默认开末三位比拼 (基准分:</span>
                 <input
                   type="number"
                   min={0}
@@ -1016,7 +1016,7 @@ export const HouseRulesSection: React.FC<HouseRulesSectionProps> = ({
                     })
                   }
                 />
-                <span>默认开伤害差额计费</span>
+                <span>默认开伤害差额换算</span>
               </label>
             </div>
 
@@ -1049,20 +1049,20 @@ export const HouseRulesSection: React.FC<HouseRulesSectionProps> = ({
             <div className="flex items-center justify-between">
               <span className="font-semibold text-rose-300 flex items-center gap-1">
                 <ShieldAlert className="w-3.5 h-3.5" />
-                3. 车队特殊罚则 / 专属赏罚一键预设（记账页可直接点击触发）
+                3. 车队特殊规则 / 专属加扣分一键预设（算分页可直接点击触发）
               </span>
               <button
                 type="button"
                 onClick={addEditPenalty}
                 className="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-200 flex items-center gap-1 cursor-pointer"
               >
-                <Plus className="w-3 h-3" /> 添加一条特殊罚则
+                <Plus className="w-3 h-3" /> 添加一条特殊规则
               </button>
             </div>
 
             {editingProfile.specialPenaltyPresets.length === 0 ? (
               <div className="text-zinc-500 text-center py-2">
-                暂无特殊罚则，点击右上角添加（如：禁炸罚款、偷点水晶罚2鸡、选特定英雄发包等）。
+                暂无特殊规则，点击右上角添加（如：禁炸扣分、偷点水晶让2鸡、选特定英雄加分等）。
               </div>
             ) : (
               <div className="space-y-2">
@@ -1077,7 +1077,7 @@ export const HouseRulesSection: React.FC<HouseRulesSectionProps> = ({
                       onChange={(e) =>
                         updateEditPenalty(sp.id, { label: e.target.value })
                       }
-                      placeholder="罚则名称"
+                      placeholder="规则名称"
                       className="flex-1 min-w-[160px] px-2 py-1 rounded input-luxe"
                     />
                     <select
@@ -1105,8 +1105,8 @@ export const HouseRulesSection: React.FC<HouseRulesSectionProps> = ({
                       }
                       className="px-2 py-1 rounded input-luxe"
                     >
-                      <option value="one_pays_others">1人赔其余所有人</option>
-                      <option value="others_pay_one">其余所有人赏1人</option>
+                      <option value="one_pays_others">1人让其余所有人</option>
+                      <option value="others_pay_one">其余所有人给1人加分</option>
                       <option value="direct">定向单笔 A→B</option>
                     </select>
                     <input
@@ -1123,7 +1123,7 @@ export const HouseRulesSection: React.FC<HouseRulesSectionProps> = ({
                         })
                       }
                       className="w-20 px-2 py-1 rounded input-luxe text-[#f2dfb0] tabular-nums"
-                      aria-label="特殊罚则每人金额"
+                      aria-label="特殊规则每人分值"
                     />
                     <span className="text-zinc-500">/人</span>
                     <label className="inline-flex items-center gap-1 text-[11px] text-rose-300 cursor-pointer">
@@ -1140,7 +1140,7 @@ export const HouseRulesSection: React.FC<HouseRulesSectionProps> = ({
                     </label>
                     <button
                       type="button"
-                      aria-label={`删除罚则 ${sp.label}`}
+                      aria-label={`删除规则 ${sp.label}`}
                       onClick={() => removeEditPenalty(sp.id)}
                       className="p-1 text-rose-400 hover:bg-rose-500/20 rounded cursor-pointer"
                     >

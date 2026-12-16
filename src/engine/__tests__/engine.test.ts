@@ -719,7 +719,7 @@ describe('demo room, WeChat report, and JSON import/export', () => {
     // Verify WeChat report generation
     const report = generateWeChatReport(room, 'both');
     expect(report).toContain(room.name);
-    expect(report).toContain('局末最优结算方案');
+    expect(report).toContain('局末最优清分方案');
 
     // Verify JSON export + import roundtrip
     const json = exportAppStateJson({
@@ -1116,7 +1116,7 @@ describe('additional edge cases & adversarial checks', () => {
     // lossMultiplier=2 applies (so 2x), NOT damageGapCrit (which would make it 4x on 0 damage!)
     expect(res.mainAppliedMultiplier).toBe(2);
     expect(res.mainAppliedReasons.some((r) => r.includes('伤害断层暴击'))).toBe(false);
-    expect(res.mainAppliedReasons).toContain('全员同分主盘作废');
+    expect(res.mainAppliedReasons).toContain('全员同分主局作废');
   });
 
   it('compares equal-rank Jinhua hands by tieVector, preserves Mini preset sub-1 stakes, and rejects tampered JSON', () => {
@@ -1284,7 +1284,7 @@ describe('additional edge cases & adversarial checks', () => {
     expect(r1.persistentHookResults[0].winnerId).toBe('p5');
     expect(r1.persistentHookResults[0].payoutCents).toBe(10000);
     expect(r1.persistentHookResults[0].formulaNote).toContain('伤害比 1 : 1.5');
-    expect(r1.persistentHookResults[0].formulaNote).toContain('赔率 2 : 1');
+    expect(r1.persistentHookResults[0].formulaNote).toContain('系数比 2 : 1');
 
     // Round 2: p1 wins hook (45,000*1.5 = 67,500 > 60,000*1) -> p5 pays p1 round(10000 * 2) = 20,000!
     const round2Input = {
@@ -1324,7 +1324,7 @@ describe('additional edge cases & adversarial checks', () => {
     expect(ledger.hookStats[0].netAtoBCents).toBe(-10000);
 
     const report = generateWeChatReport(room, 'both');
-    expect(report).toContain('伤害1:1.5/赔率2:1');
+    expect(report).toContain('伤害1:1.5/系数2:1');
   });
 
   it('preserves historical hook wins and net money after swapping A<->B or editing opponents', () => {

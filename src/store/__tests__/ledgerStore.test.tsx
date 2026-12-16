@@ -774,7 +774,7 @@ describe('UI render regression checks for 1v4 hook button & checked-out rooms', 
         onSaveRound={() => {}}
       />
     );
-    expect(html).toContain('本局主盘玩法');
+    expect(html).toContain('本局主局玩法');
     expect(html).toContain('第 5 局');
     expect(html).toContain('确认保存第 5 局');
     expect(html).not.toContain('NaN');

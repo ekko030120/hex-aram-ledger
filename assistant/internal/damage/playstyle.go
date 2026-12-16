@@ -789,7 +789,7 @@ func layoutOfRound(r RoundResult) []Group {
 			ids = append(ids, p.PlayerID)
 		}
 		out = append(out, Group{
-			ID: "OUT", Label: "场外把挂位", Subtitle: "不计 2+2 主盘 · 可独立把挂", Multiplier: 1, OutsideMain: true, PlayerIDs: ids,
+			ID: "OUT", Label: "场外把挂位", Subtitle: "不计 2+2 主局 · 可独立把挂", Multiplier: 1, OutsideMain: true, PlayerIDs: ids,
 		})
 	}
 	return out

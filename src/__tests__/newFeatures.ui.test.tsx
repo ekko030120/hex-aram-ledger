@@ -191,7 +191,7 @@ describe('New features UI render checks (House Rules, Live Sync + QR, OCR & LCU 
     );
     expect(connectedHtml).toContain('AB34CD');
     expect(connectedHtml).toContain('队友协作扫码');
-    expect(connectedHtml).toContain('观战/老板只读扫码');
+    expect(connectedHtml).toContain('观战只读扫码');
     expect(connectedHtml).toContain('192.168.1.50');
     expect(connectedHtml).toContain('检测到多人同时编辑冲突');
     expect(connectedHtml).toContain('验证口令');
@@ -303,7 +303,7 @@ describe('New features UI render checks (House Rules, Live Sync + QR, OCR & LCU 
         onImportJson={() => ({ ok: true })}
       />
     );
-    expect(roLedger).toContain('只读观战模式已锁定结清操作');
+    expect(roLedger).toContain('只读观战模式已锁定清分操作');
   });
 
   it('renders cloud multi-table LobbyTab, cloud-mode LiveSyncModal, and settled-table LedgerSettlementTab cleanly', () => {
@@ -416,7 +416,7 @@ describe('New features UI render checks (House Rules, Live Sync + QR, OCR & LCU 
       />
     );
     expect(lobbyHtml).toContain('云端多桌组局大厅');
-    expect(lobbyHtml).toContain('仅做战绩统计与最终结算');
+    expect(lobbyHtml).toContain('仅做战绩统计与最少步数清分');
     expect(lobbyHtml).toContain('北京上海5黑A桌');
     expect(lobbyHtml).toContain('深圳内战封账桌');
     expect(lobbyHtml).toContain('PRIV99');
@@ -477,8 +477,8 @@ describe('New features UI render checks (House Rules, Live Sync + QR, OCR & LCU 
       />
     );
     expect(cloudModalHtml).toContain('https://aram.example.com/?join=CLD888');
-    expect(cloudModalHtml).toContain('复制微信群邀请文案');
-    expect(cloudModalHtml).toContain('标记本桌已结算封账');
+    expect(cloudModalHtml).toContain('复制开黑群邀请文案');
+    expect(cloudModalHtml).toContain('标记本桌已清分归档');
     expect(cloudModalHtml).not.toContain('192.168.');
 
     const settledLedgerHtml = renderToStaticMarkup(
@@ -496,9 +496,9 @@ describe('New features UI render checks (House Rules, Live Sync + QR, OCR & LCU 
         onImportJson={() => ({ ok: true })}
       />
     );
-    expect(settledLedgerHtml).toContain('云端桌 CLD888 已完成结算封账');
-    expect(settledLedgerHtml).toContain('重新开启记账');
-    expect(settledLedgerHtml).toContain('本桌已结算封账（只读归档）');
+    expect(settledLedgerHtml).toContain('云端桌 CLD888 已完成清分归档');
+    expect(settledLedgerHtml).toContain('重新开启算分');
+    expect(settledLedgerHtml).toContain('本桌已清分归档（只读视图）');
     expect(settledLedgerHtml).not.toContain('NaN');
 
     // Remote group-forming waiting room with only 1 seated host player renders cleanly with 2-player save guard
@@ -520,7 +520,7 @@ describe('New features UI render checks (House Rules, Live Sync + QR, OCR & LCU 
         publicOrigin="https://aram.example.com"
       />
     );
-    expect(waitingRecordHtml).toContain('本局主盘玩法');
+    expect(waitingRecordHtml).toContain('本局主局玩法');
     expect(waitingRecordHtml).toContain('等待至少 2 人入座后保存');
     expect(waitingRecordHtml).not.toContain('NaN');
 
@@ -552,7 +552,7 @@ describe('New features UI render checks (House Rules, Live Sync + QR, OCR & LCU 
     expect(assistantModalHtml).toContain('/downloads/HexAramAssistant.exe');
     expect(assistantModalHtml).toContain('abc123def456');
     expect(assistantModalHtml).toContain('hexaram://connect?');
-    expect(assistantModalHtml).toContain('绝不读取游戏内存');
+    expect(assistantModalHtml).toContain('本地只读技术边界与风险提示');
     expect(assistantModalHtml).not.toContain('NaN');
 
     const liveTelemetryHtml = renderToStaticMarkup(
@@ -622,7 +622,7 @@ describe('New features UI render checks (House Rules, Live Sync + QR, OCR & LCU 
     );
     expect(html212).toContain('自定义主播/好友昵称');
     expect(html212).toContain('移出本局');
-    expect(html212).toContain('场外把挂位：不计 2+2 主盘');
+    expect(html212).toContain('场外把挂位：不计 2+2 主局');
     expect(html212).not.toContain('NaN');
   });
 

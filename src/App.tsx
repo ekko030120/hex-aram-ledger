@@ -8,6 +8,11 @@ import {
   QrCode,
   UserPlus,
 } from 'lucide-react';
+import {
+  DISCLAIMER_STORAGE_KEY,
+  DISCLAIMER_VERSION,
+  DisclaimerModal,
+} from './components/DisclaimerModal';
 import { AppTabKey, HeaderBar } from './components/HeaderBar';
 import { HistoryTab } from './components/HistoryTab';
 import { LedgerSettlementTab } from './components/LedgerSettlementTab';
@@ -106,6 +111,28 @@ export function App() {
   const [seatBusy, setSeatBusy] = useState(false);
   const [seatError, setSeatError] = useState<string | null>(null);
   const [inviteCopied, setInviteCopied] = useState(false);
+  const [disclaimerModalOpen, setDisclaimerModalOpen] = useState<boolean>(() => {
+    try {
+      return (
+        typeof window !== 'undefined' &&
+        window.localStorage.getItem(DISCLAIMER_STORAGE_KEY) !== DISCLAIMER_VERSION
+      );
+    } catch {
+      return false;
+    }
+  });
+  const [disclaimerCanDismiss, setDisclaimerCanDismiss] = useState(false);
+
+  const handleAcceptDisclaimer = useCallback(() => {
+    try {
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem(DISCLAIMER_STORAGE_KEY, DISCLAIMER_VERSION);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    setDisclaimerModalOpen(false);
+  }, []);
 
   const showToast = useCallback((msg: string, tone?: 'success' | 'error') => {
     const resolvedTone: 'success' | 'error' =
@@ -472,7 +499,7 @@ export function App() {
         showToast(
           liveSync.needsPinVerification
             ? '请先验证本桌编辑口令 PIN 后再修改规则'
-            : '当前为只读/封账模式，无法修改本桌规则',
+            : '当前为只读/归档模式，无法修改本桌规则',
           'error'
         );
         return;
@@ -502,7 +529,7 @@ export function App() {
       setPendingVariantTag(patch.variantTag);
       setRuleApplySeq((v) => v + 1);
       setActiveTab('record');
-      showToast('已套用该玩法规则并切换到记账页');
+      showToast('已套用该玩法规则并切换到算分页');
     },
     [liveSync.isEffectiveReadOnly, liveSync.needsPinVerification, showToast, store]
   );
@@ -533,7 +560,7 @@ export function App() {
   const handleRecordCheckoutWithToast = useCallback(
     (payments: SettlementPayment[], deactivatePlayerId?: string) => {
       store.recordCheckoutPayments(payments, deactivatePlayerId);
-      showToast('已登记提前结清记录');
+      showToast('已登记提前清分记录');
     },
     [showToast, store]
   );
@@ -541,7 +568,7 @@ export function App() {
   const handleDeletePaymentWithToast = useCallback(
     (paymentId: string) => {
       store.deleteSettlementPayment(paymentId);
-      showToast('已撤销该笔结清记录');
+      showToast('已撤销该步清分记录');
     },
     [showToast, store]
   );
@@ -553,7 +580,7 @@ export function App() {
         scope === 'none'
           ? '已恢复该局正常结算'
           : scope === 'main_only'
-          ? '已标记主盘作废（保留把挂与副盘）'
+          ? '已标记主局作废（保留把挂与互动玩法）'
           : '已标记整局流局作废'
       );
     },
@@ -564,7 +591,7 @@ export function App() {
     (roundId: string) => {
       if (editingRoundId === roundId) setEditingRoundId(null);
       store.deleteRound(roundId);
-      showToast('已删除该局记录并重算总账');
+      showToast('已删除该局记录并重算总分');
     },
     [editingRoundId, showToast, store]
   );
@@ -704,7 +731,7 @@ export function App() {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 font-medium">
                 <Lock className="w-3.5 h-3.5 text-[#e5c886] shrink-0" aria-hidden="true" />
-                <span>本桌已设编辑口令，验证 PIN 后即可协作记账（当前仅实时同步查看）</span>
+                <span>本桌已设编辑口令，验证 PIN 后即可协作算分（当前仅实时同步查看）</span>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
                 <input
@@ -774,7 +801,7 @@ export function App() {
             <div className="mb-3.5 px-3 py-2 rounded-xl surface-card border-[#d8b56c]/20 text-xs space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-zinc-400 tabular-nums">
-                  {liveSync.isTableSettled ? '已封账归档' : '云端协作中'} ·{' '}
+                  {liveSync.isTableSettled ? '已清分归档' : '云端协作中'} ·{' '}
                   <strong className="text-zinc-200">{activePlayerCount}</strong>人上桌
                 </span>
 
@@ -969,8 +996,8 @@ export function App() {
               store.saveRound(input);
               showToast(
                 wasEdit
-                  ? `第 ${input.roundNumber} 局已更新并重算总账`
-                  : `第 ${input.roundNumber} 局已入账`
+                  ? `第 ${input.roundNumber} 局已更新并重算总分`
+                  : `第 ${input.roundNumber} 局已计入总榜`
               );
             }}
             isReadOnlyView={liveSync.isEffectiveReadOnly}
@@ -1034,7 +1061,7 @@ export function App() {
                     : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
-                总账与结清
+                总分与清分
               </button>
               <button
                 type="button"
@@ -1097,7 +1124,7 @@ export function App() {
               {(
                 [
                   { key: 'room', label: '房间与玩家' },
-                  { key: 'toolkit', label: '算牌工具' },
+                  { key: 'toolkit', label: '趣味工具' },
                   { key: 'rules', label: '玩法说明' },
                 ] as Array<{ key: SettingsSubTab; label: string }>
               ).map((sub) => (
@@ -1171,7 +1198,7 @@ export function App() {
               <Suspense
                 fallback={
                   <div className="p-8 rounded-2xl surface-card text-center text-xs text-zinc-400">
-                    正在加载算牌工具…
+                    正在加载趣味工具…
                   </div>
                 }
               >
@@ -1247,9 +1274,31 @@ export function App() {
         onNotify={(msg) => showToast(msg)}
       />
 
-      <footer className="border-t border-white/[0.06] py-3.5 px-4 mt-8">
-        <div className="max-w-5xl mx-auto text-center text-[11px] text-zinc-500">
-          纯熟人开黑娱乐积分统计工具，仅做战绩记录与最少转账测算，不涉及任何资金交易。
+      <DisclaimerModal
+        open={disclaimerModalOpen}
+        canDismiss={disclaimerCanDismiss}
+        onAccept={handleAcceptDisclaimer}
+        onClose={() => setDisclaimerModalOpen(false)}
+      />
+
+      <footer className="border-t border-white/[0.06] py-4 px-4 mt-8">
+        <div className="max-w-5xl mx-auto text-center text-[11px] text-zinc-500 space-y-1">
+          <div>
+            免费开源社区工具（MIT）· 仅作大乱斗对局伤害统计与纯虚拟趣味计分，数值无现实财产属性，请合法合规使用并自行承担相关责任 ·{' '}
+            <button
+              type="button"
+              onClick={() => {
+                setDisclaimerCanDismiss(true);
+                setDisclaimerModalOpen(true);
+              }}
+              className="text-[#e8cb8a] hover:underline cursor-pointer"
+            >
+              完整免责声明
+            </button>
+          </div>
+          <div className="text-[10.5px] text-zinc-600">
+            Not endorsed by Riot Games. League of Legends and Riot Games are trademarks or registered trademarks of Riot Games, Inc.
+          </div>
         </div>
       </footer>
     </div>

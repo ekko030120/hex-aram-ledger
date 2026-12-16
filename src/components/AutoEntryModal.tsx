@@ -306,7 +306,7 @@ export const AutoEntryModal: React.FC<AutoEntryModalProps> = ({
       setErrorMsg(
         `OCR 识别失败：${
           err instanceof Error ? err.message : String(err)
-        }。若当前网络无法下载语言模型，可直接用微信/QQ 截图提取文字粘贴到下方文本框解析！`
+        }。若当前网络无法下载语言模型，可直接用系统/常用截图工具提取文字粘贴到下方文本框解析！`
       );
     } finally {
       setOcrRunning(false);
@@ -512,7 +512,7 @@ export const AutoEntryModal: React.FC<AutoEntryModalProps> = ({
                       步骤 1：上传或 Ctrl+V 粘贴结算截图
                     </span>
                     <span className="text-[11px] text-zinc-500">
-                      支持 Win+Shift+S / 微信截图直接粘贴
+                      支持 Win+Shift+S / 系统截图直接粘贴
                     </span>
                   </div>
 
@@ -645,7 +645,7 @@ export const AutoEntryModal: React.FC<AutoEntryModalProps> = ({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-bold text-[#e8cb8a] flex items-center gap-1.5">
                       <ClipboardPaste className="w-3.5 h-3.5" />
-                      步骤 2：OCR 原始文本（也可直接粘贴微信/QQ截图识别文字）
+                      步骤 2：OCR 原始文本（也可直接粘贴截图识别文字）
                     </span>
                     <button
                       type="button"
@@ -664,7 +664,7 @@ export const AutoEntryModal: React.FC<AutoEntryModalProps> = ({
                     onChange={(e) => setRawText(e.target.value)}
                     rows={7}
                     placeholder={
-                      '浏览器 OCR 识别结果会自动填在这里；\n若离线或字库加载慢，也可直接用微信/QQ截图「提取文字」粘贴到这里一键解析！\n示例行：炫神 14/7/18 15,800 54,820 28,000'
+                      '浏览器 OCR 识别结果会自动填在这里；\n若离线或字库加载慢，也可直接用系统截图「提取文字」粘贴到这里一键解析！\n示例行：炫神 14/7/18 15,800 54,820 28,000'
                     }
                     className="w-full flex-1 px-3 py-2 rounded-lg input-luxe text-zinc-200 font-mono text-[11px] leading-relaxed"
                   />
@@ -877,10 +877,10 @@ export const AutoEntryModal: React.FC<AutoEntryModalProps> = ({
                   <div className="px-3 py-2 rounded-lg bg-[#0d1017]/90 border border-emerald-400/20 text-zinc-300 space-y-0.5">
                     <div className="font-semibold text-emerald-300 flex items-center gap-1">
                       <ShieldCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                      严格安全红线（官方只读接口）
+                      本地只读技术边界与风险提示
                     </div>
                     <p className="text-zinc-400 leading-relaxed">
-                      仅读取 Riot 官方本机接口（LCU + <code>127.0.0.1:2999</code>），<strong>绝不读取游戏内存、绝不修改任何游戏文件或参数</strong>，国服 WeGame/ACE 与外服 Vanguard 均安全可用。
+                      仅通过本机 <code>127.0.0.1</code> 只读接口（客户端本地 LCU + 官方 <code>127.0.0.1:2999</code>）读取当前登录账号的大乱斗公开数据，<strong>零侵入、不改动任何客户端文件、不查陌生人战绩</strong>；受游戏版本与安全机制更新影响，请充分了解后自行评估使用。
                     </p>
                   </div>
                   <div className="px-3 py-2 rounded-lg bg-[#0d1017]/90 border border-[#d8b56c]/20 text-zinc-300 space-y-0.5">
@@ -908,16 +908,16 @@ export const AutoEntryModal: React.FC<AutoEntryModalProps> = ({
               {/* Developer-only alternatives: folded so newcomers only see the EXE */}
               <details className="rounded-xl surface-recessed">
                 <summary className="px-3.5 py-2.5 cursor-pointer select-none text-[12px] font-semibold text-zinc-300">
-                  高级（一般用不到）：Python 伴侣脚本 / 离线粘贴战绩 JSON
+                  高级（一般用不到）：Python 伴侣工具 / 离线粘贴战绩 JSON
                 </summary>
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 p-3.5 pt-1">
                   <div className="p-3.5 rounded-xl surface-recessed border-[#d8b56c]/25 space-y-2.5">
                     <div className="font-bold text-[#e8cb8a] flex items-center gap-1.5">
                       <Terminal className="w-4 h-4" />
-                      Windows 本机 LCU 伴侣脚本启动指南（零 pip 依赖）
+                      Windows 本机 LCU 伴侣工具启动指南（零 pip 依赖）
                     </div>
                     <p className="text-[11px] text-zinc-400 leading-relaxed">
-                      内置脚本位于 <code className="text-[#e8cb8a]">companion/lcu_bridge.py</code>（亦可双击 <code className="text-[#e8cb8a]">companion/start_lcu_bridge.bat</code>）。采用<strong>双通道发现机制</strong>：优先读 <code>lockfile</code>，针对国服 WeGame 出现 0 字节 <code>lockfile</code> 时自动回退读取 <code>LeagueClientUx.exe</code> 命令行参数提取端口与 Token，无需管理员权限。
+                      内置工具位于 <code className="text-[#e8cb8a]">companion/lcu_bridge.py</code>（亦可双击 <code className="text-[#e8cb8a]">companion/start_lcu_bridge.bat</code>）。采用<strong>双通道发现机制</strong>：优先读 <code>lockfile</code>，针对国服 WeGame 出现 0 字节 <code>lockfile</code> 时自动回退读取 <code>LeagueClientUx.exe</code> 命令行参数提取端口与 Token，无需管理员权限。
                     </p>
 
                     <div className="space-y-1.5">
@@ -1054,7 +1054,7 @@ export const AutoEntryModal: React.FC<AutoEntryModalProps> = ({
                       checked={autoFlagBanned}
                       onChange={(e) => setAutoFlagBanned(e.target.checked)}
                     />
-                    填入时自动追加禁炸违约罚款
+                    填入时自动追加禁炸规则扣分
                   </label>
                 </div>
               )}

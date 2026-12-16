@@ -71,7 +71,7 @@ func (e *Engine) SetNowFunc(fn func() time.Time) {
 }
 
 // nightStartHour: a gaming night that runs past midnight still belongs to the evening it started
-// (00:00-05:59 counts as the previous day), so the ledger date and the "昨日账本" prompt never
+// (00:00-05:59 counts as the previous day), so the ledger date and the "昨日记录" prompt never
 // split one session at midnight.
 const nightStartHour = 6
 
@@ -1014,7 +1014,7 @@ func buildRestoredGroupsFromOrig(orig RoundResult, restoredSP SettledPlayer, mod
 			groups = append(groups, Group{
 				ID:          "OUT",
 				Label:       "场外把挂位",
-				Subtitle:    "不计 2+2 主盘 · 可独立把挂",
+				Subtitle:    "不计 2+2 主局 · 可独立把挂",
 				Multiplier:  1,
 				OutsideMain: true,
 				PlayerIDs:   outIDs,
@@ -1105,7 +1105,7 @@ func buildRestoredGroupsFromOrig(orig RoundResult, restoredSP SettledPlayer, mod
 				groups = append(groups, Group{
 					ID:          "OUT",
 					Label:       "场外把挂位",
-					Subtitle:    "不计 2+2 主盘 · 可独立把挂",
+					Subtitle:    "不计 2+2 主局 · 可独立把挂",
 					Multiplier:  1,
 					OutsideMain: true,
 					PlayerIDs:   []string{restoredSP.PlayerID},

@@ -98,7 +98,7 @@ type AssistantSetupPlayer struct {
 	Excluded      bool   `json:"excluded,omitempty"`
 }
 
-// AssistantSetupHook mirrors one independent 1v1 side hook ("把挂" or "单局挂包").
+// AssistantSetupHook mirrors one independent 1v1 side hook ("把挂" or "单局单挑").
 type AssistantSetupHook struct {
 	PlayerA           string `json:"playerA"`
 	PlayerB           string `json:"playerB"`

@@ -806,9 +806,9 @@ func (e *Engine) SetAutoRecordSolo(enabled bool) {
 		e.crew.liveCloudPaused = false
 		e.crew.livePauseReason = ""
 		e.crew.mu.Unlock()
-		e.addLog("info", "已开启「单排也自动记账与推送云端」")
+		e.addLog("info", "已开启「单排也自动算分与推送云端」")
 	} else {
-		e.addLog("info", "已恢复默认单排防污染门禁（纯单排局仅本机 HUD 显示，不自动入账与推云端）")
+		e.addLog("info", "已恢复默认单排防污染门禁（纯单排局仅本机 HUD 显示，不自动计入与推云端）")
 	}
 	e.notifyUI()
 }
@@ -2165,7 +2165,7 @@ func (e *Engine) ResolvePendingCrewConfirm(ctx context.Context, gameID string, a
 		return nil, err
 	}
 
-	e.addLog("ok", fmt.Sprintf("已确认车友并入账：第 %d 局胜出 %s", rr.RoundNumber, strings.Join(rr.WinnerLabels, " / ")))
+	e.addLog("ok", fmt.Sprintf("已确认车友并计入：第 %d 局胜出 %s", rr.RoundNumber, strings.Join(rr.WinnerLabels, " / ")))
 
 	annotated := pending.payload
 	annotated.Players = append([]cloud.MatchIngestPlayer(nil), pending.payload.Players...)
@@ -2199,7 +2199,7 @@ func (e *Engine) ResolvePendingCrewConfirm(ctx context.Context, gameID string, a
 	return rr, nil
 }
 
-// AcceptLastSoloSkip lets the host override a solo-guard interception in 1 click ("这局是开黑 · 立刻记账"),
+// AcceptLastSoloSkip lets the host override a solo-guard interception in 1 click ("这局是开黑 · 立刻计入"),
 // settling the stored post-game payload directly into tonight's ledger and pushing to the bound cloud room.
 func (e *Engine) AcceptLastSoloSkip(ctx context.Context, gameID string) (*damage.RoundResult, error) {
 	e.crew.mu.Lock()
@@ -2226,7 +2226,7 @@ func (e *Engine) AcceptLastSoloSkip(ctx context.Context, gameID string) (*damage
 		return nil, err
 	}
 
-	e.addLog("ok", fmt.Sprintf("已补记该局至今晚账本：第 %d 局胜出 %s", rr.RoundNumber, strings.Join(rr.WinnerLabels, " / ")))
+	e.addLog("ok", fmt.Sprintf("已补记该局至今晚算分板：第 %d 局胜出 %s", rr.RoundNumber, strings.Join(rr.WinnerLabels, " / ")))
 
 	annotated := payload
 	annotated.Players = append([]cloud.MatchIngestPlayer(nil), payload.Players...)
