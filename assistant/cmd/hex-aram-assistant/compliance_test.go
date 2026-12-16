@@ -22,6 +22,7 @@ var complianceForbiddenRegexes = []*regexp.Regexp{
 	regexp.MustCompile(`账本|记账|结账|清账|平账|算账|对账|账单|封账|总账|丢账|串账|入账|看账|混账|主盘|副盘|微信`),
 	regexp.MustCompile(`外挂|作弊|破解|注入|内存|钩子|透视|自瞄|锁血|封号|防封|反作弊|抓包|改包|篡改`),
 	regexp.MustCompile(`炸金花|扎金花|梭哈|斗牛|牛牛|神龙炸弹|豹子|扑克|麻将|棋牌`),
+	regexp.MustCompile(`给[^，。\n]{0,6}组发|官方(?:本地|结算|只读)接口|只读官方接口`),
 }
 
 func assertNoSensitiveWords(t *testing.T, label, text string) {

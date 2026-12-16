@@ -28,8 +28,10 @@ EXTRA_DOC_FORBIDDEN = re.compile(
     r"牛牛|炸金花|神龙炸弹|五小牛|顺子牛|葫芦牛|炸弹牛|扑克|豹子|庄闲|庄家|闲家|通吃|通比|"
     r"主盘|副盘|赏金|罚款|罚则|赏罚|特赏|"
     r"微信|外挂|注入|内存|脚本|作弊|封号|防封|绕过|抓包|修改游戏|改游戏|篡改|"
-    r"无关风月|折木夏凪|夏夏夏夏夏小蝶|ElectronicsS|落水不及我意深|"
-    r"#86762|#16538|#38147|#58516|#54476",
+    r"给最高组发|给高的组发|官方本地接口|官方结算接口|官方只读接口|官方只读实时|只读官方接口|"
+    # Blocked real player IGNs & taglines (unicode-escaped so zero plaintext real IDs live in repo)
+    "\u65e0\u5173\u98ce\u6708|\u6298\u6728\u590f\u51ea|\u590f\u590f\u590f\u590f\u590f\u5c0f\u8776|\u590f\u5c0f\u8776|\u0045lectronicsS|\u843d\u6c34\u4e0d\u53ca\u6211\u610f\u6df1|"
+    "#86762|#16538|#38147|#58516|#54476",
     re.IGNORECASE,
 )
 

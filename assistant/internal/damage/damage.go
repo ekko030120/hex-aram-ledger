@@ -541,6 +541,32 @@ func (e *Engine) SwitchAccountStorage(accountID, storagePath, remarksPath string
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
+	// Preserve an active demo showcase (e.g. CLI --demo while LOL client connects in background):
+	// load the new real account's storage cleanly into realStash so clicking "退出示例" restores it.
+	wasDemo := e.isDemo
+	var demoMode Mode
+	var demoPreset, demoRosterSource, demoActiveRoundID string
+	var demoGroupsLocked bool
+	var demoPlayers []Player
+	var demoGroups []Group
+	var demoHooks []SideHook
+	var demoHistory []RoundResult
+	var demoActiveVote *FactorVote
+	var demoLedgerRule LedgerRule
+	if wasDemo {
+		demoMode = e.mode
+		demoPreset = e.demoPreset
+		demoRosterSource = e.rosterSource
+		demoGroupsLocked = e.groupsLocked
+		demoPlayers = append([]Player(nil), e.players...)
+		demoGroups = cloneGroupsSlice(e.groups)
+		demoHooks = append([]SideHook(nil), e.hooks...)
+		demoHistory = append([]RoundResult(nil), e.history...)
+		demoActiveRoundID = e.activeRoundID
+		demoActiveVote = e.activeVote
+		demoLedgerRule = e.ledgerRule
+	}
+
 	e.accountID = strings.TrimSpace(accountID)
 	e.storagePath = storagePath
 	if remarksPath != "" {
@@ -583,6 +609,21 @@ func (e *Engine) SwitchAccountStorage(accountID, storagePath, remarksPath string
 	}
 	if len(e.players) == 0 && e.rosterSource != "lcu" {
 		e.seedDefaultWaitingRosterLocked()
+	}
+	if wasDemo {
+		e.stashRealSessionLocked()
+		e.isDemo = true
+		e.demoPreset = demoPreset
+		e.mode = demoMode
+		e.rosterSource = demoRosterSource
+		e.groupsLocked = demoGroupsLocked
+		e.players = demoPlayers
+		e.groups = demoGroups
+		e.hooks = demoHooks
+		e.history = demoHistory
+		e.activeRoundID = demoActiveRoundID
+		e.activeVote = demoActiveVote
+		e.ledgerRule = demoLedgerRule
 	}
 	e.bumpLocked()
 }
@@ -1125,13 +1166,13 @@ func (e *Engine) modeFormulaLocked() string {
 		return fmt.Sprintf("%s各自为战（抓1）· 共 %d 人 · 个人计分 = 原始伤害 × 个人系数 · 最低的给其余每人记一份主局%s", auto, activeCount, exNote)
 	case Mode22:
 		if activeCount > 4 {
-			return fmt.Sprintf("2+2 对决 · A组(2人求和) vs B组(2人求和) 1:1 计分直比 · 低的组给高的组记分 · 第 5 人起放场外把挂位（不计主局，可单独把挂）%s", exNote)
+			return fmt.Sprintf("2+2 对决 · A组(2人求和) vs B组(2人求和) 1:1 计分直比 · 低的组向高的组记分 · 第 5 人起放场外把挂位（不计主局，可单独把挂）%s", exNote)
 		}
-		return fmt.Sprintf("2+2 对决 · A组(2人求和) vs B组(2人求和) 1:1 计分直比 · 低的组给高的组发 · 个人计分 = 原始伤害 × 个人系数%s", exNote)
+		return fmt.Sprintf("2+2 对决 · A组(2人求和) vs B组(2人求和) 1:1 计分直比 · 低的组向高的组记分 · 个人计分 = 原始伤害 × 个人系数%s", exNote)
 	case ModeCustom10:
 		return fmt.Sprintf("十人自定义 · 蓝队求和 vs 红队求和 · 个人计分 = 原始伤害 × 个人系数，按两队计分总和决胜%s", exNote)
 	default: // Mode221
-		return fmt.Sprintf("212 · A组(1-2楼求和) vs B组(3楼单人×2) vs C组(4-5楼求和) · 最低组给最高组发、中间组不输不赢 · 个人计分 = 原始伤害 × 个人系数%s", exNote)
+		return fmt.Sprintf("212 · A组(1-2楼求和) vs B组(3楼单人×2) vs C组(4-5楼求和) · 最低组向最高组记分、中间组持平 · 个人计分 = 原始伤害 × 个人系数%s", exNote)
 	}
 }
 

@@ -40,9 +40,10 @@ FORBIDDEN_PATTERNS = [
     r"账本", r"记账", r"算账", r"总账", r"结账", r"封账", r"入账", r"账单", r"结清", r"盈亏", r"净额", r"余额", r"金额", r"主盘", r"副盘",
     r"抽水", r"返现", r"佣金", r"提现", r"充值", r"外挂", r"注入", r"内存", r"作弊", r"封号", r"改游戏", r"修改游戏", r"脚本",
     r"RMB", r"CNY", r"¥", r"￥",
-    # Real player IGNs must NEVER appear in tutorial narration, subtitles, cover, or video frames
-    r"无关风月", r"折木夏凪", r"夏夏夏夏夏小蝶", r"ElectronicsS", r"落水不及我意深",
-    r"#86762", r"#16538", r"#38147", r"#58516", r"#54476",
+    r"给最高组发", r"给高的组发", r"官方本地接口", r"官方结算接口", r"官方只读接口", r"只读官方接口",
+    # Real player IGNs must NEVER appear in tutorial narration, subtitles, cover, or video frames (unicode-escaped)
+    "\u65e0\u5173\u98ce\u6708", "\u6298\u6728\u590f\u51ea", "\u590f\u590f\u590f\u590f\u590f\u5c0f\u8776", "\u590f\u5c0f\u8776", "\u0045lectronicsS", "\u843d\u6c34\u4e0d\u53ca\u6211\u610f\u6df1",
+    "#86762", "#16538", "#38147", "#58516", "#54476",
 ]
 
 
@@ -133,7 +134,7 @@ SCENES = [
         "lead_in": 0.14,
         "tail_pad": 0.78,
         "text": "桌面助手 v2.5.3 仅九点二兆免安装，纯本地只读统计、全部数值为纯虚拟趣味积分，开源免费。网页地址与直连下载见简介和置顶评论，记得点赞收藏支持！",
-        "subtitle": "v2.5.3 仅 9.24 MB 免安装 · 本地只读纯虚拟算分 · MIT 开源免费，链接见简介置顶",
+        "subtitle": "v2.5.3 仅 9.25 MB 免安装 · 本地只读纯虚拟算分 · MIT 开源免费，链接见简介置顶",
         "sfx": "resolve",
     },
 ]

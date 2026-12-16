@@ -209,7 +209,7 @@ describe('desktop assistant ↔ web mode / group correspondence', () => {
       groupsLocked: false,
       floorOrdered: false,
       players: [
-        { name: '无关风月', group: 'A', multiplier: 1, factorPct: 100, isHost: true, excluded: false },
+        { name: '炫神', group: 'A', multiplier: 1, factorPct: 100, isHost: true, excluded: false },
         { name: 'Deft', group: 'A', multiplier: 1, factorPct: 100, isHost: false, excluded: false },
         { name: '任朝暮OwO', group: 'B', multiplier: 2, factorPct: 100, isHost: false, excluded: false },
         { name: '41200002', group: 'C', multiplier: 1, factorPct: 100, isHost: false, excluded: false },
@@ -228,20 +228,20 @@ describe('desktop assistant ↔ web mode / group correspondence', () => {
     const parsed = ingestPayloadToParsedScoreboard({
       matchOutcome: 'win',
       players: [
-        { summonerName: '折木夏凪#16538', floor: 1, kills: 10, deaths: 5, assists: 10, damage: 65645, damageTaken: 30000, gold: 15000, healing: 5000, pentakills: 0, group: 'A', groupMultiplier: 1, factorPct: 100 },
-        { summonerName: '夏夏夏夏夏小蝶丶#38147', floor: 2, kills: 5, deaths: 5, assists: 10, damage: 36213, damageTaken: 20000, gold: 14000, healing: 2000, pentakills: 0, group: 'A', groupMultiplier: 1, factorPct: 100 },
-        { summonerName: 'ElectronicsS#58516', floor: 3, kills: 12, deaths: 4, assists: 15, damage: 66351, damageTaken: 25000, gold: 16000, healing: 3000, pentakills: 0, group: 'B', groupMultiplier: 2, factorPct: 100 },
-        { summonerName: '无关风月#86762', floor: 4, kills: 14, deaths: 6, assists: 12, damage: 66417, damageTaken: 40000, gold: 17000, healing: 8000, pentakills: 0, group: 'C', groupMultiplier: 1, factorPct: 100 },
-        { summonerName: '落水不及我意深#54476', floor: 5, kills: 4, deaths: 3, assists: 20, damage: 28001, damageTaken: 10000, gold: 13000, healing: 500, pentakills: 0, group: 'C', groupMultiplier: 1, factorPct: 100 },
+        { summonerName: '迷离之道#1001', floor: 1, kills: 10, deaths: 5, assists: 10, damage: 65645, damageTaken: 30000, gold: 15000, healing: 5000, pentakills: 0, group: 'A', groupMultiplier: 1, factorPct: 100 },
+        { summonerName: '冰块哥#1002', floor: 2, kills: 5, deaths: 5, assists: 10, damage: 36213, damageTaken: 20000, gold: 14000, healing: 2000, pentakills: 0, group: 'A', groupMultiplier: 1, factorPct: 100 },
+        { summonerName: '石页#1003', floor: 3, kills: 12, deaths: 4, assists: 15, damage: 66351, damageTaken: 25000, gold: 16000, healing: 3000, pentakills: 0, group: 'B', groupMultiplier: 2, factorPct: 100 },
+        { summonerName: '炫神#1004', floor: 4, kills: 14, deaths: 6, assists: 12, damage: 66417, damageTaken: 40000, gold: 17000, healing: 8000, pentakills: 0, group: 'C', groupMultiplier: 1, factorPct: 100 },
+        { summonerName: '酱油瓶#1005', floor: 5, kills: 4, deaths: 3, assists: 20, damage: 28001, damageTaken: 10000, gold: 13000, healing: 500, pentakills: 0, group: 'C', groupMultiplier: 1, factorPct: 100 },
       ],
       bannedAugmentsDetected: [],
     });
     const room = createFreshRoom('212倍数组测试');
-    room.players[0].name = '折木夏凪';
-    room.players[1].name = '夏夏夏夏夏小蝶丶';
-    room.players[2].name = 'ElectronicsS';
-    room.players[3].name = '无关风月';
-    room.players[4].name = '落水不及我意深';
+    room.players[0].name = '迷离之道';
+    room.players[1].name = '冰块哥';
+    room.players[2].name = '石页';
+    room.players[3].name = '炫神';
+    room.players[4].name = '酱油瓶';
     const mapped = matchRowsToRoomPlayers(parsed.rows, room.players, {});
     expect(mapped.map((m) => [m.assistantGroup, m.assistantGroupMultiplier])).toEqual([
       ['A', 1],
@@ -261,21 +261,21 @@ describe('desktop assistant ↔ web mode / group correspondence', () => {
       groupsLocked: false,
       floorOrdered: true,
       players: [
-        { name: '无关风月', floor: 4, group: 'C', multiplier: 1, factorPct: 100, isHost: false, excluded: false },
-        { name: 'ElectronicsS', floor: 3, group: 'B', multiplier: 2, factorPct: 100, isHost: false, excluded: false },
-        { name: '折木夏凪', floor: 1, group: 'A', multiplier: 1, factorPct: 100, isHost: true, excluded: false },
-        { name: '落水不及我意深', floor: 5, group: 'C', multiplier: 1, factorPct: 100, isHost: false, excluded: false },
-        { name: '夏夏夏夏夏小蝶丶', floor: 2, group: 'A', multiplier: 1, factorPct: 100, isHost: false, excluded: false },
+        { name: '炫神', floor: 4, group: 'C', multiplier: 1, factorPct: 100, isHost: false, excluded: false },
+        { name: '石页', floor: 3, group: 'B', multiplier: 2, factorPct: 100, isHost: false, excluded: false },
+        { name: '迷离之道', floor: 1, group: 'A', multiplier: 1, factorPct: 100, isHost: true, excluded: false },
+        { name: '酱油瓶', floor: 5, group: 'C', multiplier: 1, factorPct: 100, isHost: false, excluded: false },
+        { name: '冰块哥', floor: 2, group: 'A', multiplier: 1, factorPct: 100, isHost: false, excluded: false },
       ],
     };
 
     const renames = computePlaceholderRenamesFromSetup(unsortedFloorSetup, blank.players);
     expect(renames.map((r) => r.newName)).toEqual([
-      '折木夏凪',
-      '夏夏夏夏夏小蝶丶',
-      'ElectronicsS',
-      '无关风月',
-      '落水不及我意深',
+      '迷离之道',
+      '冰块哥',
+      '石页',
+      '炫神',
+      '酱油瓶',
     ]);
   });
 });

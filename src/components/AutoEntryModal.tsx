@@ -888,7 +888,7 @@ export const AutoEntryModal: React.FC<AutoEntryModalProps> = ({
                       局中实时数据 vs 局末精准伤害说明
                     </div>
                     <p className="text-zinc-400 leading-relaxed">
-                      Riot 官方只读接口局中提供 <strong>1F-5F 楼层、KDA、实时装备经济、复活倒计时与五杀</strong>，不公开局中累计伤害；对局结束瞬间自动从官方结算接口 <strong>0 误差读取全员伤害与三禁海克斯</strong>并自动回填。
+                      官方 <code>127.0.0.1:2999</code> 实时接口局中提供 <strong>1F-5F 楼层、KDA、实时装备经济、复活倒计时与五杀</strong>，不公开局中累计伤害；对局结束瞬间自动从客户端本地只读接口 <strong>0 误差读取全员伤害与三禁海克斯</strong>并自动回填。
                     </p>
                   </div>
                 </div>

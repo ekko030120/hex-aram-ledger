@@ -1842,3 +1842,55 @@ func TestRecomputePreservesCustomGroupsWithExcludedStrangerAndSingleSideCustomPr
 			rebuilt.WinnerLabels, rebuilt.Groups)
 	}
 }
+
+func TestSwitchAccountStoragePreservesActiveDemoAndRestoresRealAccount(t *testing.T) {
+	dir := t.TempDir()
+	accPath := filepath.Join(dir, "acc_real.json")
+	remarksPath := filepath.Join(dir, "remarks.json")
+
+	// Seed a real account with 1 persisted round on disk.
+	seed := NewEngineWithOptions(EngineOptions{
+		AccountID:   "real_acc_1",
+		StoragePath: accPath,
+		RemarksPath: remarksPath,
+	})
+	if err := seed.SetManualRoster([]string{"迷离之道", "冰块哥", "石页", "炫神", "酱油瓶"}, 3); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := seed.SettleManual(ManualSettleInput{
+		QueueName: "海克斯大乱斗",
+		Players: []ManualSettlePlayer{
+			{PlayerID: seed.Snapshot().Players[0].ID, RawDamage: 50000},
+			{PlayerID: seed.Snapshot().Players[1].ID, RawDamage: 30000},
+			{PlayerID: seed.Snapshot().Players[2].ID, RawDamage: 60000},
+			{PlayerID: seed.Snapshot().Players[3].ID, RawDamage: 40000},
+			{PlayerID: seed.Snapshot().Players[4].ID, RawDamage: 20000},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate launching with --demo while LCU connects and triggers SwitchAccountStorage.
+	eng := NewEngine(filepath.Join(dir, "manual.json"))
+	if err := eng.LoadDemoPreset("5p"); err != nil {
+		t.Fatal(err)
+	}
+	eng.OpenDemoVote()
+	eng.SwitchAccountStorage("real_acc_1", accPath, remarksPath, true)
+
+	snapDemo := eng.Snapshot()
+	if !snapDemo.IsDemo || len(snapDemo.History) == 0 || snapDemo.ActiveVote == nil {
+		t.Fatalf("SwitchAccountStorage must preserve active demo showcase & vote, got isDemo=%v hist=%d vote=%v",
+			snapDemo.IsDemo, len(snapDemo.History), snapDemo.ActiveVote)
+	}
+
+	// Leaving demo mode must restore the newly switched real account's persisted round.
+	if !eng.ExitDemo() {
+		t.Fatal("expected ExitDemo to report true")
+	}
+	snapReal := eng.Snapshot()
+	if snapReal.IsDemo || len(snapReal.History) != 1 || snapReal.AccountID != "real_acc_1" {
+		t.Fatalf("expected ExitDemo to restore real_acc_1 with 1 round, got isDemo=%v hist=%d acc=%q",
+			snapReal.IsDemo, len(snapReal.History), snapReal.AccountID)
+	}
+}

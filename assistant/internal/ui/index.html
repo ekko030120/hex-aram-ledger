@@ -2713,7 +2713,7 @@
 
   <!-- First-Run Compliance & Disclaimer Modal -->
   <div class="modal-wrap" id="disclaimerModal" onclick="if (event.target === this && state.disclaimerCanDismiss) closeDisclaimerModal()">
-    <div class="modal-box" style="max-width:560px;gap:12px;">
+    <div class="modal-box" style="max-width:560px;max-height:90vh;overflow-y:auto;gap:12px;">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
         <strong style="font-size:15.5px;">使用前须知与免责声明</strong>
         <button type="button" class="btn btn-sm" id="disclaimerCloseBtn" onclick="closeDisclaimerModal()" style="display:none;">关闭</button>
@@ -3551,7 +3551,7 @@
       const events = t.recentEvents || [];
       const latestEv = events.length > 0 ? events[events.length - 1] : null;
       const rightNote = t.damageAvailable
-        ? '官方只读接口实时同步'
+        ? '本地只读接口实时同步'
         : '只读 127.0.0.1:2999 实时 KDA/装备经济 · 局末自动结算精准对英雄伤害';
       const cloudPausedBadge = (sys?.liveTelemetryCloudPaused && sys?.cloudStatus === 'connected')
         ? `<span class="live-pause-pill" title="${esc(sys.liveTelemetryCloudPauseReason || '纯单排不打扰好友共用房间')}">单排 · 仅本机显示（已暂停推送云端）</span>`
@@ -7306,6 +7306,7 @@
         if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || activeEl?.isContentEditable) return;
         const anyOverlayOpen =
           state.sideDrawerOpen ||
+          document.getElementById('disclaimerModal')?.classList.contains('open') ||
           document.getElementById('remarkModal')?.classList.contains('open') ||
           document.getElementById('updateModal')?.classList.contains('open') ||
           document.getElementById('recentMatchesModal')?.classList.contains('open') ||
@@ -7318,6 +7319,12 @@
         return;
       }
       if (ev.key !== 'Escape') return;
+      if (document.getElementById('disclaimerModal')?.classList.contains('open')) {
+        if (state.disclaimerCanDismiss) {
+          closeDisclaimerModal();
+        }
+        return;
+      }
       if (document.getElementById('remarkModal').classList.contains('open')) {
         closeRemarkModal();
       } else if (state.renamingPlayerId) {

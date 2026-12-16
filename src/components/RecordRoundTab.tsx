@@ -1592,8 +1592,8 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
             </div>
             <span className="text-[11px] text-zinc-400">
               {liveTelemetry.damageAvailable
-                ? '官方只读接口实时同步'
-                : '官方只读实时 KDA/装备经济 · 局末自动读取精准伤害'}
+                ? '本地只读接口实时同步'
+                : '本地只读实时 KDA/装备经济 · 局末自动读取精准伤害'}
             </span>
           </div>
 

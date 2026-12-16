@@ -18,18 +18,18 @@
 
 本期视频使用五位虚拟主播示例昵称（**炫神、石页、迷离之道、冰块哥、酱油瓶**）搭配真实对局伤害数值，手把手带你用通 **Windows 桌面助手 + 在线网页端牧场算分台**。
 
-#### 在线入口与一键下载（Windows 10/11 64 位 · 单文件免安装 · v2.5.3 · 9.24 MB）
+#### 在线入口与一键下载（Windows 10/11 64 位 · 单文件免安装 · v2.5.3 · 9.25 MB）
 - **在线网页端牧场算分（公网多桌扫码协作）**：https://hd.thewzy.com
 - **Windows 桌面助手官网直连（推荐 · 内置自动更新）**：https://hd.thewzy.com/downloads/HexAramAssistant.exe
 - **SHA-256 校验文件**：https://hd.thewzy.com/downloads/HexAramAssistant.exe.sha256
 - **GitHub 开源仓库（MIT 开源）**：https://github.com/ekko030120/hex-aram-ledger
 - **GitHub 加速镜像 1（gh-proxy）**：https://gh-proxy.com/https://github.com/ekko030120/hex-aram-ledger/releases/latest/download/HexAramAssistant.exe
 - **GitHub 加速镜像 2（ghfast）**：https://ghfast.top/https://github.com/ekko030120/hex-aram-ledger/releases/latest/download/HexAramAssistant.exe
-- **最新构建（v2.5.3）SHA-256**：`50cc0ba11401e6f14c5f4c7a03f418ece92a7c209ff8ce6be66fc8323d9a2867`
+- **最新构建（v2.5.3）SHA-256**：`cc4d4e04ec3c2a961245a99c67da69c0cbe947013838033b50d48c303acc73bc`
 - **旧版用户升级提醒**：已使用 `v2.2.0` ~ `v2.5.2` 的同学打开桌面助手即可收到弹窗提醒，一键自动热更新至 `v2.5.3`（历史记录与账号存档无损保留）；更早版本建议从官网直连重新下载覆盖运行一次，后续永久支持一键自动更新。
 
 #### v2.5.3 核心亮点
-1. **Windows 桌面助手（`HexAramAssistant.exe` · 9.24 MB 免安装）**
+1. **Windows 桌面助手（`HexAramAssistant.exe` · 9.25 MB 免安装）**
    - **房间人数实时自动检测**：大厅里有 1 人、3 人、5 人实时同步；单排自动开启防污染隔离，不足 5 人自动切换「各自为战」，5 人满编自动切回「212」分组。
    - **进对局全场景自动识别 1F-5F 与 212 自动分组**：进入选人阶段自动锁定 1F-5F 楼层并按「A 组 1-2 楼 / B 组 3 楼单人双倍 / C 组 4-5 楼」自动排组；即便在对局中途才打开助手也能自动补齐五人名单与楼层；跨局自动释放抽签锁。
    - **赛后精准伤害抓取 + 牧场自动算分与 Bitmask DP 清分**：赛后自动读取本地只读接口精准对英雄伤害，同刻度双层横条直观对比原始伤害占比与最终计分占比；「算分规则」支持「分 / 鸡 / 羊 / 牛」一键快捷切换；总榜采用精确状态压缩动态规划（Bitmask DP）算出全局最少步数清分方案，一键复制发群。
@@ -52,7 +52,7 @@
 - `01:16` 06 网页端一键开桌联机：6 位房号零点击同步昵称与 1F-5F 楼层
 - `01:28` 07 网页端赛后自动录数核对 + 牧场鸡羊牛同口径两步清分
 - `01:43` 08 置顶悬浮窗 HUD / 暖羊皮纸浅色 / 超三分之二系数投票 / 自动更新
-- `01:54` 结尾：9.24 MB 免安装 · 官网直连与开源仓库指路
+- `01:54` 结尾：9.25 MB 免安装 · 官网直连与开源仓库指路
 
 觉得实用欢迎 **点赞 + 投币 + 收藏 + GitHub Star** 支持！还有任何海克斯大乱斗开黑统计需求欢迎评论区留言～
 
@@ -60,7 +60,7 @@
 
 > 置顶指路 👇
 > 🌐 在线网页端牧场算分（公网扫码协作）：https://hd.thewzy.com
-> 💻 Windows 桌面助手直连下载（v2.5.3 · 9.24 MB · 进对局自动认 1F-5F 与 212 + Bitmask DP 最少步数清分）：https://hd.thewzy.com/downloads/HexAramAssistant.exe
+> 💻 Windows 桌面助手直连下载（v2.5.3 · 9.25 MB · 进对局自动认 1F-5F 与 212 + Bitmask DP 最少步数清分）：https://hd.thewzy.com/downloads/HexAramAssistant.exe
 > 🚀 GitHub 加速镜像 1：https://gh-proxy.com/https://github.com/ekko030120/hex-aram-ledger/releases/latest/download/HexAramAssistant.exe
 > 🚀 GitHub 加速镜像 2：https://ghfast.top/https://github.com/ekko030120/hex-aram-ledger/releases/latest/download/HexAramAssistant.exe
 > ⭐ GitHub 开源源码（MIT）：https://github.com/ekko030120/hex-aram-ledger
@@ -74,7 +74,7 @@
 
 ### 5. 交付素材清单
 
-- 1080p 30fps 高清实机教程视频：`promo/hex-aram-tutorial-v253.mp4`（H.264 High / AAC 48kHz / -16 LUFS，127.83s，14.78 MB）
+- 1080p 30fps 高清实机教程视频：`promo/hex-aram-tutorial-v253.mp4`（H.264 High / AAC 48kHz / -16 LUFS，127.83s，14.83 MB）
 - 1920×1080 合规高点击率封面：`promo/bilibili-cover-v253.png`
 - 同步独立 SRT 字幕文件：`promo/hex-aram-tutorial-v253.srt`
 
@@ -86,7 +86,7 @@
 
 ### 1. 旧视频替换标题（直接复制）
 
-`【开源工具】海克斯大乱斗自动看伤害+牧场算分助手！鸡羊牛计分/212自动认楼层/最少步数清分，9.24MB免安装`
+`【开源工具】海克斯大乱斗自动看伤害+牧场算分助手！鸡羊牛计分/212自动认楼层/最少步数清分，9.25MB免安装`
 
 ### 2. 旧视频替换简介（直接复制）
 
@@ -94,7 +94,7 @@
 
 开源免费的海克斯大乱斗 / 极地大乱斗开黑辅助统计工具，现已更新至 **v2.5.3**，桌面端与网页端全流程联动：
 - **在线网页端牧场算分（手机/电脑扫码同步）**：https://hd.thewzy.com
-- **Windows 桌面助手直连下载（v2.5.3 · 9.24 MB 免安装）**：https://hd.thewzy.com/downloads/HexAramAssistant.exe
+- **Windows 桌面助手直连下载（v2.5.3 · 9.25 MB 免安装）**：https://hd.thewzy.com/downloads/HexAramAssistant.exe
 - **GitHub 开源仓库（MIT）**：https://github.com/ekko030120/hex-aram-ledger
 - **国内加速下载 1（gh-proxy）**：https://gh-proxy.com/https://github.com/ekko030120/hex-aram-ledger/releases/latest/download/HexAramAssistant.exe
 - **国内加速下载 2（ghfast）**：https://ghfast.top/https://github.com/ekko030120/hex-aram-ledger/releases/latest/download/HexAramAssistant.exe
@@ -110,7 +110,7 @@
 
 > 最新 v2.5.3 完整使用教程见主页新视频 👇
 > 🌐 在线网页端牧场算分：https://hd.thewzy.com
-> 💻 Windows 桌面助手直连（v2.5.3 · 9.24 MB 免安装）：https://hd.thewzy.com/downloads/HexAramAssistant.exe
+> 💻 Windows 桌面助手直连（v2.5.3 · 9.25 MB 免安装）：https://hd.thewzy.com/downloads/HexAramAssistant.exe
 > ⭐ GitHub 开源源码（MIT）：https://github.com/ekko030120/hex-aram-ledger
 > 💡 MIT 免费开源本地只读统计工具，仅作纯虚拟伤害复盘计分，非游戏官方产品，请合规使用、风险自担！
 
@@ -142,8 +142,8 @@
 
 ### 校验信息
 - 文件名：`HexAramAssistant.exe`（Windows 10/11 64 位单文件免安装）
-- 体积：`9.24 MB`（`9,691,136` bytes）
-- SHA-256：`50cc0ba11401e6f14c5f4c7a03f418ece92a7c209ff8ce6be66fc8323d9a2867`
+- 体积：`9.25 MB`（`9,694,208` bytes）
+- SHA-256：`cc4d4e04ec3c2a961245a99c67da69c0cbe947013838033b50d48c303acc73bc`
 - 在线网页端 & 官网直连：https://hd.thewzy.com
 ```
 
@@ -156,6 +156,6 @@
 ```markdown
 ### 🏆 [hex-aram-ledger](https://github.com/ekko030120/hex-aram-ledger) — 海克斯大乱斗牧场算分 & 伤害统计桌面助手 (`v2.5.3`)
 - 🌐 **在线网页端**：[https://hd.thewzy.com](https://hd.thewzy.com)（手机 / 电脑免安装 · 扫码多桌实时同步）
-- 💻 **Windows 桌面端**：仅 `9.24 MB` 纯 Go 单文件免安装，本地只读接口（LCU + `127.0.0.1:2999`）自动识别 1F-5F 楼层与 212 分组、精准抓伤害、支持分/鸡/羊/牛一键切换与 Bitmask DP 全局最少步数清分、内置校验与一键热更新。
+- 💻 **Windows 桌面端**：仅 `9.25 MB` 纯 Go 单文件免安装，本地只读接口（LCU + `127.0.0.1:2999`）自动识别 1F-5F 楼层与 212 分组、精准抓伤害、支持分/鸡/羊/牛一键切换与 Bitmask DP 全局最少步数清分、内置校验与一键热更新。
 - 🛡️ **开源合规**：MIT 协议免费开源，纯虚拟趣味统计工具，详见仓库 `DISCLAIMER.md`。
 ```

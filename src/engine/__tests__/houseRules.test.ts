@@ -240,11 +240,11 @@ describe('Squad house-rule default profiles', () => {
 
     const room = createRoomFromHouseRuleProfile('212牧场同口径测试', profile!);
     const names = [
-      '折木夏凪',
-      '夏夏夏夏夏小蝶丶',
-      'ElectronicsS',
-      '无关风月',
-      '落水不及我意深',
+      '迷离之道',
+      '冰块哥',
+      '石页',
+      '炫神',
+      '酱油瓶',
     ];
     room.players.forEach((p, idx) => {
       p.name = names[idx];
@@ -307,16 +307,16 @@ describe('Squad house-rule default profiles', () => {
     });
 
     // Exact parity with Desktop EXE (MainStake = 1鸡):
-    // ElectronicsS +4鸡, 折木 0, 夏小蝶 0, 无关风月 -2鸡, 落水 -2鸡
+    // 石页 +4鸡, 迷离之道 0, 冰块哥 0, 炫神 -2鸡, 酱油瓶 -2鸡
     const netByName = Object.fromEntries(
       room.players.map((p) => [p.name, netById.get(p.id) ?? 0])
     );
     expect(netByName).toEqual({
-      '折木夏凪': 0,
-      '夏夏夏夏夏小蝶丶': 0,
-      ElectronicsS: 4 * chicken,
-      '无关风月': -2 * chicken,
-      '落水不及我意深': -2 * chicken,
+      '迷离之道': 0,
+      '冰块哥': 0,
+      '石页': 4 * chicken,
+      '炫神': -2 * chicken,
+      '酱油瓶': -2 * chicken,
     });
 
     const plan = solveMinimalTransfers(

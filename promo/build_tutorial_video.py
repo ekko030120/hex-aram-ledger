@@ -336,7 +336,7 @@ def build_cover(studio: Image.Image, emblem: Image.Image, shot_212: Image.Image,
         "桌面端 + 网页端联动 · 自动算伤害 · 鸡羊牛清分",
         "进对局自动识别 1F-5F 与 212 自动分组",
         "虚拟主播案例实测 · Bitmask DP 最少步数清分",
-        "9.24 MB 免安装 · 本地只读接口 · 纯虚拟统计",
+        "9.25 MB 免安装 · 本地只读接口 · 纯虚拟统计",
         "hd.thewzy.com   ·   github.com/ekko030120/hex-aram-ledger",
     ]
     for idx, t in enumerate(cover_texts):
@@ -431,7 +431,7 @@ def validate_all_onscreen_strings() -> None:
         "系数投票严格 >2/3 生效 · 当事回避", "内置桌面一键自动更新检查",
         "海克斯大乱斗 · 牧场算分 & 桌面助手 v2.5.3",
         "自动识别 212 楼层 · 精准对英雄伤害 · 鸡羊牛牧场算分与最少步数清分",
-        "9.24 MB", "单文件免安装 · 双击即用",
+        "9.25 MB", "单文件免安装 · 双击即用",
         "本地只读", "纯虚拟统计 · 零侵入干扰",
         "MIT 开源", "免费使用 · 支持自动更新",
         "在线网页端 & 高速直连下载：https://hd.thewzy.com",
@@ -601,7 +601,7 @@ def main() -> None:
                 if p > 0.18:
                     sa = min(1.0, (p - 0.18) / 0.10)
                     draw_spotlight_box(frame, (box[0] + int(bw * 0.21), box[1] + int(bh * 0.095), box[0] + int(bw * 0.39), box[1] + int(bh * 0.15)), t, sa, C_GOLD, C_GOLD_BRIGHT)
-                    draw_spotlight_box(frame, (box[0] + int(bw * 0.05), box[1] + int(bh * 0.42), box[0] + int(bw * 0.95), box[1] + int(bh * 0.58)), t, sa, C_ACCENT, C_ACCENT_BRIGHT)
+                    draw_spotlight_box(frame, (box[0] + int(bw * 0.05), box[1] + int(bh * 0.42), box[0] + int(bw * 0.95), box[1] + int(bh * 0.55)), t, sa, C_ACCENT, C_ACCENT_BRIGHT)
 
                 rx = 1040
                 draw_info_card(frame, rx, 240, 780, 195, "多局不漏记", "切局器回看第 2 / 3 局", ["1F 迷离之道 (无极剑圣) 29/14/22", "A 组总计 133,940 拿下第 2 局"], ease_out_cubic(min(1.0, max(0.0, (p - 0.12) / 0.18))), C_ACCENT, C_ACCENT_BRIGHT)
@@ -664,7 +664,7 @@ def main() -> None:
                 hud_cx = 1520 + int((1 - hp) * 120)
                 hud_cy = 390 + int(math.sin(t * 2.5) * 6)
                 paste_scaled_centered(frame, win_hud, hud_cx, hud_cy, scale=1.0)
-                draw_pill(frame, hud_cx, hud_cy - 216, "无边框游戏内置顶悬浮窗 (1F-5F)", F_BADGE, bg=(42, 138, 96, int(240 * hp)), fg=(255, 255, 255, int(255 * hp)), pad_x=20, pad_y=7, centered=True)
+                draw_pill(frame, hud_cx, hud_cy - 230, "无边框游戏内置顶悬浮窗 (1F-5F)", F_BADGE, bg=(42, 138, 96, int(240 * hp)), fg=(255, 255, 255, int(255 * hp)), pad_x=20, pad_y=7, centered=True)
 
                 chips = [
                     "暖炭灰暗色 / 暖羊皮纸浅色一键切换",
@@ -686,7 +686,7 @@ def main() -> None:
                 draw_centered_text(draw, W // 2, 264 + int((1 - ep) * 14), "自动识别 212 楼层 · 精准对英雄伤害 · 鸡羊牛牧场算分与最少步数清分", load_font(28, True), (*C_TEXT_SEC, int(255 * ep)))
 
                 cards = [
-                    ("9.24 MB", "单文件免安装 · 双击即用"),
+                    ("9.25 MB", "单文件免安装 · 双击即用"),
                     ("本地只读", "纯虚拟统计 · 零侵入干扰"),
                     ("MIT 开源", "免费使用 · 支持自动更新"),
                 ]

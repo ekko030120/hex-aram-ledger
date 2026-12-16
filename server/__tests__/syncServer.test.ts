@@ -1847,7 +1847,7 @@ describe('Multi-device real-time sync server (HTTP + SSE + persistence + PIN + i
           floorOrdered: true,
           rosterSource: 'lcu',
           players: [
-            { name: '无关风月', group: 'A', floor: 1, multiplier: 1, factorPct: 100, isHost: true },
+            { name: '炫神', group: 'A', floor: 1, multiplier: 1, factorPct: 100, isHost: true },
             { name: 'Deft', group: 'A', floor: 2, multiplier: 1, factorPct: 100 },
             { name: '任朝暮OwO', group: 'B', floor: 3, multiplier: 2, factorPct: 100 },
             { name: '41200002', group: 'C', floor: 4, multiplier: 1, factorPct: 100 },

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { ExternalLink, ShieldCheck, X } from 'lucide-react';
 
 export const DISCLAIMER_VERSION = '2026-04-v1';
@@ -19,6 +19,18 @@ export const DisclaimerModal: React.FC<DisclaimerModalProps> = ({
   onAccept,
   onClose,
 }) => {
+  useEffect(() => {
+    if (!open || !canDismiss || !onClose) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, canDismiss, onClose]);
+
   if (!open) return null;
 
   return (
@@ -33,7 +45,7 @@ export const DisclaimerModal: React.FC<DisclaimerModalProps> = ({
         }
       }}
     >
-      <div className="w-full max-w-xl rounded-2xl surface-hero border border-[#d8b56c]/35 p-5 sm:p-6 space-y-4 shadow-2xl text-xs">
+      <div className="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl surface-hero border border-[#d8b56c]/35 p-5 sm:p-6 space-y-4 shadow-2xl text-xs">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <ShieldCheck className="w-5 h-5 text-[#e8cb8a] shrink-0" aria-hidden="true" />

@@ -14,7 +14,7 @@ func TestLiveRoundUnlocks212ShuffleLockAndClearsStaleFloorsForNextChampSelect(t 
 	lobby := &lcu.LobbySnapshot{
 		QueueID: 2400,
 		Members: []lcu.LobbyMember{
-			{PUUID: "u1", DisplayName: "无关风月", IsLeader: true},
+			{PUUID: "u1", DisplayName: "炫神", IsLeader: true},
 			{PUUID: "u2", DisplayName: "Deft"},
 			{PUUID: "u3", DisplayName: "任朝暮OwO"},
 			{PUUID: "u4", DisplayName: "41200002"},
@@ -43,7 +43,7 @@ func TestLiveRoundUnlocks212ShuffleLockAndClearsStaleFloorsForNextChampSelect(t 
 		GameDurationSec: 180,
 		MatchOutcome:    "remake",
 		Players: []cloud.MatchIngestPlayer{
-			{PUUID: "u1", SummonerName: "无关风月", Damage: 1200},
+			{PUUID: "u1", SummonerName: "炫神", Damage: 1200},
 			{PUUID: "u2", SummonerName: "Deft", Damage: 1100},
 			{PUUID: "u3", SummonerName: "任朝暮OwO", Damage: 1000},
 			{PUUID: "u4", SummonerName: "41200002", Damage: 900},
@@ -111,7 +111,7 @@ func TestLiveRoundUnlocks212ShuffleLockAndClearsStaleFloorsForNextChampSelect(t 
 	changed := eng.ApplyChampSelectFloors([]FloorSeat{
 		{Floor: 1, PUUID: "u4", Name: "41200002"},
 		{Floor: 2, PUUID: "u2", Name: "Deft"},
-		{Floor: 3, PUUID: "u1", Name: "无关风月"},
+		{Floor: 3, PUUID: "u1", Name: "炫神"},
 		{Floor: 4, PUUID: "u5", Name: "听细雨点点"},
 		{Floor: 5, PUUID: "u3", Name: "任朝暮OwO"},
 	})
@@ -188,11 +188,11 @@ func TestBootstrapEmptyRosterFromChampSelectFloors(t *testing.T) {
 		t.Fatal(err)
 	}
 	changed := eng.ApplyChampSelectFloorsWithBootstrap([]FloorSeat{
-		{Floor: 4, PUUID: "u4", Name: "无关风月", TagLine: "86762"},
-		{Floor: 2, PUUID: "u2", Name: "夏小蝶", TagLine: "38147"},
-		{Floor: 1, PUUID: "u1", Name: "折木夏凪", TagLine: "16538"},
-		{Floor: 5, PUUID: "u5", Name: "落水", TagLine: "54476"},
-		{Floor: 3, PUUID: "u3", Name: "ElectronicsS", TagLine: "58516"},
+		{Floor: 4, PUUID: "u4", Name: "炫神", TagLine: "1004"},
+		{Floor: 2, PUUID: "u2", Name: "冰块哥", TagLine: "1002"},
+		{Floor: 1, PUUID: "u1", Name: "迷离之道", TagLine: "1001"},
+		{Floor: 5, PUUID: "u5", Name: "酱油瓶", TagLine: "1005"},
+		{Floor: 3, PUUID: "u3", Name: "石页", TagLine: "1003"},
 	}, true)
 	if !changed {
 		t.Fatal("expected ApplyChampSelectFloorsWithBootstrap to populate empty Tab 0 roster")
@@ -202,7 +202,7 @@ func TestBootstrapEmptyRosterFromChampSelectFloors(t *testing.T) {
 		t.Fatalf("expected 5 floor-ordered LCU players, got src=%s len=%d floorOrdered=%v", snap.RosterSource, len(snap.Players), snap.FloorOrdered)
 	}
 	if len(snap.Groups) != 3 || snap.Groups[1].PlayerIDs[0] != "u3" || snap.Groups[1].Multiplier != 2 {
-		t.Fatalf("expected 3F ElectronicsS (u3) on doubled B group, got %+v", snap.Groups)
+		t.Fatalf("expected 3F 石页 (u3) on doubled B group, got %+v", snap.Groups)
 	}
 }
 
@@ -260,23 +260,23 @@ func TestChampSelectDodgeClearsFloorsAndSwapFollowedBySameFloorsRealigns(t *test
 
 func TestManualRosterReceivesChampSelectFloorsAndDecoupledLiveRoundUnlocks(t *testing.T) {
 	eng := NewEngine(filepath.Join(t.TempDir(), "v252_manual_decoupled.json"))
-	if err := eng.SetManualRoster([]string{"折木夏凪", "夏小蝶", "ElectronicsS", "无关风月", "落水"}, 3); err != nil {
+	if err := eng.SetManualRoster([]string{"迷离之道", "冰块哥", "石页", "炫神", "酱油瓶"}, 3); err != nil {
 		t.Fatal(err)
 	}
 	_ = eng.SetMode(Mode221)
 	ok := eng.ApplyChampSelectFloors([]FloorSeat{
-		{Floor: 1, PUUID: "p1", Name: "落水"},
-		{Floor: 2, PUUID: "p2", Name: "无关风月"},
-		{Floor: 3, PUUID: "p3", Name: "折木夏凪"},
-		{Floor: 4, PUUID: "p4", Name: "夏小蝶"},
-		{Floor: 5, PUUID: "p5", Name: "ElectronicsS"},
+		{Floor: 1, PUUID: "p1", Name: "酱油瓶"},
+		{Floor: 2, PUUID: "p2", Name: "炫神"},
+		{Floor: 3, PUUID: "p3", Name: "迷离之道"},
+		{Floor: 4, PUUID: "p4", Name: "冰块哥"},
+		{Floor: 5, PUUID: "p5", Name: "石页"},
 	})
 	if !ok {
 		t.Fatal("expected manual roster with matching names to receive ChampSelect floors")
 	}
 	snap := eng.Snapshot()
-	if !snap.FloorOrdered || snap.Groups[1].PlayerIDs[0] != "manual_1_折木夏凪" {
-		t.Fatalf("expected 折木夏凪 on 3F B group for manual roster, got %+v", snap.Groups)
+	if !snap.FloorOrdered || snap.Groups[1].PlayerIDs[0] != "manual_1_迷离之道" {
+		t.Fatalf("expected 迷离之道 on 3F B group for manual roster, got %+v", snap.Groups)
 	}
 
 	// Shuffle to lock groups, then settle a live round via decoupled path (KeepLiveRoster=true, Historical=false):
@@ -291,11 +291,11 @@ func TestManualRosterReceivesChampSelectFloorsAndDecoupledLiveRoundUnlocks(t *te
 		GameDurationSec: 1100,
 		MatchOutcome:    "win",
 		Players: []cloud.MatchIngestPlayer{
-			{PUUID: "p1", SummonerName: "落水", Floor: 1, Damage: 25000},
-			{PUUID: "p2", SummonerName: "无关风月", Floor: 2, Damage: 35000},
-			{PUUID: "p3", SummonerName: "折木夏凪", Floor: 3, Damage: 40000},
-			{PUUID: "p4", SummonerName: "夏小蝶", Floor: 4, Damage: 22000},
-			{PUUID: "p5", SummonerName: "ElectronicsS", Floor: 5, Damage: 30000},
+			{PUUID: "p1", SummonerName: "酱油瓶", Floor: 1, Damage: 25000},
+			{PUUID: "p2", SummonerName: "炫神", Floor: 2, Damage: 35000},
+			{PUUID: "p3", SummonerName: "迷离之道", Floor: 3, Damage: 40000},
+			{PUUID: "p4", SummonerName: "冰块哥", Floor: 4, Damage: 22000},
+			{PUUID: "p5", SummonerName: "石页", Floor: 5, Damage: 30000},
 		},
 	}, IngestOptions{KeepLiveRoster: true})
 	if err != nil {

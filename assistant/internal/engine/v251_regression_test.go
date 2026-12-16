@@ -40,7 +40,7 @@ func newMockLCUClient(t *testing.T, handler http.HandlerFunc) (*lcu.Client, lcu.
 
 func TestMidChampSelectLaunchRecoversLobbyAndAutoSeats212(t *testing.T) {
 	lobbyMembers := []map[string]any{
-		{"puuid": "p1", "summonerId": 101, "gameName": "无关风月", "tagLine": "86762", "isLeader": true},
+		{"puuid": "p1", "summonerId": 101, "gameName": "炫神", "tagLine": "1004", "isLeader": true},
 		{"puuid": "p2", "summonerId": 102, "gameName": "Deft", "tagLine": "55761"},
 		{"puuid": "p3", "summonerId": 103, "gameName": "任朝暮OwO", "tagLine": "33998"},
 		{"puuid": "p4", "summonerId": 104, "gameName": "41200002", "tagLine": "73810"},
@@ -51,7 +51,7 @@ func TestMidChampSelectLaunchRecoversLobbyAndAutoSeats212(t *testing.T) {
 		switch r.URL.Path {
 		case "/lol-summoner/v1/current-summoner":
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"puuid": "p1", "summonerId": 101, "gameName": "无关风月", "tagLine": "86762",
+				"puuid": "p1", "summonerId": 101, "gameName": "炫神", "tagLine": "1004",
 			})
 		case "/lol-gameflow/v1/gameflow-phase":
 			_ = json.NewEncoder(w).Encode("ChampSelect")
@@ -71,7 +71,7 @@ func TestMidChampSelectLaunchRecoversLobbyAndAutoSeats212(t *testing.T) {
 					map[string]any{"cellId": 4, "puuid": "p3", "summonerId": 103, "gameName": "任朝暮OwO", "championId": 99},
 					map[string]any{"cellId": 2, "puuid": "p5", "summonerId": 105, "gameName": "听细雨点点", "championId": 145},
 					map[string]any{"cellId": 0, "puuid": "p4", "summonerId": 104, "gameName": "41200002", "championId": 126},
-					map[string]any{"cellId": 3, "puuid": "p1", "summonerId": 101, "gameName": "无关风月", "championId": 103},
+					map[string]any{"cellId": 3, "puuid": "p1", "summonerId": 101, "gameName": "炫神", "championId": 103},
 					map[string]any{"cellId": 1, "puuid": "p2", "summonerId": 102, "gameName": "Deft", "championId": 222},
 				},
 			})
@@ -137,7 +137,7 @@ func TestMidChampSelectLaunchRecoversLobbyAndAutoSeats212(t *testing.T) {
 
 func TestMidInProgressLaunchRecoversSessionTeamFloorsAnd212(t *testing.T) {
 	lobbyMembers := []map[string]any{
-		{"puuid": "p1", "summonerId": 101, "gameName": "无关风月", "tagLine": "86762", "isLeader": true},
+		{"puuid": "p1", "summonerId": 101, "gameName": "炫神", "tagLine": "1004", "isLeader": true},
 		{"puuid": "p2", "summonerId": 102, "gameName": "Deft", "tagLine": "55761"},
 		{"puuid": "p3", "summonerId": 103, "gameName": "任朝暮OwO", "tagLine": "33998"},
 		{"puuid": "p4", "summonerId": 104, "gameName": "41200002", "tagLine": "73810"},
@@ -148,7 +148,7 @@ func TestMidInProgressLaunchRecoversSessionTeamFloorsAnd212(t *testing.T) {
 		switch r.URL.Path {
 		case "/lol-summoner/v1/current-summoner":
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"puuid": "p1", "summonerId": 101, "gameName": "无关风月", "tagLine": "86762",
+				"puuid": "p1", "summonerId": 101, "gameName": "炫神", "tagLine": "1004",
 			})
 		case "/lol-gameflow/v1/gameflow-phase":
 			_ = json.NewEncoder(w).Encode("InProgress")
@@ -160,7 +160,7 @@ func TestMidInProgressLaunchRecoversSessionTeamFloorsAnd212(t *testing.T) {
 					"queue":  map[string]any{"id": 2400, "gameMode": "KIWI", "mapId": 12},
 					"teamOne": []any{
 						map[string]any{"puuid": "p3", "summonerId": 103, "riotIdGameName": "任朝暮OwO"},
-						map[string]any{"puuid": "p1", "summonerId": 101, "riotIdGameName": "无关风月"},
+						map[string]any{"puuid": "p1", "summonerId": 101, "riotIdGameName": "炫神"},
 						map[string]any{"puuid": "p2", "summonerId": 102, "riotIdGameName": "Deft"},
 						map[string]any{"puuid": "p5", "summonerId": 105, "riotIdGameName": "听细雨点点"},
 						map[string]any{"puuid": "p4", "summonerId": 104, "riotIdGameName": "41200002"},
@@ -280,7 +280,7 @@ func TestLobbyCountDetection1Through5AndAutoMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	allMembers := []lcu.LobbyMember{
-		{PUUID: "u1", DisplayName: "无关风月", IsLeader: true},
+		{PUUID: "u1", DisplayName: "炫神", IsLeader: true},
 		{PUUID: "u2", DisplayName: "Deft"},
 		{PUUID: "u3", DisplayName: "任朝暮OwO"},
 		{PUUID: "u4", DisplayName: "41200002"},
@@ -317,7 +317,7 @@ func TestMidChampSelect404LobbyBootstrapsRosterAndFloors(t *testing.T) {
 		switch r.URL.Path {
 		case "/lol-summoner/v1/current-summoner":
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"puuid": "p4", "summonerId": 104, "gameName": "无关风月", "tagLine": "86762",
+				"puuid": "p4", "summonerId": 104, "gameName": "炫神", "tagLine": "1004",
 			})
 		case "/lol-gameflow/v1/gameflow-phase":
 			_ = json.NewEncoder(w).Encode("ChampSelect")
@@ -333,11 +333,11 @@ func TestMidChampSelect404LobbyBootstrapsRosterAndFloors(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"gameId": 70011,
 				"myTeam": []any{
-					map[string]any{"cellId": 0, "puuid": "p1", "summonerId": 101, "gameName": "折木夏凪", "tagLine": "16538", "championId": 777},
-					map[string]any{"cellId": 1, "puuid": "p2", "summonerId": 102, "gameName": "夏小蝶", "tagLine": "38147", "championId": 145},
-					map[string]any{"cellId": 2, "puuid": "p3", "summonerId": 103, "gameName": "ElectronicsS", "tagLine": "58516", "championId": 134},
-					map[string]any{"cellId": 3, "puuid": "p4", "summonerId": 104, "gameName": "无关风月", "tagLine": "86762", "championId": 895},
-					map[string]any{"cellId": 4, "puuid": "p5", "summonerId": 105, "gameName": "落水", "tagLine": "54476", "championId": 22},
+					map[string]any{"cellId": 0, "puuid": "p1", "summonerId": 101, "gameName": "迷离之道", "tagLine": "1001", "championId": 777},
+					map[string]any{"cellId": 1, "puuid": "p2", "summonerId": 102, "gameName": "冰块哥", "tagLine": "1002", "championId": 145},
+					map[string]any{"cellId": 2, "puuid": "p3", "summonerId": 103, "gameName": "石页", "tagLine": "1003", "championId": 134},
+					map[string]any{"cellId": 3, "puuid": "p4", "summonerId": 104, "gameName": "炫神", "tagLine": "1004", "championId": 895},
+					map[string]any{"cellId": 4, "puuid": "p5", "summonerId": 105, "gameName": "酱油瓶", "tagLine": "1005", "championId": 22},
 				},
 			})
 		case "/lol-lobby/v2/lobby":
@@ -377,7 +377,7 @@ func TestMidChampSelect404LobbyBootstrapsRosterAndFloors(t *testing.T) {
 		t.Fatalf("expected 5 bootstrapped floor-ordered players even when /lol-lobby/v2/lobby returns 404, got players=%d floorOrdered=%v groups=%+v", len(ds.Players), ds.FloorOrdered, ds.Groups)
 	}
 	if ds.Groups[1].PlayerIDs[0] != "p3" {
-		t.Fatalf("expected ElectronicsS (p3) on 3F B group, got %+v", ds.Groups)
+		t.Fatalf("expected 石页 (p3) on 3F B group, got %+v", ds.Groups)
 	}
 	// Also verify ChampSelect liveTelemetry MapName is NOT duplicated with the badge text
 	if snap.LiveTelemetry == nil || snap.LiveTelemetry.MapName == "选人阶段 · 1F-5F 楼层已锁定" {
@@ -406,11 +406,11 @@ func TestCaptureActiveGameIDRecoversFallbackFloorsAfterChampSelectGameIDQuery(t 
 					"gameId": 70012,
 					"queue":  map[string]any{"id": 2400, "gameMode": "KIWI", "mapId": 12},
 					"teamOne": []any{
-						map[string]any{"puuid": "p1", "summonerId": 101, "riotIdGameName": "折木夏凪"},
-						map[string]any{"puuid": "p2", "summonerId": 102, "riotIdGameName": "夏小蝶"},
-						map[string]any{"puuid": "p3", "summonerId": 103, "riotIdGameName": "ElectronicsS"},
-						map[string]any{"puuid": "p4", "summonerId": 104, "riotIdGameName": "无关风月"},
-						map[string]any{"puuid": "p5", "summonerId": 105, "riotIdGameName": "落水"},
+						map[string]any{"puuid": "p1", "summonerId": 101, "riotIdGameName": "迷离之道"},
+						map[string]any{"puuid": "p2", "summonerId": 102, "riotIdGameName": "冰块哥"},
+						map[string]any{"puuid": "p3", "summonerId": 103, "riotIdGameName": "石页"},
+						map[string]any{"puuid": "p4", "summonerId": 104, "riotIdGameName": "炫神"},
+						map[string]any{"puuid": "p5", "summonerId": 105, "riotIdGameName": "酱油瓶"},
 					},
 				},
 			})
@@ -428,11 +428,11 @@ func TestCaptureActiveGameIDRecoversFallbackFloorsAfterChampSelectGameIDQuery(t 
 	eng.Damage().SyncLobbyMembers(&lcu.LobbySnapshot{
 		QueueID: 2400,
 		Members: []lcu.LobbyMember{
-			{PUUID: "p4", DisplayName: "无关风月", IsLeader: true},
-			{PUUID: "p1", DisplayName: "折木夏凪"},
-			{PUUID: "p2", DisplayName: "夏小蝶"},
-			{PUUID: "p3", DisplayName: "ElectronicsS"},
-			{PUUID: "p5", DisplayName: "落水"},
+			{PUUID: "p4", DisplayName: "炫神", IsLeader: true},
+			{PUUID: "p1", DisplayName: "迷离之道"},
+			{PUUID: "p2", DisplayName: "冰块哥"},
+			{PUUID: "p3", DisplayName: "石页"},
+			{PUUID: "p5", DisplayName: "酱油瓶"},
 		},
 	})
 	_ = eng.Damage().SetMode(damage.Mode221)
@@ -451,7 +451,7 @@ func TestCaptureActiveGameIDRecoversFallbackFloorsAfterChampSelectGameIDQuery(t 
 	eng.onPhaseTransition(ctx, client, "InProgress", &lastPhase)
 	ds := eng.Damage().Snapshot()
 	if !ds.FloorOrdered || ds.Groups[1].PlayerIDs[0] != "p3" {
-		t.Fatalf("expected InProgress fallback floors to seat ElectronicsS (p3) on 3F B group even after earlier ChampSelect gameId query, got floorOrdered=%v groups=%+v", ds.FloorOrdered, ds.Groups)
+		t.Fatalf("expected InProgress fallback floors to seat 石页 (p3) on 3F B group even after earlier ChampSelect gameId query, got floorOrdered=%v groups=%+v", ds.FloorOrdered, ds.Groups)
 	}
 
 	// Returning to Lobby (e.g. after dodge/exit) clears stale champ-select floors on live roster
@@ -465,7 +465,7 @@ func TestAcceptLastSoloSkipAllowsOneClickLedgerRecovery(t *testing.T) {
 	eng := New(Options{ConfigDir: t.TempDir(), DisableAutoUpdate: true})
 	eng.mu.Lock()
 	eng.localPUUID = "me-puuid"
-	eng.localGameName = "无关风月"
+	eng.localGameName = "炫神"
 	eng.mu.Unlock()
 
 	// Non-friend 5-stack with no L1/L2/L3/L4 proof gets intercepted by solo guard
@@ -479,7 +479,7 @@ func TestAcceptLastSoloSkipAllowsOneClickLedgerRecovery(t *testing.T) {
 			{PUUID: "p1", SummonerName: "队友A", Floor: 1, Damage: 30000},
 			{PUUID: "p2", SummonerName: "队友B", Floor: 2, Damage: 28000},
 			{PUUID: "p3", SummonerName: "队友C", Floor: 3, Damage: 41000},
-			{PUUID: "me-puuid", SummonerName: "无关风月", Floor: 4, Damage: 35000},
+			{PUUID: "me-puuid", SummonerName: "炫神", Floor: 4, Damage: 35000},
 			{PUUID: "p5", SummonerName: "队友E", Floor: 5, Damage: 21000},
 		},
 	}

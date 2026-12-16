@@ -176,14 +176,14 @@ func TestV241_A1_ImportTablePreservesRecentGameOrderWindow(t *testing.T) {
 	}
 }
 
-// A2 [P0]: L4 remake lockstep exemption (无关风月 12-05 5-man remake+real -> Confirmed) vs
+// A2 [P0]: L4 remake lockstep exemption (炫神 12-05 5-man remake+real -> Confirmed) vs
 // high-ELO 7/10 requeue collision (997 12-14 -> Solo/Aborted, never fake 5-man crew).
 func TestV241_A2_RemakeLockstepExemptionVsPoolCollision(t *testing.T) {
 	nowMs := time.Now().UnixMilli()
 	eng := New(Options{ConfigDir: t.TempDir()})
 	eng.mu.Lock()
 	eng.localPUUID = "puuid-me"
-	eng.localGameName = "无关风月"
+	eng.localGameName = "炫神"
 	eng.mu.Unlock()
 
 	allies := []lcu.CoplayMember{
@@ -215,14 +215,14 @@ func TestV241_A2_RemakeLockstepExemptionVsPoolCollision(t *testing.T) {
 	}
 
 	evalPlayers := []cloud.MatchIngestPlayer{
-		{PUUID: "puuid-me", SummonerName: "无关风月"},
+		{PUUID: "puuid-me", SummonerName: "炫神"},
 		{PUUID: "p-a1", SummonerName: "车友1"},
 		{PUUID: "p-a2", SummonerName: "车友2"},
 		{PUUID: "p-a3", SummonerName: "车友3"},
 		{PUUID: "p-a4", SummonerName: "车友4"},
 	}
 
-	// Case 1: 无关风月 12-05 — 4/4 ally lockstep, 0 enemy overlap, 5m gap -> EXEMPT & CONFIRMED!
+	// Case 1: 炫神 12-05 — 4/4 ally lockstep, 0 enemy overlap, 5m gap -> EXEMPT & CONFIRMED!
 	eng.crew.mu.Lock()
 	eng.crew.initLocked()
 	eng.crew.friendsFetchedAt = time.Now()
@@ -242,10 +242,10 @@ func TestV241_A2_RemakeLockstepExemptionVsPoolCollision(t *testing.T) {
 	evReal := eng.evaluateMatchCrewWithRemake(context.Background(), nil, "G_REAL", nowMs, false, false, evalPlayers, false)
 	evRemake := eng.evaluateMatchCrewWithRemake(context.Background(), nil, "G_REMAKE", nowMs-8*60*1000, false, true, evalPlayers, false)
 	if evReal.Kind != CrewVerdictConfirmed || evReal.CrewSize != 5 {
-		t.Fatalf("无关风月 12-05 real game after 4/4 lockstep 0-enemy-overlap remake should be 5-man Confirmed, got %+v", evReal)
+		t.Fatalf("炫神 12-05 real game after 4/4 lockstep 0-enemy-overlap remake should be 5-man Confirmed, got %+v", evReal)
 	}
 	if evRemake.Kind != CrewVerdictConfirmed || evRemake.CrewSize != 5 {
-		t.Fatalf("无关风月 12-05 4/4 lockstep 0-enemy-overlap remake should be 5-man Confirmed, got %+v", evRemake)
+		t.Fatalf("炫神 12-05 4/4 lockstep 0-enemy-overlap remake should be 5-man Confirmed, got %+v", evRemake)
 	}
 
 	// Case 2: 997 12-14 — remake instant requeue with 3 overlapping enemies (7/10 pool collision) -> NOT exempt, stays Solo!

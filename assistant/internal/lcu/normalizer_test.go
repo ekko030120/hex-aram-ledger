@@ -396,7 +396,7 @@ func TestExtractSessionTeamFloorsFallback(t *testing.T) {
 				map[string]any{"puuid": "e2", "summonerId": 2, "riotIdGameName": "敌二"},
 			},
 			"teamTwo": []any{
-				map[string]any{"puuid": "p-a", "summonerId": 11, "riotIdGameName": "无关风月", "riotIdTagLine": "86762"},
+				map[string]any{"puuid": "p-a", "summonerId": 11, "riotIdGameName": "炫神", "riotIdTagLine": "1004"},
 				map[string]any{"puuid": "p-b", "summonerId": 12, "riotIdGameName": "Deft", "riotIdTagLine": "55761"},
 				map[string]any{"puuid": "p-c", "summonerId": 13, "riotIdGameName": "任朝暮OwO", "riotIdTagLine": "33998"},
 				map[string]any{"puuid": "p-d", "summonerId": 14, "riotIdGameName": "41200002", "riotIdTagLine": "73810"},

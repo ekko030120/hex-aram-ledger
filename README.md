@@ -3,13 +3,13 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-d97757.svg)](LICENSE)
 [![Release](https://img.shields.io/badge/Release-v2.5.3-5bb98c.svg)](https://github.com/ekko030120/hex-aram-ledger/releases/tag/v2.5.3)
 [![Live Web](https://img.shields.io/badge/在线牧场算分-hd.thewzy.com-d8b56c.svg)](https://hd.thewzy.com)
-[![Windows](https://img.shields.io/badge/Windows_10/11_64位-9.24_MB_免安装-3b82f6.svg)](https://hd.thewzy.com/downloads/HexAramAssistant.exe)
+[![Windows](https://img.shields.io/badge/Windows_10/11_64位-9.25_MB_免安装-3b82f6.svg)](https://hd.thewzy.com/downloads/HexAramAssistant.exe)
 [![Bilibili](https://img.shields.io/badge/B站实机演示-BV1QzUFzxEwN-fb7299.svg)](https://www.bilibili.com/video/BV1QzUFzxEwN)
 
 专为《英雄联盟》**极地大乱斗 / 海克斯大乱斗（ARAM）**熟人开黑打造的开源免费一体化统计与趣味计分工具：
 
 - **网页端「海克斯牧场算分」**（[https://hd.thewzy.com](https://hd.thewzy.com) · 适配手机 / 平板 / 电脑浏览器）：完整支持 **鸡 / 羊 / 牛 / 馒头** 纯虚拟牧场计数单位、**5 位数伤害凑十 & `21111` 五小四同**、**伤害末三位比拼**、**跨局把挂大比分**、**中途下桌提前清分**、**Bitmask DP 全局最少步数清分**、**公网多桌扫码实时联机**、**首次使用免责声明确认**与**网页/桌面新版本自动提醒**。
-- **Windows 端「三标签自动抓伤害助手」**（`HexAramAssistant.exe` · `v2.5.3` · 仅 `9.24 MB` 纯 Go 零依赖单文件免安装）：**`对局 / 结算 / 总榜`** 一目了然，支持**桌面端 Exact Bitmask DP 全局最少步数清分（与网页端 100% 算法同口径）**、**「分 / 鸡 / 羊 / 牛」快捷单位一键切换**、**进对局全场景自动识别 1F-5F 楼层与 212 分组（含选人中/局中无大厅 404 自举建桌、跨局自动释放抽签锁、非好友开黑一键补记与桌面/网页同口径 212 牧场模板）**、**按 PUUID 多账号强隔离与只读「离线清分」视图（老数据无损迁移）**、**好友备注跨小号本机共享**、**结算页极简切局（支持 `←`/`→` 翻局）**、**历史导入默认仅进本地算分板不刷屏云端房**、**实时大厅与历史复盘彻底解耦**、**四级智能车友识别与单排防污染门禁**、**近 40 局近期战绩智能分桌（一键导入整桌）与同日换桌防混算**、**自定义主播/好友昵称**、**`212` 按选人楼层分组（3楼单人双倍，人不够自动各自为战）**、**`2+2` 场外独立把挂（几比几透明计算）**、严格 **`>2/3` 系数投票**、**同刻度双层伤害占比条**、**暗/浅双主题**、**游戏内原生独立置顶 HUD**、**WeGame 免管理员自动抓伤害**、**首次使用免责声明确认弹窗**、**零占位按需通知**与**内置自动检查更新 & 一键热替换重启**，也可一键推送至云端牧场算分台。
+- **Windows 端「三标签自动抓伤害助手」**（`HexAramAssistant.exe` · `v2.5.3` · 仅 `9.25 MB` 纯 Go 零依赖单文件免安装）：**`对局 / 结算 / 总榜`** 一目了然，支持**桌面端 Exact Bitmask DP 全局最少步数清分（与网页端 100% 算法同口径）**、**「分 / 鸡 / 羊 / 牛」快捷单位一键切换**、**进对局全场景自动识别 1F-5F 楼层与 212 分组（含选人中/局中无大厅 404 自举建桌、跨局自动释放抽签锁、非好友开黑一键补记与桌面/网页同口径 212 牧场模板）**、**按 PUUID 多账号强隔离与只读「离线清分」视图（老数据无损迁移）**、**好友备注跨小号本机共享**、**结算页极简切局（支持 `←`/`→` 翻局）**、**历史导入默认仅进本地算分板不刷屏云端房**、**实时大厅与历史复盘彻底解耦**、**四级智能车友识别与单排防污染门禁**、**近 40 局近期战绩智能分桌（一键导入整桌）与同日换桌防混算**、**自定义主播/好友昵称**、**`212` 按选人楼层分组（3楼单人双倍，人不够自动各自为战）**、**`2+2` 场外独立把挂（几比几透明计算）**、严格 **`>2/3` 系数投票**、**同刻度双层伤害占比条**、**暗/浅双主题**、**游戏内原生独立置顶 HUD**、**WeGame 免管理员自动抓伤害**、**首次使用免责声明确认弹窗**、**零占位按需通知**与**内置自动检查更新 & 一键热替换重启**，也可一键推送至云端牧场算分台。
 
 > **开源与安全边界**：本项目基于 MIT 协议免费开源，仅用于《英雄联盟》大乱斗对局伤害统计与好友间纯虚拟趣味计分。Windows 桌面端严格仅通过本机 `127.0.0.1` 只读接口（客户端本地 LCU + 官方 `127.0.0.1:2999`）获取当前登录账号大厅与大乱斗公开数据，**零侵入、不改动客户端文件、不查陌生人战绩**；对局数据默认纯本地保存（启动时默认仅执行轻量版本检查，可在设置中关闭或以 `--no-auto-update` 禁用；云端看板同步为可选项）。使用前请阅读下方[免责与合规声明](#免责与合规声明--disclaimer)。
 
@@ -28,12 +28,12 @@
 | 入口 / 下载线路 | 地址 | 说明 |
 | :--- | :--- | :--- |
 | **在线牧场算分（公网多桌联机）** | [https://hd.thewzy.com](https://hd.thewzy.com) | 电脑 / 手机浏览器打开即用，扫码建桌实时 SSE 同步 |
-| **Windows 助手官网直连（推荐 · v2.5.3）** | [HexAramAssistant.exe](https://hd.thewzy.com/downloads/HexAramAssistant.exe) | 华为云高速直连（最新构建 v2.5.3 · 桌面端 Exact Bitmask DP 全局最少步数清分 + 分/鸡/羊/牛一键切换 + 全链路合规净化与免责声明）· **`9.24 MB`**（`9,691,136` bytes）· 免安装双击即用 · [SHA-256 校验](https://hd.thewzy.com/downloads/HexAramAssistant.exe.sha256) |
+| **Windows 助手官网直连（推荐 · v2.5.3）** | [HexAramAssistant.exe](https://hd.thewzy.com/downloads/HexAramAssistant.exe) | 华为云高速直连（最新构建 v2.5.3 · 桌面端 Exact Bitmask DP 全局最少步数清分 + 分/鸡/羊/牛一键切换 + 全链路合规净化与免责声明）· **`9.25 MB`**（`9,694,208` bytes）· 免安装双击即用 · [SHA-256 校验](https://hd.thewzy.com/downloads/HexAramAssistant.exe.sha256) |
 | **GitHub 加速镜像 1（gh-proxy）** | [gh-proxy.com/…/latest/HexAramAssistant.exe](https://gh-proxy.com/https://github.com/ekko030120/hex-aram-ledger/releases/latest/download/HexAramAssistant.exe) | 国内高速加速下载通道（自动指向最新 Release） |
 | **GitHub 加速镜像 2（ghfast）** | [ghfast.top/…/latest/HexAramAssistant.exe](https://ghfast.top/https://github.com/ekko030120/hex-aram-ledger/releases/latest/download/HexAramAssistant.exe) | 备用国内加速通道 |
 | **GitHub 官方 Release** | [GitHub Releases 最新版页面](https://github.com/ekko030120/hex-aram-ledger/releases/latest) | 原始归档与版本更新日志 |
 
-- **官网直连最新构建（v2.5.3）SHA-256**：`50cc0ba11401e6f14c5f4c7a03f418ece92a7c209ff8ce6be66fc8323d9a2867`
+- **官网直连最新构建（v2.5.3）SHA-256**：`cc4d4e04ec3c2a961245a99c67da69c0cbe947013838033b50d48c303acc73bc`
 - **PowerShell 校验命令**：`Get-FileHash .\HexAramAssistant.exe -Algorithm SHA256`
 - **旧版升级提示**：已安装 `v2.2.0` ~ `v2.5.2` 的用户启动即可在桌面助手弹窗一键热更新至 `v2.5.3`（存量数据与历史存档自动按参战 PUUID 无损保留）；早期下载过 `v2.0.0` / `v2.1.x` 的用户请从上方「官网直连」重新下载覆盖运行一次（原有配置与战绩保存在系统数据目录中，不会丢失），升级后永久享有自动检查与一键热更新。
 
