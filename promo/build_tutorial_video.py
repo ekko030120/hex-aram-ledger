@@ -322,14 +322,53 @@ def draw_spotlight_box(
 
 def paste_scaled_centered(
     canvas: Image.Image, img: Image.Image, cx: int, cy: int, scale: float = 1.0,
+    shadow_pad: int = 34,
 ) -> tuple[int, int, int, int]:
+    """Paste a framed window centered at (cx, cy) and return the EXACT inner screenshot rect (excluding shadow_pad)."""
     if abs(scale - 1.0) > 0.002:
         cur = img.resize((max(2, int(round(img.width * scale))), max(2, int(round(img.height * scale)))), Image.Resampling.BILINEAR)
     else:
         cur = img
     x0, y0 = cx - cur.width // 2, cy - cur.height // 2
     blit(canvas, cur, x0, y0)
-    return (x0, y0, x0 + cur.width, y0 + cur.height)
+    pad = int(round(shadow_pad * scale))
+    return (x0 + pad, y0 + pad, x0 + cur.width - pad, y0 + cur.height - pad)
+
+
+def spot_from_norm(img_box: tuple[int, int, int, int], nr: list[float] | tuple[float, float, float, float]) -> tuple[int, int, int, int]:
+    """Convert normalized [x0, y0, x1, y1] viewport coords into exact pixel coords inside img_box."""
+    ix0, iy0, ix1, iy1 = img_box
+    iw = ix1 - ix0
+    ih = iy1 - iy0
+    return (
+        int(round(ix0 + nr[0] * iw)),
+        int(round(iy0 + nr[1] * ih)),
+        int(round(ix0 + nr[2] * iw)),
+        int(round(iy0 + nr[3] * ih)),
+    )
+
+
+def active_caption(sc: dict, t: float) -> tuple[str, float]:
+    """Return (caption_text, alpha) synchronized to the exact spoken segment at timestamp t."""
+    segs = sc.get("segments")
+    if not segs:
+        sub_alpha = 0.0
+        if sc["vo_start"] - 0.05 <= t <= sc["vo_end"] + 0.22:
+            fi_a = min(1.0, max(0.0, (t - (sc["vo_start"] - 0.05)) / 0.16))
+            fo_a = min(1.0, max(0.0, ((sc["vo_end"] + 0.22) - t) / 0.18))
+            sub_alpha = min(fi_a, fo_a)
+        return sc.get("subtitle", ""), sub_alpha
+
+    for i, seg in enumerate(segs):
+        st = float(seg["start"])
+        en = float(seg["end"])
+        next_st = float(segs[i + 1]["start"]) if i + 1 < len(segs) else en + 0.24
+        vis_end = min(en + 0.20, next_st - 0.02) if i + 1 < len(segs) else en + 0.22
+        if st - 0.04 <= t <= vis_end:
+            fi_a = min(1.0, max(0.0, (t - (st - 0.04)) / 0.10))
+            fo_a = min(1.0, max(0.0, (vis_end - t) / 0.12))
+            return seg["caption"], min(fi_a, fo_a)
+    return "", 0.0
 
 
 def build_cover(studio: Image.Image, emblem: Image.Image, shot_212: Image.Image, shot_lb: Image.Image) -> None:
@@ -454,7 +493,7 @@ def validate_all_onscreen_strings() -> None:
         "09 / 网页联机", "hd.thewzy.com 一键开桌 → 扫码同看 → 零点击同步 1F-5F",
         "步骤 1：打开 hd.thewzy.com 选「212 牧场伤害桌」一键开桌",
         "步骤 2：6 位房号 + 双二维码，手机电脑免安装扫码同看/观战",
-        "步骤 3：房号填入桌面端，5 人真名与 1F-5F 楼层零点击同步上桌",
+        "步骤 3：房号填入桌面端，5 人昵称与 1F-5F 楼层零点击同步上桌",
         "10 / 网页结算", "赛后自动推送核对 · 鸡羊牛牧场清分 · 趣味数值互动玩法",
         "赛后自动弹出核对：1F-5F 伤害与 3F B组×2 一键确认入表",
         "牧场视图 鸡/羊/牛 · Bitmask DP 两步清分 · 支持中途提前清分",
@@ -491,25 +530,36 @@ def main() -> None:
     studio = make_studio_base()
     emblem = Image.open(FAVICON_PATH).convert("RGBA")
 
-    win_disc, _ = make_framed_window(SHOTS_DIR / "00_desktop_disclaimer.png", 1110, border_rgba=(229, 185, 92, 175))
-    win_l1, _ = make_framed_window(SHOTS_DIR / "01_lobby_1p.png", 1110)
-    win_l3, _ = make_framed_window(SHOTS_DIR / "02_lobby_3p.png", 1110)
-    win_l5, _ = make_framed_window(SHOTS_DIR / "03_lobby_5p.png", 1110)
-    win_cs, _ = make_framed_window(SHOTS_DIR / "04_champselect_212.png", 1120, border_rgba=(91, 185, 140, 175))
-    win_hv, _ = make_framed_window(SHOTS_DIR / "04b_hooks_vote.png", 765, border_rgba=(217, 119, 87, 175))
-    win_r1, _ = make_framed_window(SHOTS_DIR / "05_settle_r1.png", 805, border_rgba=(217, 119, 87, 165))
-    win_r2, _ = make_framed_window(SHOTS_DIR / "06_settle_r2.png", 805, border_rgba=(217, 119, 87, 165))
-    win_lb, _ = make_framed_window(SHOTS_DIR / "07_leaderboard_ledger.png", 1005, border_rgba=(229, 185, 92, 168))
-    win_rm, _ = make_framed_window(SHOTS_DIR / "07b_recent_tables_modal.png", 955, border_rgba=(91, 185, 140, 175))
-    win_light, _ = make_framed_window(SHOTS_DIR / "13_light_theme_vote.png", 1020, border_rgba=(201, 100, 66, 160))
+    rects_path = SHOTS_DIR / "spotlight_rects.json"
+    dom_rects: dict[str, list[float]] = (
+        json.loads(rects_path.read_text(encoding="utf-8")) if rects_path.is_file() else {}
+    )
+
+    def get_rect(key: str, fallback: tuple[float, float, float, float]) -> tuple[float, float, float, float]:
+        r = dom_rects.get(key)
+        if r and len(r) == 4:
+            return (float(r[0]), float(r[1]), float(r[2]), float(r[3]))
+        return fallback
+
+    win_disc, _ = make_framed_window(SHOTS_DIR / "00_desktop_disclaimer.png", 1090, border_rgba=(229, 185, 92, 175))
+    win_l1, _ = make_framed_window(SHOTS_DIR / "01_lobby_1p.png", 1090)
+    win_l3, _ = make_framed_window(SHOTS_DIR / "02_lobby_3p.png", 1090)
+    win_l5, _ = make_framed_window(SHOTS_DIR / "03_lobby_5p.png", 1090)
+    win_cs, _ = make_framed_window(SHOTS_DIR / "04_champselect_212.png", 1095, border_rgba=(91, 185, 140, 175))
+    win_hv, _ = make_framed_window(SHOTS_DIR / "04b_hooks_vote.png", 748, border_rgba=(217, 119, 87, 175))
+    win_r1, _ = make_framed_window(SHOTS_DIR / "05_settle_r1.png", 830, border_rgba=(217, 119, 87, 165))
+    win_r2, _ = make_framed_window(SHOTS_DIR / "06_settle_r2.png", 830, border_rgba=(217, 119, 87, 165))
+    win_lb, _ = make_framed_window(SHOTS_DIR / "07_leaderboard_ledger.png", 985, border_rgba=(229, 185, 92, 168))
+    win_rm, _ = make_framed_window(SHOTS_DIR / "07b_recent_tables_modal.png", 965, border_rgba=(91, 185, 140, 175))
+    win_light, _ = make_framed_window(SHOTS_DIR / "13_light_theme_vote.png", 1010, border_rgba=(201, 100, 66, 160))
     win_manage, _ = make_framed_window(SHOTS_DIR / "14_manage_drawer.png", 965, border_rgba=(229, 185, 92, 175))
     win_hud, _ = make_framed_window(SHOTS_DIR / "12_hud_champselect.png", 480, radius=18, border_rgba=(91, 185, 140, 185))
     win_wlobby, _ = make_framed_window(SHOTS_DIR / "08a_web_lobby_templates.png", 1110, border_rgba=(229, 185, 92, 170))
     win_qr, _ = make_framed_window(SHOTS_DIR / "08_web_room_qr.png", 1110, border_rgba=(91, 185, 140, 165))
-    win_wsync, _ = make_framed_window(SHOTS_DIR / "09_web_212_floor_sync.png", 1070, border_rgba=(229, 185, 92, 170))
+    win_wsync, _ = make_framed_window(SHOTS_DIR / "09_web_212_floor_sync.png", 1065, border_rgba=(229, 185, 92, 170))
     win_wimp, _ = make_framed_window(SHOTS_DIR / "10b_web_auto_import_table.png", 1065, border_rgba=(91, 185, 140, 170))
-    win_wranch, _ = make_framed_window(SHOTS_DIR / "11_web_ranch_settlement.png", 1025, border_rgba=(229, 185, 92, 175))
-    win_wtool, _ = make_framed_window(SHOTS_DIR / "15_web_toolkit_sandbox.png", 1025, border_rgba=(217, 119, 87, 175))
+    win_wranch, _ = make_framed_window(SHOTS_DIR / "11_web_ranch_settlement.png", 1020, border_rgba=(229, 185, 92, 175))
+    win_wtool, _ = make_framed_window(SHOTS_DIR / "15_web_toolkit_sandbox.png", 1020, border_rgba=(217, 119, 87, 175))
 
     build_cover(studio, emblem, win_cs, win_lb)
 
@@ -545,7 +595,9 @@ def main() -> None:
     )
     assert ff.stdin is not None
 
-    win_cy = 538
+    win_cy = 556       # Centered windows WITH top step pill (leaves clear gap below pill y=94..136 and above subtitle y=978)
+    win_cy_split = 532 # Split left/right windows WITHOUT top step pill
+    pill_y = 96
 
     try:
         scene_idx = 0
@@ -557,6 +609,7 @@ def main() -> None:
             sid = sc["id"]
             dur = max(0.001, sc["end"] - sc["start"])
             p = max(0.0, min(1.0, (t - sc["start"]) / dur))
+            segs = sc.get("segments", [])
 
             frame = studio_rgb.copy()
             draw_embers(frame, t, particles)
@@ -582,135 +635,137 @@ def main() -> None:
 
             elif sid == "start_lobby":
                 draw_header_ribbon(frame, "01 / 桌面上手", "首次使用声明确认 · 大厅实时人数自动检测", p, C_OK, C_OK_BRIGHT)
-                if p < 0.30:
-                    lp = p / 0.30
-                    ep = ease_out_cubic(min(1.0, lp / 0.25))
-                    box = paste_scaled_centered(frame, win_disc, W // 2, win_cy + int((1 - ep) * 22), scale=0.97 + 0.03 * ep)
-                    draw_pill(frame, W // 2, box[1] - 4, "步骤 1：双击启动 → 确认本地只读与纯虚拟统计使用须知", F_BADGE, bg=(184, 134, 42, int(244 * ep)), fg=(255, 252, 240, int(255 * ep)), pad_x=22, pad_y=7, centered=True)
-                elif p < 0.54:
-                    lp = (p - 0.30) / 0.24
+                t_c1 = segs[1]["start"] if len(segs) >= 4 else sc["start"] + dur * 0.30
+                t_c2 = segs[2]["start"] + (segs[2]["end"] - segs[2]["start"]) * 0.52 if len(segs) >= 4 else sc["start"] + dur * 0.56
+                t_c3 = segs[3]["start"] if len(segs) >= 4 else sc["start"] + dur * 0.76
+                if t < t_c1:
+                    lp = (t - sc["start"]) / max(0.001, t_c1 - sc["start"])
+                    ep = ease_out_cubic(min(1.0, lp / 0.22))
+                    paste_scaled_centered(frame, win_disc, W // 2, win_cy + int((1 - ep) * 18), scale=0.97 + 0.03 * ep)
+                    draw_pill(frame, W // 2, pill_y, "步骤 1：双击启动 → 确认本地只读与纯虚拟统计使用须知", F_BADGE, bg=(184, 134, 42, int(244 * ep)), fg=(255, 252, 240, int(255 * ep)), pad_x=22, pad_y=7, centered=True)
+                elif t < t_c2:
+                    lp = (t - t_c1) / max(0.001, t_c2 - t_c1)
+                    ep = ease_out_cubic(min(1.0, lp / 0.22))
+                    paste_scaled_centered(frame, win_l1, W // 2, win_cy + int((1 - ep) * 14), scale=0.98 + 0.02 * ep)
+                    draw_pill(frame, W // 2, pill_y, "步骤 2 · 当前 1 人：单排防污染门禁自动开启", F_BADGE, bg=(42, 138, 96, int(242 * ep)), fg=(255, 255, 255, int(255 * ep)), pad_x=22, pad_y=7, centered=True)
+                elif t < t_c3:
+                    lp = (t - t_c2) / max(0.001, t_c3 - t_c2)
                     ep = ease_out_cubic(min(1.0, lp / 0.28))
-                    box = paste_scaled_centered(frame, win_l1, W // 2, win_cy + int((1 - ep) * 18), scale=0.98 + 0.02 * ep)
-                    draw_pill(frame, W // 2, box[1] - 4, "步骤 2 · 当前 1 人：单排防污染门禁自动开启", F_BADGE, bg=(42, 138, 96, int(242 * ep)), fg=(255, 255, 255, int(255 * ep)), pad_x=22, pad_y=7, centered=True)
-                elif p < 0.77:
-                    lp = (p - 0.54) / 0.23
-                    ep = ease_out_cubic(min(1.0, lp / 0.28))
-                    box = paste_scaled_centered(frame, win_l3, W // 2, win_cy + int((1 - ep) * 18), scale=0.98 + 0.02 * ep)
-                    draw_pill(frame, W // 2, box[1] - 4, "当前 3 人：自动切换各自为战，零手填名单", F_BADGE, bg=(217, 119, 87, int(242 * ep)), fg=(255, 255, 255, int(255 * ep)), pad_x=22, pad_y=7, centered=True)
+                    paste_scaled_centered(frame, win_l3, W // 2, win_cy + int((1 - ep) * 14), scale=0.98 + 0.02 * ep)
+                    draw_pill(frame, W // 2, pill_y, "当前 3 人：自动切换各自为战，零手填名单", F_BADGE, bg=(217, 119, 87, int(242 * ep)), fg=(255, 255, 255, int(255 * ep)), pad_x=22, pad_y=7, centered=True)
                 else:
-                    lp = (p - 0.77) / 0.23
-                    ep = ease_out_cubic(min(1.0, lp / 0.28))
-                    box = paste_scaled_centered(frame, win_l5, W // 2, win_cy + int((1 - ep) * 18), scale=0.98 + 0.02 * ep)
-                    draw_pill(frame, W // 2, box[1] - 4, "当前 5 人：自动切回 212 分组就绪", F_BADGE, bg=(184, 134, 42, int(244 * ep)), fg=(255, 252, 240, int(255 * ep)), pad_x=22, pad_y=7, centered=True)
+                    lp = (t - t_c3) / max(0.001, sc["end"] - t_c3)
+                    ep = ease_out_cubic(min(1.0, lp / 0.24))
+                    paste_scaled_centered(frame, win_l5, W // 2, win_cy + int((1 - ep) * 14), scale=0.98 + 0.02 * ep)
+                    draw_pill(frame, W // 2, pill_y, "当前 5 人：自动切回 212 分组就绪", F_BADGE, bg=(184, 134, 42, int(244 * ep)), fg=(255, 252, 240, int(255 * ep)), pad_x=22, pad_y=7, centered=True)
 
             elif sid == "auto212_modes":
                 draw_header_ribbon(frame, "02 / 自动212", "进对局自动识别 1F-5F 楼层（含局中自举）· 模式切换与备注", p, C_OK, C_OK_BRIGHT)
-                ep = ease_out_cubic(min(1.0, p / 0.15))
-                box = paste_scaled_centered(frame, win_cs, W // 2, win_cy + int((1 - ep) * 24), scale=0.97 + 0.03 * ep + 0.010 * p)
-                bw, bh = box[2] - box[0], box[3] - box[1]
-                if 0.12 < p < 0.48:
-                    sa = min(1.0, (p - 0.12) / 0.08) * min(1.0, (0.48 - p) / 0.08)
-                    draw_spotlight_box(frame, (box[0] + int(bw * 0.06), box[1] + int(bh * 0.40), box[0] + int(bw * 0.94), box[1] + int(bh * 0.555)), t, sa, C_OK, C_OK_BRIGHT)
-                    draw_pill(frame, W // 2, box[1] - 4, "选人或局中启动均自动锁 1F-5F · A组(1-2楼) / B组(3楼×2) / C组(4-5楼)", F_BADGE, bg=(42, 138, 96, int(242 * sa)), fg=(255, 255, 255, int(255 * sa)), pad_x=22, pad_y=7, centered=True)
-                elif p >= 0.48:
-                    sa = min(1.0, (p - 0.48) / 0.10)
-                    draw_spotlight_box(frame, (box[0] + int(bw * 0.215), box[1] + int(bh * 0.132), box[0] + int(bw * 0.468), box[1] + int(bh * 0.190)), t, sa, C_GOLD, C_GOLD_BRIGHT)
-                    draw_spotlight_box(frame, (box[0] + int(bw * 0.06), box[1] + int(bh * 0.56), box[0] + int(bw * 0.94), box[1] + int(bh * 0.91)), t, sa, C_ACCENT, C_ACCENT_BRIGHT)
-                    draw_pill(frame, W // 2, box[1] - 4, "顶部一键切换 212 / 2+2 / 各自为战 / 十人自定义 · 点小铅笔写主播备注", F_BADGE, bg=(184, 134, 42, int(244 * sa)), fg=(255, 252, 240, int(255 * sa)), pad_x=22, pad_y=7, centered=True)
+                ep = ease_out_cubic(min(1.0, p / 0.14))
+                img_box = paste_scaled_centered(frame, win_cs, W // 2, win_cy + int((1 - ep) * 18), scale=0.97 + 0.03 * ep + 0.008 * p)
+                t_modes = segs[2]["start"] if len(segs) >= 3 else sc["start"] + dur * 0.50
+                if t < t_modes:
+                    sa = min(1.0, max(0.0, (t - sc["start"] - 0.35) / 0.45)) * min(1.0, max(0.0, (t_modes - t) / 0.25))
+                    draw_spotlight_box(frame, spot_from_norm(img_box, get_rect("cs_floors", (0.043, 0.376, 0.957, 0.559))), t, sa, C_OK, C_OK_BRIGHT)
+                    draw_pill(frame, W // 2, pill_y, "选人或局中启动均自动锁 1F-5F · A组(1-2楼) / B组(3楼×2) / C组(4-5楼)", F_BADGE, bg=(42, 138, 96, int(242 * max(ep, sa))), fg=(255, 255, 255, int(255 * max(ep, sa))), pad_x=22, pad_y=7, centered=True)
+                else:
+                    sa = min(1.0, max(0.0, (t - t_modes) / 0.35))
+                    draw_spotlight_box(frame, spot_from_norm(img_box, get_rect("cs_modes", (0.217, 0.093, 0.463, 0.154))), t, sa, C_GOLD, C_GOLD_BRIGHT)
+                    draw_spotlight_box(frame, spot_from_norm(img_box, get_rect("cs_groups", (0.043, 0.556, 0.957, 0.957))), t, sa, C_ACCENT, C_ACCENT_BRIGHT)
+                    draw_pill(frame, W // 2, pill_y, "顶部一键切换 212 / 2+2 / 各自为战 / 十人自定义 · 点小铅笔写主播备注", F_BADGE, bg=(184, 134, 42, int(244 * sa)), fg=(255, 252, 240, int(255 * sa)), pad_x=22, pad_y=7, centered=True)
 
             elif sid == "hooks_vote":
                 draw_header_ribbon(frame, "03 / 把挂与投票", "独立 1v1 持续把挂与单局单挑 · 系数投票严格 >2/3 生效", p, C_ACCENT, C_ACCENT_BRIGHT)
-                ep = ease_out_cubic(min(1.0, p / 0.15))
-                box = paste_scaled_centered(frame, win_hv, 540, win_cy + int((1 - ep) * 22), scale=0.97 + 0.03 * ep)
-                bw, bh = box[2] - box[0], box[3] - box[1]
-                if 0.12 < p < 0.54:
-                    sa = min(1.0, (p - 0.12) / 0.08) * min(1.0, (0.54 - p) / 0.08)
-                    draw_spotlight_box(frame, (box[0] + int(bw * 0.05), box[1] + int(bh * 0.50), box[0] + int(bw * 0.95), box[1] + int(bh * 0.72)), t, sa, C_ACCENT, C_ACCENT_BRIGHT)
-                elif p >= 0.54:
-                    sa = min(1.0, (p - 0.54) / 0.09)
-                    draw_spotlight_box(frame, (box[0] + int(bw * 0.05), box[1] + int(bh * 0.80), box[0] + int(bw * 0.95), box[1] + int(bh * 0.96)), t, sa, C_OK, C_OK_BRIGHT)
+                ep = ease_out_cubic(min(1.0, p / 0.14))
+                img_box = paste_scaled_centered(frame, win_hv, 535, win_cy_split + int((1 - ep) * 18), scale=0.97 + 0.03 * ep)
+                t_vote = segs[2]["start"] if len(segs) >= 3 else sc["start"] + dur * 0.52
+                if t < t_vote:
+                    sa = min(1.0, max(0.0, (t - sc["start"] - 0.35) / 0.45)) * min(1.0, max(0.0, (t_vote - t) / 0.25))
+                    draw_spotlight_box(frame, spot_from_norm(img_box, get_rect("hv_hooks", (0.043, 0.532, 0.957, 0.736))), t, sa, C_ACCENT, C_ACCENT_BRIGHT)
+                else:
+                    sa = min(1.0, max(0.0, (t - t_vote) / 0.35))
+                    draw_spotlight_box(frame, spot_from_norm(img_box, get_rect("hv_vote", (0.043, 0.851, 0.957, 0.996))), t, sa, C_OK, C_OK_BRIGHT)
 
-                rx = 1020
-                draw_info_card(frame, rx, 225, 800, 215, "持续把挂 & 单局单挑", "任意几比几伤害比透明列式", ["持续把挂：每局自动结算并累计今晚比分", "单局单挑：只算下一局，打完自动停用"], ease_out_cubic(min(1.0, max(0.0, (p - 0.10) / 0.16))), C_ACCENT, C_ACCENT_BRIGHT)
-                draw_info_card(frame, rx, 480, 800, 215, "公平系数投票", "严格 >2/3 赞成生效", ["1.00× ~ 5.00× 精确百分位系数调整", "房主自动赞成 · 非房主当事人自动回避"], ease_out_cubic(min(1.0, max(0.0, (p - 0.44) / 0.16))), C_OK, C_OK_BRIGHT)
+                rx = 1015
+                draw_info_card(frame, rx, 225, 810, 215, "持续把挂 & 单局单挑", "任意几比几伤害比透明列式", ["持续把挂：每局自动结算并累计今晚比分", "单局单挑：只算下一局，打完自动停用"], ease_out_cubic(min(1.0, max(0.0, (p - 0.08) / 0.14))), C_ACCENT, C_ACCENT_BRIGHT)
+                cp2 = ease_out_cubic(min(1.0, max(0.0, (t - (t_vote - 0.4)) / 0.6)))
+                draw_info_card(frame, rx, 480, 810, 215, "公平系数投票", "严格 >2/3 赞成生效", ["1.00× ~ 5.00× 精确百分位系数调整", "房主自动赞成 · 非房主当事人自动回避"], cp2, C_OK, C_OK_BRIGHT)
 
             elif sid == "demo_r1":
                 draw_header_ribbon(frame, "04 / 第1局实测", "赛后秒抓精准伤害 · 双层占比条 + 三禁海克斯 + 本局算分", p, C_ACCENT, C_ACCENT_BRIGHT)
-                ep = ease_out_cubic(min(1.0, p / 0.15))
-                box = paste_scaled_centered(frame, win_r1, 550, win_cy + int((1 - ep) * 22), scale=0.97 + 0.03 * ep)
-                bw, bh = box[2] - box[0], box[3] - box[1]
-                if 0.12 < p < 0.48:
-                    sa = min(1.0, (p - 0.12) / 0.08) * min(1.0, (0.48 - p) / 0.08)
-                    draw_spotlight_box(frame, (box[0] + int(bw * 0.05), box[1] + int(bh * 0.31), box[0] + int(bw * 0.95), box[1] + int(bh * 0.54)), t, sa, C_ACCENT, C_ACCENT_BRIGHT)
-                elif 0.48 <= p < 0.74:
-                    sa = min(1.0, (p - 0.48) / 0.08) * min(1.0, (0.74 - p) / 0.08)
-                    draw_spotlight_box(frame, (box[0] + int(bw * 0.06), box[1] + int(bh * 0.625), box[0] + int(bw * 0.48), box[1] + int(bh * 0.695)), t, sa, C_OK, C_OK_BRIGHT)
-                elif p >= 0.74:
-                    sa = min(1.0, (p - 0.74) / 0.08)
-                    draw_spotlight_box(frame, (box[0] + int(bw * 0.05), box[1] + int(bh * 0.82), box[0] + int(bw * 0.95), box[1] + int(bh * 0.96)), t, sa, C_GOLD, C_GOLD_BRIGHT)
+                ep = ease_out_cubic(min(1.0, p / 0.14))
+                img_box = paste_scaled_centered(frame, win_r1, 555, win_cy_split + int((1 - ep) * 18), scale=0.97 + 0.03 * ep)
+                t_aug = segs[3]["start"] if len(segs) >= 4 else sc["start"] + dur * 0.55
+                t_led = segs[3]["start"] + (segs[3]["end"] - segs[3]["start"]) * 0.52 if len(segs) >= 4 else sc["start"] + dur * 0.78
+                if t < t_aug:
+                    sa = min(1.0, max(0.0, (t - sc["start"] - 0.40) / 0.45)) * min(1.0, max(0.0, (t_aug - t) / 0.25))
+                    draw_spotlight_box(frame, spot_from_norm(img_box, get_rect("r1_winner", (0.040, 0.292, 0.960, 0.538))), t, sa, C_ACCENT, C_ACCENT_BRIGHT)
+                elif t < t_led:
+                    sa = min(1.0, max(0.0, (t - t_aug) / 0.28)) * min(1.0, max(0.0, (t_led - t) / 0.25))
+                    draw_spotlight_box(frame, spot_from_norm(img_box, get_rect("r1_banned_aug", (0.062, 0.638, 0.466, 0.692))), t, sa, C_OK, C_OK_BRIGHT)
+                else:
+                    sa = min(1.0, max(0.0, (t - t_led) / 0.28))
+                    draw_spotlight_box(frame, spot_from_norm(img_box, get_rect("r1_ledger", (0.040, 0.855, 0.960, 0.985))), t, sa, C_GOLD, C_GOLD_BRIGHT)
 
-                rx = 1040
-                draw_info_card(frame, rx, 185, 780, 178, "双层占比对比", "3F 石页单人双倍反超胜出", ["4F 炫神原始 66,417 最高 · C组 94,418", "3F 石页 66,351 ×2 = 132,702 (25.3%→40.3%)"], ease_out_cubic(min(1.0, max(0.0, (p - 0.08) / 0.16))), C_ACCENT, C_ACCENT_BRIGHT)
-                draw_info_card(frame, rx, 386, 780, 178, "三禁海克斯检出", "1F 迷离之道高亮「小丑学院」", ["自动识别俯冲轰炸 / 小丑学院 / 鲨鱼诱饵", "每行点「×路人」可一键排除或恢复路人"], ease_out_cubic(min(1.0, max(0.0, (p - 0.38) / 0.16))), C_OK, C_OK_BRIGHT)
-                draw_info_card(frame, rx, 588, 780, 180, "本局牧场自动记分", "C 组向 B 组每人记 1 鸡", ["每局自动累入总榜，散场统一清分", "无需手抄伤害表，连打多局不漏记"], ease_out_cubic(min(1.0, max(0.0, (p - 0.66) / 0.16))), C_GOLD, C_GOLD_BRIGHT)
+                rx = 1055
+                draw_info_card(frame, rx, 180, 775, 178, "双层占比对比", "3F 石页单人双倍反超胜出", ["4F 炫神原始 66,417 最高 · C组 94,418", "3F 石页 66,351 ×2 = 132,702 (25.3%→40.3%)"], ease_out_cubic(min(1.0, max(0.0, (p - 0.06) / 0.14))), C_ACCENT, C_ACCENT_BRIGHT)
+                draw_info_card(frame, rx, 382, 775, 178, "三禁海克斯检出", "1F 迷离之道高亮「小丑学院」", ["自动识别俯冲轰炸 / 小丑学院 / 鲨鱼诱饵", "每行点「×路人」可一键排除或恢复路人"], ease_out_cubic(min(1.0, max(0.0, (t - (t_aug - 0.4)) / 0.55))), C_OK, C_OK_BRIGHT)
+                draw_info_card(frame, rx, 584, 775, 180, "本局牧场自动记分", "C 组向 B 组每人记 1 鸡", ["每局自动累入总榜，散场统一清分", "无需手抄伤害表，连打多局不漏记"], ease_out_cubic(min(1.0, max(0.0, (t - (t_led - 0.35)) / 0.55))), C_GOLD, C_GOLD_BRIGHT)
 
             elif sid == "demo_r2":
                 draw_header_ribbon(frame, "05 / 多局回看", "第 2 局 119,749 领跑 · 切局器回看多局与路人排除/恢复", p, C_ACCENT, C_ACCENT_BRIGHT)
-                ep = ease_out_cubic(min(1.0, p / 0.16))
-                box = paste_scaled_centered(frame, win_r2, 550, win_cy + int((1 - ep) * 22), scale=0.97 + 0.03 * ep)
-                bw, bh = box[2] - box[0], box[3] - box[1]
-                if p > 0.16:
-                    sa = min(1.0, (p - 0.16) / 0.10)
-                    draw_spotlight_box(frame, (box[0] + int(bw * 0.235), box[1] + int(bh * 0.092), box[0] + int(bw * 0.415), box[1] + int(bh * 0.140)), t, sa, C_GOLD, C_GOLD_BRIGHT)
-                    draw_spotlight_box(frame, (box[0] + int(bw * 0.05), box[1] + int(bh * 0.42), box[0] + int(bw * 0.95), box[1] + int(bh * 0.55)), t, sa, C_ACCENT, C_ACCENT_BRIGHT)
+                ep = ease_out_cubic(min(1.0, p / 0.15))
+                img_box = paste_scaled_centered(frame, win_r2, 555, win_cy_split + int((1 - ep) * 18), scale=0.97 + 0.03 * ep)
+                if p > 0.12:
+                    sa = min(1.0, (p - 0.12) / 0.10)
+                    draw_spotlight_box(frame, spot_from_norm(img_box, get_rect("r2_switcher", (0.226, 0.068, 0.368, 0.105))), t, sa, C_GOLD, C_GOLD_BRIGHT)
+                    draw_spotlight_box(frame, spot_from_norm(img_box, get_rect("r2_winner_group", (0.040, 0.412, 0.960, 0.548))), t, sa, C_ACCENT, C_ACCENT_BRIGHT)
 
-                rx = 1040
-                draw_info_card(frame, rx, 235, 780, 200, "多局切局器", "第 2 / 3 局随时翻看明细", ["1F 迷离之道 (无极剑圣) 29/14/22", "A 组 133,940 拿下第 2 局 · 支持 ←/→ 切局"], ease_out_cubic(min(1.0, max(0.0, (p - 0.10) / 0.18))), C_ACCENT, C_ACCENT_BRIGHT)
-                draw_info_card(frame, rx, 470, 780, 200, "原地重算 & 路人管理", "不干扰实时大厅状态", ["赛后可原地切换 212 / 2+2 / 各自为战重算", "一键排除/恢复路人 · 自动剔除 3 分钟重开局"], ease_out_cubic(min(1.0, max(0.0, (p - 0.38) / 0.18))), C_OK, C_OK_BRIGHT)
+                rx = 1055
+                draw_info_card(frame, rx, 235, 775, 200, "多局切局器", "第 2 / 3 局随时翻看明细", ["1F 迷离之道 (无极剑圣) 29/14/22", "A 组 133,940 拿下第 2 局 · 支持 ←/→ 切局"], ease_out_cubic(min(1.0, max(0.0, (p - 0.08) / 0.16))), C_ACCENT, C_ACCENT_BRIGHT)
+                draw_info_card(frame, rx, 470, 775, 200, "原地重算 & 路人管理", "不干扰实时大厅状态", ["赛后可原地切换 212 / 2+2 / 各自为战重算", "一键排除/恢复路人 · 自动剔除 3 分钟重开局"], ease_out_cubic(min(1.0, max(0.0, (p - 0.36) / 0.16))), C_OK, C_OK_BRIGHT)
 
             elif sid == "desktop_ledger":
                 draw_header_ribbon(frame, "06 / 桌面总榜", "今晚总榜与牧场算分 · 分/鸡/羊/牛切换 + Bitmask DP 两步清分", p, C_GOLD, C_GOLD_BRIGHT)
-                ep = ease_out_cubic(min(1.0, p / 0.15))
-                box = paste_scaled_centered(frame, win_lb, W // 2, win_cy + int((1 - ep) * 24), scale=0.97 + 0.03 * ep + 0.010 * p)
-                bw, bh = box[2] - box[0], box[3] - box[1]
-                if p > 0.16:
-                    sa = min(1.0, (p - 0.16) / 0.10)
-                    draw_spotlight_box(frame, (box[0] + int(bw * 0.05), box[1] + int(bh * 0.31), box[0] + int(bw * 0.95), box[1] + int(bh * 0.625)), t, sa, C_GOLD, C_GOLD_BRIGHT)
-                    draw_pill(frame, W // 2, box[1] - 4, "3 局自动汇总 · 一键切分/鸡/羊/牛 · Bitmask DP 两步清分 100% 平衡", F_BADGE, bg=(184, 134, 42, int(244 * sa)), fg=(255, 252, 240, int(255 * sa)), pad_x=24, pad_y=7, centered=True)
+                ep = ease_out_cubic(min(1.0, p / 0.14))
+                img_box = paste_scaled_centered(frame, win_lb, W // 2, win_cy + int((1 - ep) * 18), scale=0.97 + 0.03 * ep + 0.008 * p)
+                if p > 0.14:
+                    sa = min(1.0, (p - 0.14) / 0.10)
+                    draw_spotlight_box(frame, spot_from_norm(img_box, get_rect("lb_ledger", (0.043, 0.273, 0.957, 0.632))), t, sa, C_GOLD, C_GOLD_BRIGHT)
+                    draw_pill(frame, W // 2, pill_y, "3 局自动汇总 · 一键切分/鸡/羊/牛 · Bitmask DP 两步清分 100% 平衡", F_BADGE, bg=(184, 134, 42, int(244 * sa)), fg=(255, 252, 240, int(255 * sa)), pad_x=24, pad_y=7, centered=True)
 
             elif sid == "recent_accounts":
                 draw_header_ribbon(frame, "07 / 智能补导", "近 40 局按桌一键导入 · 多账号强隔离与只读离线清分", p, C_OK, C_OK_BRIGHT)
-                ep = ease_out_cubic(min(1.0, p / 0.15))
-                box = paste_scaled_centered(frame, win_rm, 600, win_cy + int((1 - ep) * 22), scale=0.97 + 0.03 * ep)
-                bw, bh = box[2] - box[0], box[3] - box[1]
-                if p > 0.16:
-                    sa = min(1.0, (p - 0.16) / 0.10)
-                    draw_spotlight_box(frame, (box[0] + int(bw * 0.21), box[1] + int(bh * 0.31), box[0] + int(bw * 0.78), box[1] + int(bh * 0.78)), t, sa, C_OK, C_OK_BRIGHT)
+                ep = ease_out_cubic(min(1.0, p / 0.14))
+                img_box = paste_scaled_centered(frame, win_rm, 600, win_cy_split + int((1 - ep) * 18), scale=0.97 + 0.03 * ep)
+                if p > 0.14:
+                    sa = min(1.0, (p - 0.14) / 0.10)
+                    draw_spotlight_box(frame, spot_from_norm(img_box, get_rect("rm_table", (0.210, 0.297, 0.788, 0.803))), t, sa, C_OK, C_OK_BRIGHT)
 
                 rx = 1155
-                draw_info_card(frame, rx, 185, 680, 178, "近 40 局智能分桌", "忘了提前开助手也能一键补导", ["按局间间隔与同玩车友自动拆分成桌", "一键导入整桌，同日换桌绝不串桌"], ease_out_cubic(min(1.0, max(0.0, (p - 0.08) / 0.16))), C_OK, C_OK_BRIGHT)
-                draw_info_card(frame, rx, 386, 680, 178, "按账号强隔离", "换小号不串数据 · 备注本机共享", ["不同登录账号独立目录保存历史存档", "好友/主播自定义备注跨小号本机共享"], ease_out_cubic(min(1.0, max(0.0, (p - 0.34) / 0.16))), C_ACCENT, C_ACCENT_BRIGHT)
-                draw_info_card(frame, rx, 588, 680, 178, "离线只读清分", "关掉游戏客户端也能慢慢核对", ["退出 LOL 自动进入只读离线清分视图", "安全复制清分清单，不误改今晚历史记录"], ease_out_cubic(min(1.0, max(0.0, (p - 0.60) / 0.16))), C_GOLD, C_GOLD_BRIGHT)
+                draw_info_card(frame, rx, 180, 680, 178, "近 40 局智能分桌", "忘了提前开助手也能一键补导", ["按局间间隔与同玩车友自动拆分成桌", "一键导入整桌，同日换桌绝不串桌"], ease_out_cubic(min(1.0, max(0.0, (p - 0.06) / 0.14))), C_OK, C_OK_BRIGHT)
+                draw_info_card(frame, rx, 382, 680, 178, "按账号强隔离", "换小号不串数据 · 备注本机共享", ["不同登录账号独立目录保存历史存档", "好友/主播自定义备注跨小号本机共享"], ease_out_cubic(min(1.0, max(0.0, (p - 0.30) / 0.14))), C_ACCENT, C_ACCENT_BRIGHT)
+                draw_info_card(frame, rx, 584, 680, 178, "离线只读清分", "关掉游戏客户端也能慢慢核对", ["退出 LOL 自动进入只读离线清分视图", "安全复制清分清单，不误改今晚历史记录"], ease_out_cubic(min(1.0, max(0.0, (p - 0.56) / 0.14))), C_GOLD, C_GOLD_BRIGHT)
 
             elif sid == "hud_theme_update":
                 draw_header_ribbon(frame, "08 / HUD与更新", "置顶无边框 HUD 悬浮窗 · 暗/浅双主题 · 管理抽屉与热更新", p, C_ACCENT, C_ACCENT_BRIGHT)
-                ep = ease_out_cubic(min(1.0, p / 0.15))
-                if p < 0.48:
-                    paste_scaled_centered(frame, win_light, 635, win_cy + int((1 - ep) * 22), scale=0.96)
+                ep = ease_out_cubic(min(1.0, p / 0.14))
+                t_manage = segs[3]["start"] if len(segs) >= 4 else sc["start"] + dur * 0.56
+                if t < t_manage:
+                    paste_scaled_centered(frame, win_light, 630, win_cy_split + int((1 - ep) * 18), scale=0.96)
                 else:
-                    lp = (p - 0.48) / 0.52
+                    lp = (t - t_manage) / max(0.001, sc["end"] - t_manage)
                     ep2 = ease_out_cubic(min(1.0, lp / 0.22))
-                    box_m = paste_scaled_centered(frame, win_manage, 635, win_cy + int((1 - ep2) * 18), scale=0.97 + 0.03 * ep2)
-                    bmw, bmh = box_m[2] - box_m[0], box_m[3] - box_m[1]
-                    if lp > 0.16:
-                        sa = min(1.0, (lp - 0.16) / 0.16)
-                        draw_spotlight_box(frame, (box_m[0] + int(bmw * 0.635), box_m[1] + int(bmh * 0.49), box_m[0] + int(bmw * 0.955), box_m[1] + int(bmh * 0.94)), t, sa, C_GOLD, C_GOLD_BRIGHT)
+                    img_m = paste_scaled_centered(frame, win_manage, 630, win_cy_split + int((1 - ep2) * 16), scale=0.97 + 0.03 * ep2)
+                    if lp > 0.14:
+                        sa = min(1.0, (lp - 0.14) / 0.16)
+                        draw_spotlight_box(frame, spot_from_norm(img_m, get_rect("manage_sync_upd", (0.646, 0.106, 0.989, 0.656))), t, sa, C_GOLD, C_GOLD_BRIGHT)
 
-                hp = ease_out_cubic(min(1.0, max(0.0, (p - 0.10) / 0.18)))
+                hp = ease_out_cubic(min(1.0, max(0.0, (p - 0.08) / 0.16)))
                 hud_cx = 1525 + int((1 - hp) * 110)
                 hud_cy = 392 + int(math.sin(t * 2.5) * 6)
                 paste_scaled_centered(frame, win_hud, hud_cx, hud_cy, scale=1.0)
-                draw_pill(frame, hud_cx, hud_cy - 222, "无边框游戏内置顶悬浮窗 (1F-5F)", F_BADGE, bg=(42, 138, 96, int(242 * hp)), fg=(255, 255, 255, int(255 * hp)), pad_x=20, pad_y=7, centered=True)
+                draw_pill(frame, hud_cx, hud_cy - 226, "无边框游戏内置顶悬浮窗 (1F-5F)", F_BADGE, bg=(42, 138, 96, int(242 * hp)), fg=(255, 255, 255, int(255 * hp)), pad_x=20, pad_y=7, centered=True)
 
                 chips = [
                     "游戏设「无边框」即可角落置顶看楼层",
@@ -719,66 +774,65 @@ def main() -> None:
                 ]
                 cy_c = 636
                 for idx_c, txt_c in enumerate(chips):
-                    cp = ease_out_cubic(min(1.0, max(0.0, (p - (0.20 + idx_c * 0.14)) / 0.16)))
+                    cp = ease_out_cubic(min(1.0, max(0.0, (p - (0.18 + idx_c * 0.14)) / 0.16)))
                     if cp > 0.02:
                         draw_pill(frame, hud_cx, cy_c + int((1 - cp) * 16), txt_c, F_SMALL, bg=(36, 36, 34, int(242 * cp)), fg=(244, 242, 236, int(255 * cp)), border=(217, 119, 87, int(178 * cp)), pad_x=20, pad_y=10, centered=True)
                     cy_c += 60
 
             elif sid == "web_sync":
                 draw_header_ribbon(frame, "09 / 网页联机", "hd.thewzy.com 一键开桌 → 扫码同看 → 零点击同步 1F-5F", p, C_OK, C_OK_BRIGHT)
-                if p < 0.31:
-                    lp = p / 0.31
-                    ep = ease_out_cubic(min(1.0, lp / 0.24))
-                    box = paste_scaled_centered(frame, win_wlobby, W // 2, win_cy + int((1 - ep) * 20), scale=0.97 + 0.03 * ep)
-                    bw, bh = box[2] - box[0], box[3] - box[1]
-                    if lp > 0.18:
-                        sa = min(1.0, (lp - 0.18) / 0.16)
-                        draw_spotlight_box(frame, (box[0] + int(bw * 0.10), box[1] + int(bh * 0.50), box[0] + int(bw * 0.56), box[1] + int(bh * 0.77)), t, sa, C_GOLD, C_GOLD_BRIGHT)
-                    draw_pill(frame, W // 2, box[1] - 4, "步骤 1：打开 hd.thewzy.com 选「212 牧场伤害桌」一键开桌", F_BADGE, bg=(184, 134, 42, int(244 * ep)), fg=(255, 252, 240, int(255 * ep)), pad_x=22, pad_y=7, centered=True)
-                elif p < 0.62:
-                    lp = (p - 0.31) / 0.31
-                    ep = ease_out_cubic(min(1.0, lp / 0.24))
-                    box = paste_scaled_centered(frame, win_qr, W // 2, win_cy + int((1 - ep) * 20), scale=0.97 + 0.03 * ep)
-                    draw_pill(frame, W // 2, box[1] - 4, "步骤 2：6 位房号 + 双二维码，手机电脑免安装扫码同看/观战", F_BADGE, bg=(42, 138, 96, int(242 * ep)), fg=(255, 255, 255, int(255 * ep)), pad_x=22, pad_y=7, centered=True)
-                else:
-                    lp = (p - 0.62) / 0.38
+                t_qr = segs[2]["start"] if len(segs) >= 4 else sc["start"] + dur * 0.34
+                t_sync = segs[3]["start"] if len(segs) >= 4 else sc["start"] + dur * 0.64
+                if t < t_qr:
+                    lp = (t - sc["start"]) / max(0.001, t_qr - sc["start"])
                     ep = ease_out_cubic(min(1.0, lp / 0.22))
-                    box = paste_scaled_centered(frame, win_wsync, W // 2, win_cy + int((1 - ep) * 20), scale=0.97 + 0.03 * ep + 0.01 * lp)
-                    bw, bh = box[2] - box[0], box[3] - box[1]
+                    img_box = paste_scaled_centered(frame, win_wlobby, W // 2, win_cy + int((1 - ep) * 16), scale=0.97 + 0.03 * ep)
+                    if lp > 0.22:
+                        sa = min(1.0, (lp - 0.22) / 0.16)
+                        draw_spotlight_box(frame, spot_from_norm(img_box, get_rect("web_create_table", (0.098, 0.512, 0.564, 0.772))), t, sa, C_GOLD, C_GOLD_BRIGHT)
+                    draw_pill(frame, W // 2, pill_y, "步骤 1：打开 hd.thewzy.com 选「212 牧场伤害桌」一键开桌", F_BADGE, bg=(184, 134, 42, int(244 * ep)), fg=(255, 252, 240, int(255 * ep)), pad_x=22, pad_y=7, centered=True)
+                elif t < t_sync:
+                    lp = (t - t_qr) / max(0.001, t_sync - t_qr)
+                    ep = ease_out_cubic(min(1.0, lp / 0.22))
+                    paste_scaled_centered(frame, win_qr, W // 2, win_cy + int((1 - ep) * 16), scale=0.97 + 0.03 * ep)
+                    draw_pill(frame, W // 2, pill_y, "步骤 2：6 位房号 + 双二维码，手机电脑免安装扫码同看/观战", F_BADGE, bg=(42, 138, 96, int(242 * ep)), fg=(255, 255, 255, int(255 * ep)), pad_x=22, pad_y=7, centered=True)
+                else:
+                    lp = (t - t_sync) / max(0.001, sc["end"] - t_sync)
+                    ep = ease_out_cubic(min(1.0, lp / 0.20))
+                    img_box = paste_scaled_centered(frame, win_wsync, W // 2, win_cy + int((1 - ep) * 16), scale=0.97 + 0.03 * ep + 0.008 * lp)
                     if lp > 0.16:
                         sa = min(1.0, (lp - 0.16) / 0.14)
-                        draw_spotlight_box(frame, (box[0] + int(bw * 0.095), box[1] + int(bh * 0.208), box[0] + int(bw * 0.905), box[1] + int(bh * 0.395)), t, sa, C_OK, C_OK_BRIGHT)
-                    draw_pill(frame, W // 2, box[1] - 4, "步骤 3：房号填入桌面端，5 人真名与 1F-5F 楼层零点击同步上桌", F_BADGE, bg=(184, 134, 42, int(244 * ep)), fg=(255, 252, 240, int(255 * ep)), pad_x=22, pad_y=7, centered=True)
+                        draw_spotlight_box(frame, spot_from_norm(img_box, get_rect("web_sync_strip", (0.098, 0.192, 0.902, 0.392))), t, sa, C_OK, C_OK_BRIGHT)
+                    draw_pill(frame, W // 2, pill_y, "步骤 3：房号填入桌面端，5 人昵称与 1F-5F 楼层零点击同步上桌", F_BADGE, bg=(184, 134, 42, int(244 * ep)), fg=(255, 252, 240, int(255 * ep)), pad_x=22, pad_y=7, centered=True)
 
             elif sid == "web_ranch":
                 draw_header_ribbon(frame, "10 / 网页结算", "赛后自动推送核对 · 鸡羊牛牧场清分 · 趣味数值互动玩法", p, C_GOLD, C_GOLD_BRIGHT)
-                if p < 0.33:
-                    lp = p / 0.33
-                    ep = ease_out_cubic(min(1.0, lp / 0.24))
-                    box = paste_scaled_centered(frame, win_wimp, W // 2, win_cy + int((1 - ep) * 20), scale=0.97 + 0.03 * ep)
-                    bw, bh = box[2] - box[0], box[3] - box[1]
+                t_ranch = segs[1]["start"] if len(segs) >= 4 else sc["start"] + dur * 0.30
+                t_tool = segs[3]["start"] if len(segs) >= 4 else sc["start"] + dur * 0.70
+                if t < t_ranch:
+                    lp = (t - sc["start"]) / max(0.001, t_ranch - sc["start"])
+                    ep = ease_out_cubic(min(1.0, lp / 0.22))
+                    img_box = paste_scaled_centered(frame, win_wimp, W // 2, win_cy + int((1 - ep) * 16), scale=0.97 + 0.03 * ep)
                     if lp > 0.18:
                         sa = min(1.0, (lp - 0.18) / 0.14)
-                        draw_spotlight_box(frame, (box[0] + int(bw * 0.10), box[1] + int(bh * 0.48), box[0] + int(bw * 0.90), box[1] + int(bh * 0.91)), t, sa, C_OK, C_OK_BRIGHT)
-                    draw_pill(frame, W // 2, box[1] - 4, "赛后自动弹出核对：1F-5F 伤害与 3F B组×2 一键确认入表", F_BADGE, bg=(42, 138, 96, int(242 * ep)), fg=(255, 255, 255, int(255 * ep)), pad_x=22, pad_y=7, centered=True)
-                elif p < 0.68:
-                    lp = (p - 0.33) / 0.35
-                    ep = ease_out_cubic(min(1.0, lp / 0.22))
-                    box = paste_scaled_centered(frame, win_wranch, W // 2, win_cy + int((1 - ep) * 20), scale=0.97 + 0.03 * ep + 0.01 * lp)
-                    bw, bh = box[2] - box[0], box[3] - box[1]
-                    if lp > 0.16:
-                        sa = min(1.0, (lp - 0.16) / 0.14)
-                        draw_spotlight_box(frame, (box[0] + int(bw * 0.10), box[1] + int(bh * 0.395), box[0] + int(bw * 0.90), box[1] + int(bh * 0.62)), t, sa, C_GOLD, C_GOLD_BRIGHT)
-                    draw_pill(frame, W // 2, box[1] - 4, "牧场视图 鸡/羊/牛 · Bitmask DP 两步清分 · 支持中途提前清分", F_BADGE, bg=(184, 134, 42, int(244 * ep)), fg=(255, 252, 240, int(255 * ep)), pad_x=22, pad_y=7, centered=True)
+                        draw_spotlight_box(frame, spot_from_norm(img_box, get_rect("web_import_table", (0.099, 0.480, 0.901, 0.933))), t, sa, C_OK, C_OK_BRIGHT)
+                    draw_pill(frame, W // 2, pill_y, "赛后自动弹出核对：1F-5F 伤害与 3F B组×2 一键确认入表", F_BADGE, bg=(42, 138, 96, int(242 * ep)), fg=(255, 255, 255, int(255 * ep)), pad_x=22, pad_y=7, centered=True)
+                elif t < t_tool:
+                    lp = (t - t_ranch) / max(0.001, t_tool - t_ranch)
+                    ep = ease_out_cubic(min(1.0, lp / 0.20))
+                    img_box = paste_scaled_centered(frame, win_wranch, W // 2, win_cy + int((1 - ep) * 16), scale=0.97 + 0.03 * ep + 0.008 * lp)
+                    if lp > 0.14:
+                        sa = min(1.0, (lp - 0.14) / 0.14)
+                        draw_spotlight_box(frame, spot_from_norm(img_box, get_rect("web_ranch_dp", (0.098, 0.394, 0.902, 0.623))), t, sa, C_GOLD, C_GOLD_BRIGHT)
+                    draw_pill(frame, W // 2, pill_y, "牧场视图 鸡/羊/牛 · Bitmask DP 两步清分 · 支持中途提前清分", F_BADGE, bg=(184, 134, 42, int(244 * ep)), fg=(255, 252, 240, int(255 * ep)), pad_x=22, pad_y=7, centered=True)
                 else:
-                    lp = (p - 0.68) / 0.32
-                    ep = ease_out_cubic(min(1.0, lp / 0.24))
-                    box = paste_scaled_centered(frame, win_wtool, W // 2, win_cy + int((1 - ep) * 20), scale=0.97 + 0.03 * ep)
-                    bw, bh = box[2] - box[0], box[3] - box[1]
+                    lp = (t - t_tool) / max(0.001, sc["end"] - t_tool)
+                    ep = ease_out_cubic(min(1.0, lp / 0.22))
+                    img_box = paste_scaled_centered(frame, win_wtool, W // 2, win_cy + int((1 - ep) * 16), scale=0.97 + 0.03 * ep)
                     if lp > 0.16:
                         sa = min(1.0, (lp - 0.16) / 0.14)
-                        draw_spotlight_box(frame, (box[0] + int(bw * 0.10), box[1] + int(bh * 0.19), box[0] + int(bw * 0.90), box[1] + int(bh * 0.72)), t, sa, C_ACCENT, C_ACCENT_BRIGHT)
-                    draw_pill(frame, W // 2, box[1] - 4, "趣味数值互动玩法：5 位数伤害凑十 (21111) · 末三位比拼 · 随机分池", F_BADGE, bg=(217, 119, 87, int(244 * ep)), fg=(255, 255, 255, int(255 * ep)), pad_x=22, pad_y=7, centered=True)
+                        draw_spotlight_box(frame, spot_from_norm(img_box, get_rect("web_toolkit_main", (0.098, 0.179, 0.902, 0.736))), t, sa, C_ACCENT, C_ACCENT_BRIGHT)
+                    draw_pill(frame, W // 2, pill_y, "趣味数值互动玩法：5 位数伤害凑十 (21111) · 末三位比拼 · 随机分池", F_BADGE, bg=(217, 119, 87, int(244 * ep)), fg=(255, 255, 255, int(255 * ep)), pad_x=22, pad_y=7, centered=True)
 
             elif sid == "outro":
                 ep = ease_out_cubic(min(1.0, p / 0.16))
@@ -811,12 +865,8 @@ def main() -> None:
                     draw_pill(frame, W // 2, 620 + int((1 - up) * 16), "国内免梯加速镜像：gh-proxy.com / ghfast.top（直达链接见简介与置顶）", F_BADGE, bg=(36, 36, 34, int(244 * up)), fg=(214, 210, 200, int(255 * up)), border=(217, 119, 87, int(175 * up)), pad_x=28, pad_y=10, centered=True)
                     draw_pill(frame, W // 2, 700 + int((1 - up) * 16), "点赞 · 投币 · 收藏   支持免费开源海斗工具！", load_font(29, True), bg=(217, 119, 87, int(244 * up)), fg=(255, 255, 255, int(255 * up)), pad_x=40, pad_y=14, centered=True)
 
-            sub_alpha = 0.0
-            if sc["vo_start"] - 0.05 <= t <= sc["vo_end"] + 0.22:
-                fi_a = min(1.0, max(0.0, (t - (sc["vo_start"] - 0.05)) / 0.16))
-                fo_a = min(1.0, max(0.0, ((sc["vo_end"] + 0.22) - t) / 0.18))
-                sub_alpha = min(fi_a, fo_a)
-            draw_subtitle(frame, sc["subtitle"], sub_alpha)
+            cap_txt, cap_alpha = active_caption(sc, t)
+            draw_subtitle(frame, cap_txt, cap_alpha)
 
             if t < 0.35:
                 arr = np.asarray(frame, dtype=np.float32) * ease_out_cubic(t / 0.35)

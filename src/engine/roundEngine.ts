@@ -419,7 +419,7 @@ export function calculateRoundSettlement(
                       toPlayerId: w.playerId,
                       amountCents: shares[idx],
                       category: 'main',
-                      note: '输局加抓(后2合包平分)',
+                      note: '输局加抓(后2均分池)',
                     });
                   }
                 });

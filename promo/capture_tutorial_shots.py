@@ -47,7 +47,7 @@ REAL_IGN_GUARD = re.compile(
 )
 
 SENSITIVE_DOM_GUARD = re.compile(
-    r"红包|发包|拆包|拼手气|手气王|挂包|围剿包|赌|押注|下注|底注|筹码|赔率|买马|外围|"
+    r"红包|发包|拆包|拼手气|手气王|挂包|围剿包|合包|赌|押注|下注|底注|筹码|赔率|买马|外围|"
     r"现金|资金|人民币|转账|收款|付款|支付|提现|充值|账本|记账|算账|总账|结账|封账|入账|账单|结清|盈亏|净额|余额|金额|"
     r"牛牛|炸金花|神龙炸弹|豹子|扑克|庄家|闲家|主盘|副盘|赏金|罚款|罚则|微信|外挂|注入|内存|作弊|封号|"
     r"给最高组发|给高的组发|官方本地接口|官方结算接口|官方只读接口|官方只读实时|只读官方接口"
@@ -79,6 +79,39 @@ def cdp_js(cdp: MinimalCDP, expr: str):
     if "exceptionDetails" in res:
         raise RuntimeError(f"JS error: {res['exceptionDetails']}")
     return res.get("result", {}).get("value")
+
+
+def measure_norm_rect(cdp: MinimalCDP, js_elem_expr: str, pad_px: int = 6) -> list[float] | None:
+    """Return [x0, y0, x1, y1] normalized to [0..1] viewport coordinates for exact video spotlight placement."""
+    rect = cdp_js(
+        cdp,
+        f"""(() => {{
+          const raw = ({js_elem_expr});
+          const list = Array.isArray(raw) ? raw.filter(Boolean) : (raw ? [raw] : []);
+          if (!list.length) return null;
+          let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+          for (const el of list) {{
+            const r = el.getBoundingClientRect();
+            if (!r || (r.width <= 0 && r.height <= 0)) continue;
+            x0 = Math.min(x0, r.left);
+            y0 = Math.min(y0, r.top);
+            x1 = Math.max(x1, r.right);
+            y1 = Math.max(y1, r.bottom);
+          }}
+          if (!isFinite(x0)) return null;
+          const vw = window.innerWidth || 1, vh = window.innerHeight || 1;
+          const p = {pad_px};
+          return [
+            Math.max(0, Math.min(1, (x0 - p) / vw)),
+            Math.max(0, Math.min(1, (y0 - p) / vh)),
+            Math.max(0, Math.min(1, (x1 + p) / vw)),
+            Math.max(0, Math.min(1, (y1 + p) / vh)),
+          ];
+        }})()""",
+    )
+    if rect and len(rect) == 4:
+        return [round(float(v), 4) for v in rect]
+    return None
 
 
 def step_ctrl(ctrl_port: int, name: str) -> None:
@@ -121,6 +154,14 @@ def main() -> None:
     cdp_port = find_free_port()
 
     procs: list[subprocess.Popen] = []
+    spotlight_rects: dict[str, list[float]] = {}
+    def rec_rect(key: str, js_expr: str, pad_px: int = 6) -> None:
+        r = measure_norm_rect(cdp, js_expr, pad_px=pad_px)
+        if r:
+            spotlight_rects[key] = r
+            print(f"  [RECT] {key} = {r}")
+        else:
+            print(f"  [WARN] spotlight rect not found for {key}")
     try:
         # 1. Start Go capture harness (real v2.5.3 engine + UI + real champion artwork + 5 virtual streamers)
         go_env = os.environ.copy()
@@ -139,11 +180,11 @@ def main() -> None:
         wait_http_ok(f"http://127.0.0.1:{app_port}/api/ping", timeout=25.0)
         print(f"[OK] Desktop v2.5.3 capture harness ready on :{app_port}")
 
-        # 2. Start local Web server serving built dist/
+        # 2. Start local Web server serving built dist/ (strictly isolated tmp SYNC_DATA_DIR!)
         web_env = os.environ.copy()
         web_env["PORT"] = str(web_port)
         web_env["HOST"] = "127.0.0.1"
-        web_env["DATA_DIR"] = str(tmp / "web-data")
+        web_env["SYNC_DATA_DIR"] = str(tmp / "web-data")
         web_env["DEPLOY_MODE"] = "local"
         web_env["PUBLIC_ORIGIN"] = "https://hd.thewzy.com"
         p_web = subprocess.Popen(
@@ -224,6 +265,9 @@ def main() -> None:
         time.sleep(1.1)
         assert_clean_dom(cdp, "desktop:champselect")
         cdp_screenshot(cdp, OUT_DIR / "04_champselect_212.png")
+        rec_rect("cs_floors", "document.getElementById('liveTelemetryPanel')")
+        rec_rect("cs_modes", "document.querySelector('.mode-switch')")
+        rec_rect("cs_groups", "document.getElementById('groupsContainer')")
         shutil.copy2(OUT_DIR / "04_champselect_212.png", DOCS_SHOTS_DIR / "tab1-match-dark.png")
 
         # HUD during ChampSelect (1F-5F floors with virtual streamers)
@@ -254,6 +298,7 @@ def main() -> None:
         rm_txt = assert_clean_dom(cdp, "desktop:recent_tables")
         assert "一键导入整桌" in rm_txt or "第 1 桌" in rm_txt, f"Expected smart table grouping in recent matches modal, got: {rm_txt[:300]}"
         cdp_screenshot(cdp, OUT_DIR / "07b_recent_tables_modal.png")
+        rec_rect("rm_table", "document.querySelector('#recentMatchesBody .table-card, #recentMatchesBody > div')")
         cdp_js(cdp, "closeRecentMatchesModal()")
         step_ctrl(ctrl_port, "disable_recent")
         time.sleep(0.3)
@@ -272,6 +317,9 @@ def main() -> None:
         time.sleep(0.5)
         assert_clean_dom(cdp, "desktop:settle_r1")
         cdp_screenshot(cdp, OUT_DIR / "05_settle_r1.png")
+        rec_rect("r1_winner", "[document.querySelector('#settleBody .hero-winner'), document.querySelector('#settleBody .settle-card.winner')]")
+        rec_rect("r1_banned_aug", "document.querySelector('#settleBody .ban-tag')?.closest('.sp-pill')")
+        rec_rect("r1_ledger", "[...document.querySelectorAll('#settleBody > div, #settleBody > section')].find(el => el.textContent && el.textContent.includes('本局算分'))")
         shutil.copy2(OUT_DIR / "05_settle_r1.png", DOCS_SHOTS_DIR / "tab2-settlement-bars.png")
 
         # Round 2 Settlement (1F 迷离之道 无极剑圣 119,749 + 第 2 / 3 局 切局器)
@@ -280,6 +328,8 @@ def main() -> None:
         time.sleep(1.1)
         assert_clean_dom(cdp, "desktop:settle_r2")
         cdp_screenshot(cdp, OUT_DIR / "06_settle_r2.png")
+        rec_rect("r2_switcher", "document.getElementById('settleRoundSwitcher')", pad_px=4)
+        rec_rect("r2_winner_group", "document.querySelector('#settleBody .settle-card.winner')")
 
         # Tab 2 Leaderboard + 今晚算分 · 散场统一清分 (unit = 鸡, Exact Bitmask DP)
         cdp.call("Emulation.setDeviceMetricsOverride", {
@@ -289,25 +339,29 @@ def main() -> None:
         time.sleep(1.0)
         assert_clean_dom(cdp, "desktop:leaderboard")
         cdp_screenshot(cdp, OUT_DIR / "07_leaderboard_ledger.png")
+        rec_rect("lb_ledger", "document.getElementById('nightLedgerPanel')")
         shutil.copy2(OUT_DIR / "07_leaderboard_ledger.png", DOCS_SHOTS_DIR / "tab3-leaderboard.png")
 
-        # Dark view: Persistent Hook ("持续把挂") + Single-Round Duel ("单局单挑") + >2/3 Vote Drawer (fully unobstructed)
+        # Dark view: Persistent Hook ("持续把挂") + Single-Round Duel ("单局单挑") + >2/3 Vote Drawer (fully unobstructed, full header)
         step_ctrl(ctrl_port, "hooks_vote")
         cdp.call("Emulation.setDeviceMetricsOverride", {
-            "width": 1120, "height": 1080, "deviceScaleFactor": 2, "mobile": False,
+            "width": 1120, "height": 1180, "deviceScaleFactor": 2, "mobile": False,
         })
         cdp.call("Page.navigate", {"url": f"http://127.0.0.1:{app_port}/?theme=dark&tab=0&s=hv"})
         time.sleep(1.2)
-        cdp_js(cdp, "window.scrollTo(0, 120)")
+        cdp_js(cdp, "window.scrollTo(0, 0)")
         time.sleep(0.3)
         hv_txt = assert_clean_dom(cdp, "desktop:hooks_vote_dark")
         assert "持续把挂" in hv_txt and "单局单挑" in hv_txt and "系数投票" in hv_txt, f"Expected hooks & vote in DOM: {hv_txt[:400]}"
         cdp_screenshot(cdp, OUT_DIR / "04b_hooks_vote.png")
+        rec_rect("hv_hooks", "document.getElementById('hooksPanel')")
+        rec_rect("hv_vote", "document.getElementById('factorDrawer')")
 
-        # Clean vote drawer shot for README (740px height, dark)
+        # Clean vote drawer shot for README (760px height, dark, full header unclipped)
         cdp.call("Emulation.setDeviceMetricsOverride", {
-            "width": 1120, "height": 740, "deviceScaleFactor": 2, "mobile": False,
+            "width": 1120, "height": 760, "deviceScaleFactor": 2, "mobile": False,
         })
+        cdp_js(cdp, "window.scrollTo(0, 0)")
         time.sleep(0.4)
         cdp_screenshot(cdp, DOCS_SHOTS_DIR / "tab1-vote-drawer.png")
 
@@ -318,20 +372,22 @@ def main() -> None:
         cdp_screenshot(cdp, OUT_DIR / "13_light_theme_vote.png")
         shutil.copy2(OUT_DIR / "13_light_theme_vote.png", DOCS_SHOTS_DIR / "tab1-match-light.png")
 
-        # Manage drawer open (dark theme, scrolled neatly to show HUD + Cloud Room Sync + Auto-Update)
+        # Manage drawer open (dark theme, scrolled cleanly so BOTH Cloud Room Sync & full Auto-Update fit inside frame)
         cdp.call("Emulation.setDeviceMetricsOverride", {
-            "width": 1120, "height": 820, "deviceScaleFactor": 2, "mobile": False,
+            "width": 1120, "height": 840, "deviceScaleFactor": 2, "mobile": False,
         })
         cdp.call("Page.navigate", {"url": f"http://127.0.0.1:{app_port}/?theme=dark&tab=0&s=drawer"})
         time.sleep(1.1)
         cdp_js(cdp, """(() => {
           toggleSideDrawer(true);
           const sb = document.querySelector('#sideDrawer .side-body');
-          if (sb) sb.scrollTop = 340;
+          const cloudSec = [...document.querySelectorAll('#sideDrawer .side-sec')].find(el => el.textContent && el.textContent.includes('云端多设备同步'));
+          if (sb && cloudSec) sb.scrollTop = Math.max(0, cloudSec.offsetTop - 95);
         })()""")
         time.sleep(0.6)
         assert_clean_dom(cdp, "desktop:manage_drawer")
         cdp_screenshot(cdp, OUT_DIR / "14_manage_drawer.png")
+        rec_rect("manage_sync_upd", "[...document.querySelectorAll('#sideDrawer .side-sec')].filter(el => el.textContent && (el.textContent.includes('云端多设备同步') || el.textContent.includes('版本与自动更新')))")
 
         # --- PART 2: BUILT WEB APP REAL SCREENSHOTS + E2E DISCLAIMER VERIFICATION ---
         cdp.call("Emulation.setDeviceMetricsOverride", {
@@ -382,6 +438,7 @@ def main() -> None:
         })
         time.sleep(0.4)
         cdp_screenshot(cdp, DOCS_SHOTS_DIR / "web-toolkit-sandbox.png")
+        rec_rect("web_toolkit_main", "[...document.querySelectorAll('section, div')].filter(el => el.className && typeof el.className === 'string' && el.className.includes('rounded-2xl') && el.textContent && el.textContent.includes('5位数伤害凑十实时实验台')).sort((a,b) => a.getBoundingClientRect().height - b.getBoundingClientRect().height)[0]")
         shutil.copy2(DOCS_SHOTS_DIR / "web-toolkit-sandbox.png", OUT_DIR / "15_web_toolkit_sandbox.png")
 
         # Return to 大厅, switch Web display mode to pure "牧场" & pick Desktop-identical 212 Ranch template!
@@ -406,6 +463,7 @@ def main() -> None:
         time.sleep(0.5)
         assert_clean_dom(cdp, "web:lobby_templates")
         cdp_screenshot(cdp, OUT_DIR / "08a_web_lobby_templates.png")
+        rec_rect("web_create_table", "[...document.querySelectorAll('form, div, section')].filter(el => el.className && typeof el.className === 'string' && el.className.includes('rounded-2xl') && el.textContent && el.textContent.includes('开一桌新局') && !el.textContent.includes('房号加入')).sort((a,b) => a.getBoundingClientRect().width - b.getBoundingClientRect().width)[0]")
 
         cdp_js(cdp, """(() => {
           const b = [...document.querySelectorAll('button')].find(x => x.textContent && x.textContent.includes('一键开桌'));
@@ -480,6 +538,7 @@ def main() -> None:
         time.sleep(0.4)
         assert_clean_dom(cdp, "web:212_floor_sync")
         cdp_screenshot(cdp, OUT_DIR / "09_web_212_floor_sync.png")
+        rec_rect("web_sync_strip", "[...document.querySelectorAll('div, section')].filter(el => el.className && typeof el.className === 'string' && el.className.includes('rounded-2xl') && el.textContent && el.textContent.includes('已按选人楼层自动分组') && !el.textContent.includes('参战战绩')).sort((a,b) => a.getBoundingClientRect().height - b.getBoundingClientRect().height)[0]")
 
         def push_ingest(gm, winners):
             payload = {
@@ -533,6 +592,7 @@ def main() -> None:
         time.sleep(0.4)
         assert_clean_dom(cdp, "web:auto_import_table")
         cdp_screenshot(cdp, OUT_DIR / "10b_web_auto_import_table.png")
+        rec_rect("web_import_table", "[...document.querySelectorAll('div, section')].filter(el => el.className && typeof el.className === 'string' && el.className.includes('rounded-xl') && el.textContent && el.textContent.includes('步骤 3') && !el.textContent.includes('自动录数扩展中心')).sort((a,b) => a.getBoundingClientRect().height - b.getBoundingClientRect().height)[0]")
 
         for r_idx, (gm, winners) in enumerate([(g1, ["B 组"]), (g2, ["A 组"]), (g3, ["B 组"])], start=1):
             if r_idx > 1:
@@ -562,10 +622,16 @@ def main() -> None:
         time.sleep(0.4)
         web_text = assert_clean_dom(cdp, "web:ranch_settlement")
         cdp_screenshot(cdp, OUT_DIR / "11_web_ranch_settlement.png")
+        rec_rect("web_ranch_dp", "[...document.querySelectorAll('div, section')].filter(el => el.className && typeof el.className === 'string' && el.className.includes('rounded-2xl') && el.textContent && el.textContent.includes('局末全局最优清分方案') && !el.textContent.includes('全员战绩排行')).sort((a,b) => a.getBoundingClientRect().height - b.getBoundingClientRect().height)[0]")
         shutil.copy2(OUT_DIR / "11_web_ranch_settlement.png", DOCS_SHOTS_DIR / "web-ranch-settlement.png")
         assert "+4鸡" in web_text and "-2鸡" in web_text, f"Expected Desktop-identical +4鸡/-2鸡 on Web settlement! Got snippet: {web_text[:500]}"
         assert "石页" in web_text and "炫神" in web_text and "酱油瓶" in web_text, "Expected virtual streamer names on Web settlement!"
         print("[OK] Verified Web settlement matches Desktop EXE 100% (+4鸡 / -2鸡 / -2鸡) with virtual streamer names!")
+
+        (OUT_DIR / "spotlight_rects.json").write_text(
+            json.dumps(spotlight_rects, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        print(f"[OK] Saved {len(spotlight_rects)} DOM-measured spotlight rects -> spotlight_rects.json")
 
         cdp.close()
         step_ctrl(ctrl_port, "quit")

@@ -18,7 +18,7 @@ import (
 var complianceForbiddenRegexes = []*regexp.Regexp{
 	regexp.MustCompile(`赌|涉赌|博彩|博弈|菠菜`),
 	regexp.MustCompile(`下注|押注|压注|底注|注码|注额|挂注|加注|筹码|买马|外围|赔率|赔付|盘口|庄家|闲家|庄闲|坐庄|开盘|封盘|抽水|返水|返现|抽成`),
-	regexp.MustCompile(`现金|资金|红包|发包|拆包|拼手气|手气王|挂包|转账|收款|付款|支付|支付宝|提现|充值|佣金|赏金|罚款|罚金|彩头|彩金|奖金|盈亏|人民币|RMB|CNY|¥|￥`),
+	regexp.MustCompile(`现金|资金|红包|发包|拆包|拼手气|手气王|挂包|合包|转账|收款|付款|支付|支付宝|提现|充值|佣金|赏金|罚款|罚金|彩头|彩金|奖金|盈亏|人民币|RMB|CNY|¥|￥`),
 	regexp.MustCompile(`账本|记账|结账|清账|平账|算账|对账|账单|封账|总账|丢账|串账|入账|看账|混账|主盘|副盘|微信`),
 	regexp.MustCompile(`外挂|作弊|破解|注入|内存|钩子|透视|自瞄|锁血|封号|防封|反作弊|抓包|改包|篡改`),
 	regexp.MustCompile(`炸金花|扎金花|梭哈|斗牛|牛牛|神龙炸弹|豹子|扑克|麻将|棋牌`),
@@ -86,6 +86,31 @@ func TestDesktopEmbeddedUIAndReleaseNotesZeroSensitiveWords(t *testing.T) {
 		t.Fatalf("failed to read DISCLAIMER.md: %v", err)
 	}
 	assertNoSensitiveWords(t, "DISCLAIMER.md", string(discRaw))
+
+	// Scan every non-test Go source file under assistant/ (cmd, tray, hud, engine, damage, cloud, updater, etc.)
+	// so no sensitive word can slip into tray tooltips, HUD strings, logs, or battle reports.
+	assistantRoot := filepath.Join("..", "..")
+	err = filepath.WalkDir(assistantRoot, func(p string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if !strings.HasSuffix(d.Name(), ".go") || strings.HasSuffix(d.Name(), "_test.go") {
+			return nil
+		}
+		b, readErr := os.ReadFile(p)
+		if readErr != nil {
+			return readErr
+		}
+		rel, _ := filepath.Rel(assistantRoot, p)
+		assertNoSensitiveWords(t, filepath.ToSlash(rel), string(b))
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("failed to walk assistant Go sources: %v", err)
+	}
 }
 
 func TestDesktopDisclaimerAcceptancePersistsAcrossRestart(t *testing.T) {
