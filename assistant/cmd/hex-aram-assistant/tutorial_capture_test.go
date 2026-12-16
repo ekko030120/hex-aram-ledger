@@ -240,6 +240,13 @@ func TestTutorialCaptureHarness(t *testing.T) {
 		}
 	}
 
+	baseNowMs := time.Now().UnixMilli()
+	creationByGID := map[string]int64{
+		g1.GameID: baseNowMs - 70*60*1000,
+		g2.GameID: baseNowMs - 45*60*1000,
+		g3.GameID: baseNowMs - 20*60*1000,
+	}
+
 	buildMatchDetail := func(m captureMatchRecord) map[string]any {
 		gidNum, _ := strconv.ParseInt(m.GameID, 10, 64)
 		participants := make([]any, 0, len(m.Players))
@@ -287,10 +294,50 @@ func TestTutorialCaptureHarness(t *testing.T) {
 			"gameMode":              "KIWI",
 			"gameType":              "MATCHED_GAME",
 			"gameDuration":          m.GameDuration,
+			"gameCreation":          creationByGID[m.GameID],
 			"gameCreationDate":      m.GameCreationDate,
 			"participants":          participants,
 			"participantIdentities": identities,
 		}
+	}
+
+	buildRecentMatchesList := func() map[string]any {
+		ordered := []captureMatchRecord{g3, g2, g1}
+		games := make([]any, 0, len(ordered))
+		for _, m := range ordered {
+			gidNum, _ := strconv.ParseInt(m.GameID, 10, 64)
+			me := m.Players[0]
+			for _, pl := range m.Players {
+				if pl.PUUID == hostPl.PUUID {
+					me = pl
+					break
+				}
+			}
+			games = append(games, map[string]any{
+				"gameId":       gidNum,
+				"queueId":      m.QueueID,
+				"mapId":        12,
+				"gameMode":     "KIWI",
+				"gameType":     "MATCHED_GAME",
+				"gameDuration": m.GameDuration,
+				"gameCreation": creationByGID[m.GameID],
+				"participants": []any{
+					map[string]any{
+						"participantId": 1,
+						"teamId":        100,
+						"championId":    me.ChampionID,
+						"stats": map[string]any{
+							"kills":                       me.Kills,
+							"deaths":                      me.Deaths,
+							"assists":                     me.Assists,
+							"totalDamageDealtToChampions": me.Damage,
+							"win":                         m.Win,
+						},
+					},
+				},
+			})
+		}
+		return map[string]any{"games": map[string]any{"games": games}}
 	}
 
 	var mu sync.RWMutex
@@ -298,6 +345,7 @@ func TestTutorialCaptureHarness(t *testing.T) {
 	lobbyCount := 1
 	activeMatch := g1
 	eogMatch := (*captureMatchRecord)(nil)
+	showRecentHistory := false
 	friendsList := make([]map[string]any, 0, len(g1.Players))
 	for i, pl := range g1.Players {
 		if pl.PUUID == hostPl.PUUID {
@@ -333,6 +381,7 @@ func TestTutorialCaptureHarness(t *testing.T) {
 		curLobbyCount := lobbyCount
 		curMatch := activeMatch
 		curEog := eogMatch
+		curShowRecent := showRecentHistory
 		mu.RUnlock()
 
 		switch {
@@ -394,7 +443,11 @@ func TestTutorialCaptureHarness(t *testing.T) {
 			}
 			w.WriteHeader(http.StatusNotFound)
 		case p == "/lol-match-history/v1/products/lol/current-summoner/matches":
-			_ = json.NewEncoder(w).Encode(map[string]any{"games": map[string]any{"games": []any{}}})
+			if curShowRecent {
+				_ = json.NewEncoder(w).Encode(buildRecentMatchesList())
+			} else {
+				_ = json.NewEncoder(w).Encode(map[string]any{"games": map[string]any{"games": []any{}}})
+			}
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -443,7 +496,7 @@ func TestTutorialCaptureHarness(t *testing.T) {
 		t.Fatalf("engine failed to connect to mock LCU: %+v", eng.Snapshot())
 	}
 	eng.Damage().SetLedgerRule(damage.LedgerRule{Unit: "鸡", MainStake: 100, HookStake: 100})
-	eng.AcceptDisclaimer("2026-04-v1")
+	// Leave Disclaimer unaccepted initially so the capture script verifies and screenshots the first-run modal natively!
 
 	// Start real desktop HTTP UI server
 	appLn, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", appPort))
@@ -539,6 +592,14 @@ func TestTutorialCaptureHarness(t *testing.T) {
 				http.Error(w, "timeout waiting for ChampSelect FloorOrdered", http.StatusInternalServerError)
 				return
 			}
+		case "enable_recent":
+			mu.Lock()
+			showRecentHistory = true
+			mu.Unlock()
+		case "disable_recent":
+			mu.Lock()
+			showRecentHistory = false
+			mu.Unlock()
 		case "settle1":
 			if err := settleMatch(g1, 1); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -571,6 +632,33 @@ func TestTutorialCaptureHarness(t *testing.T) {
 			if err := eng.Damage().SelectRound(roundIDs[1]); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
+			}
+		case "hooks_vote":
+			// Clean 5p Lobby + realistic persistent hook ("持续把挂") + single-round duel ("单局单挑") + pending >2/3 vote!
+			mu.Lock()
+			phase = "Lobby"
+			lobbyCount = 5
+			eogMatch = nil
+			mu.Unlock()
+			waitCond(5*time.Second, func() bool {
+				return eng.Snapshot().Phase == "Lobby" && !eng.Damage().Snapshot().FloorOrdered
+			})
+			ds := eng.Damage().Snapshot()
+			byName := make(map[string]string, len(ds.Players))
+			for _, pl := range ds.Players {
+				byName[pl.Name] = pl.ID
+			}
+			if byName["炫神"] != "" && byName["迷离之道"] != "" {
+				_, _ = eng.Damage().AddHookWithOptions(byName["炫神"], byName["迷离之道"], 100, 100, false, false, "今晚 1:1 持续把挂")
+			}
+			if byName["石页"] != "" && byName["酱油瓶"] != "" {
+				_, _ = eng.Damage().AddHookWithOptions(byName["石页"], byName["酱油瓶"], 150, 100, false, true, "下局 1.5:1 单局单挑")
+			}
+			if byName["迷离之道"] != "" {
+				_, _ = eng.Damage().StartFactorVote(byName["迷离之道"], 120)
+				if byName["石页"] != "" {
+					_, _ = eng.Damage().CastVote(byName["石页"], true)
+				}
 			}
 		case "vote":
 			// Clean 5p Lobby (no stale ChampSelect floors) + realistic pending >2/3 vote!

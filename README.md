@@ -33,7 +33,7 @@
 | **GitHub 加速镜像 2（ghfast）** | [ghfast.top/…/latest/HexAramAssistant.exe](https://ghfast.top/https://github.com/ekko030120/hex-aram-ledger/releases/latest/download/HexAramAssistant.exe) | 备用国内加速通道 |
 | **GitHub 官方 Release** | [GitHub Releases 最新版页面](https://github.com/ekko030120/hex-aram-ledger/releases/latest) | 原始归档与版本更新日志 |
 
-- **官网直连最新构建（v2.5.3）SHA-256**：`cc4d4e04ec3c2a961245a99c67da69c0cbe947013838033b50d48c303acc73bc`
+- **官网直连最新构建（v2.5.3）SHA-256**：`5d473613b90fb9ddb3c8acfc67c179f029f37ba385353571f8e513c94f22eed9`
 - **PowerShell 校验命令**：`Get-FileHash .\HexAramAssistant.exe -Algorithm SHA256`
 - **旧版升级提示**：已安装 `v2.2.0` ~ `v2.5.2` 的用户启动即可在桌面助手弹窗一键热更新至 `v2.5.3`（存量数据与历史存档自动按参战 PUUID 无损保留）；早期下载过 `v2.0.0` / `v2.1.x` 的用户请从上方「官网直连」重新下载覆盖运行一次（原有配置与战绩保存在系统数据目录中，不会丢失），升级后永久享有自动检查与一键热更新。
 

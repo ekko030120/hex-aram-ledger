@@ -186,10 +186,25 @@ def main() -> None:
         })
 
         # --- PART 1: DESKTOP EXE REAL SCREENSHOTS (5 VIRTUAL STREAMERS) ---
+        # E2E Check + Shot 00: First-run Desktop disclaimer modal MUST appear on fresh launch,
+        # contain zero sensitive words & zero real IGNs, dismiss on click, and stay dismissed on reload!
         step_ctrl(ctrl_port, "lobby1")
         cdp.call("Page.navigate", {"url": f"http://127.0.0.1:{app_port}/?tab=0"})
         time.sleep(1.3)
-        assert_clean_dom(cdp, "desktop:lobby1")
+        desk_first_text = assert_clean_dom(cdp, "desktop:first_run_disclaimer")
+        assert "使用前须知与免责声明" in desk_first_text, "Expected first-run disclaimer modal on Desktop fresh launch!"
+        cdp_screenshot(cdp, OUT_DIR / "00_desktop_disclaimer.png")
+        cdp_js(cdp, """(() => {
+          const b = document.getElementById('disclaimerAcceptBtn') || [...document.querySelectorAll('button')].find(x => x.textContent && x.textContent.includes('我已阅读并同意'));
+          if (!b) throw new Error('Desktop disclaimer accept button not found');
+          b.click();
+        })()""")
+        time.sleep(0.5)
+        cdp.call("Page.reload")
+        time.sleep(1.1)
+        desk_after_reload = assert_clean_dom(cdp, "desktop:after_disclaimer_reload")
+        assert "我已阅读并同意，继续使用" not in desk_after_reload or not cdp_js(cdp, "document.getElementById('disclaimerModal')?.classList.contains('open')"), "Desktop disclaimer modal reappeared after acceptance!"
+        print("[OK] E2E verified Desktop first-run disclaimer modal confirmation & persistence!")
         cdp_screenshot(cdp, OUT_DIR / "01_lobby_1p.png")
 
         step_ctrl(ctrl_port, "lobby3")
@@ -220,15 +235,34 @@ def main() -> None:
         assert_clean_dom(cdp, "desktop:hud")
         cdp_screenshot(cdp, OUT_DIR / "12_hud_champselect.png")
 
-        # Settle all 3 matches with virtual streamers
+        # Settle Match 1 first, then capture Smart Table Recent Matches Modal (1 imported + 2 pending -> "一键导入整桌 (2局)")!
         cdp.call("Emulation.setDeviceMetricsOverride", {
-            "width": 1120, "height": 780, "deviceScaleFactor": 2, "mobile": False,
+            "width": 1120, "height": 820, "deviceScaleFactor": 2, "mobile": False,
         })
         step_ctrl(ctrl_port, "settle1")
+        step_ctrl(ctrl_port, "enable_recent")
+        cdp.call("Page.navigate", {"url": f"http://127.0.0.1:{app_port}/?tab=1&s=rm"})
+        time.sleep(1.1)
+        cdp_js(cdp, "openRecentMatchesModal()")
+        time.sleep(1.6)
+        # Expand first table card ("明细 (3)") so viewers see both table summary CTA and individual match rows
+        cdp_js(cdp, """(() => {
+          const btn = [...document.querySelectorAll('#recentMatchesBody button')].find(x => x.textContent && (x.textContent.includes('明细') || x.textContent.includes('展开')));
+          if (btn) btn.click();
+        })()""")
+        time.sleep(0.5)
+        rm_txt = assert_clean_dom(cdp, "desktop:recent_tables")
+        assert "一键导入整桌" in rm_txt or "第 1 桌" in rm_txt, f"Expected smart table grouping in recent matches modal, got: {rm_txt[:300]}"
+        cdp_screenshot(cdp, OUT_DIR / "07b_recent_tables_modal.png")
+        cdp_js(cdp, "closeRecentMatchesModal()")
+        step_ctrl(ctrl_port, "disable_recent")
+        time.sleep(0.3)
+
+        # Settle remaining 2 matches with virtual streamers
         step_ctrl(ctrl_port, "settle2")
         step_ctrl(ctrl_port, "settle3")
 
-        # Round 1 Settlement (4F 炫神 66,417 raw top + 3F 石页 66,351x2 win + 本局算分)
+        # Round 1 Settlement (4F 炫神 66,417 raw top + 3F 石页 66,351x2 win + 禁选海克斯小丑学院 + 本局算分)
         step_ctrl(ctrl_port, "select_r1")
         cdp.call("Page.navigate", {"url": f"http://127.0.0.1:{app_port}/?tab=1"})
         time.sleep(1.2)
@@ -257,21 +291,47 @@ def main() -> None:
         cdp_screenshot(cdp, OUT_DIR / "07_leaderboard_ledger.png")
         shutil.copy2(OUT_DIR / "07_leaderboard_ledger.png", DOCS_SHOTS_DIR / "tab3-leaderboard.png")
 
-        # Warm parchment light theme (clean match view for README) + >2/3 vote drawer (dark & light)
-        step_ctrl(ctrl_port, "vote")
+        # Dark view: Persistent Hook ("持续把挂") + Single-Round Duel ("单局单挑") + >2/3 Vote Drawer (fully unobstructed)
+        step_ctrl(ctrl_port, "hooks_vote")
+        cdp.call("Emulation.setDeviceMetricsOverride", {
+            "width": 1120, "height": 1080, "deviceScaleFactor": 2, "mobile": False,
+        })
+        cdp.call("Page.navigate", {"url": f"http://127.0.0.1:{app_port}/?theme=dark&tab=0&s=hv"})
+        time.sleep(1.2)
+        cdp_js(cdp, "window.scrollTo(0, 120)")
+        time.sleep(0.3)
+        hv_txt = assert_clean_dom(cdp, "desktop:hooks_vote_dark")
+        assert "持续把挂" in hv_txt and "单局单挑" in hv_txt and "系数投票" in hv_txt, f"Expected hooks & vote in DOM: {hv_txt[:400]}"
+        cdp_screenshot(cdp, OUT_DIR / "04b_hooks_vote.png")
+
+        # Clean vote drawer shot for README (740px height, dark)
         cdp.call("Emulation.setDeviceMetricsOverride", {
             "width": 1120, "height": 740, "deviceScaleFactor": 2, "mobile": False,
         })
-        cdp.call("Page.navigate", {"url": f"http://127.0.0.1:{app_port}/?theme=dark&tab=0&s=vote"})
-        time.sleep(1.1)
-        assert_clean_dom(cdp, "desktop:vote_dark")
+        time.sleep(0.4)
         cdp_screenshot(cdp, DOCS_SHOTS_DIR / "tab1-vote-drawer.png")
 
+        # Warm parchment light theme + >2/3 vote drawer
         cdp.call("Page.navigate", {"url": f"http://127.0.0.1:{app_port}/?theme=light&tab=0"})
         time.sleep(1.2)
         assert_clean_dom(cdp, "desktop:light_vote")
         cdp_screenshot(cdp, OUT_DIR / "13_light_theme_vote.png")
         shutil.copy2(OUT_DIR / "13_light_theme_vote.png", DOCS_SHOTS_DIR / "tab1-match-light.png")
+
+        # Manage drawer open (dark theme, scrolled neatly to show HUD + Cloud Room Sync + Auto-Update)
+        cdp.call("Emulation.setDeviceMetricsOverride", {
+            "width": 1120, "height": 820, "deviceScaleFactor": 2, "mobile": False,
+        })
+        cdp.call("Page.navigate", {"url": f"http://127.0.0.1:{app_port}/?theme=dark&tab=0&s=drawer"})
+        time.sleep(1.1)
+        cdp_js(cdp, """(() => {
+          toggleSideDrawer(true);
+          const sb = document.querySelector('#sideDrawer .side-body');
+          if (sb) sb.scrollTop = 340;
+        })()""")
+        time.sleep(0.6)
+        assert_clean_dom(cdp, "desktop:manage_drawer")
+        cdp_screenshot(cdp, OUT_DIR / "14_manage_drawer.png")
 
         # --- PART 2: BUILT WEB APP REAL SCREENSHOTS + E2E DISCLAIMER VERIFICATION ---
         cdp.call("Emulation.setDeviceMetricsOverride", {
@@ -322,6 +382,7 @@ def main() -> None:
         })
         time.sleep(0.4)
         cdp_screenshot(cdp, DOCS_SHOTS_DIR / "web-toolkit-sandbox.png")
+        shutil.copy2(DOCS_SHOTS_DIR / "web-toolkit-sandbox.png", OUT_DIR / "15_web_toolkit_sandbox.png")
 
         # Return to 大厅, switch Web display mode to pure "牧场" & pick Desktop-identical 212 Ranch template!
         cdp.call("Emulation.setDeviceMetricsOverride", {
@@ -342,7 +403,9 @@ def main() -> None:
             sel.dispatchEvent(new Event('change', { bubbles: true }));
           }
         })()""")
-        time.sleep(0.4)
+        time.sleep(0.5)
+        assert_clean_dom(cdp, "web:lobby_templates")
+        cdp_screenshot(cdp, OUT_DIR / "08a_web_lobby_templates.png")
 
         cdp_js(cdp, """(() => {
           const b = [...document.querySelectorAll('button')].find(x => x.textContent && x.textContent.includes('一键开桌'));
