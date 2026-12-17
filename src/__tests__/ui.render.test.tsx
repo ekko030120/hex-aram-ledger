@@ -6,10 +6,10 @@ import { RecordRoundTab } from '../components/RecordRoundTab';
 import { RoomSettingsTab } from '../components/RoomSettingsTab';
 import { RulesEncyclopediaTab } from '../components/RulesEncyclopediaTab';
 import { ToolkitTab } from '../components/ToolkitTab';
-import { createDemoRoom, createInitialAppState } from '../engine/demoData';
+import { createDemoRoom, createDemoAppState } from '../engine/demoData';
 
 describe('UI component render smoke tests (all 6 tabs)', () => {
-  const state = createInitialAppState();
+  const state = createDemoAppState();
   const room = createDemoRoom();
 
   it('renders RecordRoundTab cleanly with demo room and editing round', () => {
@@ -23,7 +23,11 @@ describe('UI component render smoke tests (all 6 tabs)', () => {
       />
     );
     expect(htmlNew).toContain('本局主局玩法');
-    expect(htmlNew).toContain('零和守恒校验误差');
+    expect(htmlNew).toContain('分数已对平');
+    expect(htmlNew).not.toContain('零和守恒校验误差');
+    // Less-used tools sit behind 「更多」 (collapsed by default)
+    expect(htmlNew).toContain('更多');
+    expect(htmlNew).not.toContain('截图识别伤害');
     expect(htmlNew).not.toContain('NaN');
 
     const htmlEdit = renderToStaticMarkup(
@@ -39,7 +43,7 @@ describe('UI component render smoke tests (all 6 tabs)', () => {
     expect(htmlEdit).not.toContain('NaN');
   });
 
-  it('renders LedgerSettlementTab cleanly with Bitmask DP plan & leaderboard', () => {
+  it('renders LedgerSettlementTab cleanly with the minimal-steps plan & leaderboard', () => {
     const html = renderToStaticMarkup(
       <LedgerSettlementTab
         state={state}
@@ -50,8 +54,9 @@ describe('UI component render smoke tests (all 6 tabs)', () => {
         onImportJson={() => ({ ok: true })}
       />
     );
-    expect(html).toContain('局末全局最优清分方案');
-    expect(html).toContain('Bitmask DP');
+    expect(html).toContain('散场清分方案');
+    expect(html).toContain('最少');
+    expect(html).not.toContain('Bitmask DP');
     expect(html).toContain('炫神');
     expect(html).not.toContain('NaN');
   });
@@ -94,23 +99,27 @@ describe('UI component render smoke tests (all 6 tabs)', () => {
     expect(html).not.toContain('NaN');
   });
 
-  it('renders ToolkitTab cleanly with NiuNiu sandbox, Jinhua, and Lucky split', () => {
+  it('renders ToolkitTab (212 draw + 马喽局 order) cleanly', () => {
     const html = renderToStaticMarkup(<ToolkitTab room={room} />);
-    expect(html).toContain('五小四同(21111满贯)');
-    expect(html).toContain('伤害末三位数字快速比拼');
-    expect(html).toContain('趣味随机分池模拟器');
+    expect(html).toContain('212 抽签分队');
+    expect(html).toContain('马喽局顺位');
+    expect(html).toContain('炫神');
+    expect(html).not.toContain('趣味随机分池模拟器');
     expect(html).not.toContain('NaN');
   });
 
-  it('renders RulesEncyclopediaTab cleanly with 6 dimensions and 3 banned Hextech augments', () => {
+  it('renders the short RulesEncyclopediaTab with the main modes and 3 banned Hextech augments', () => {
     const html = renderToStaticMarkup(
       <RulesEncyclopediaTab onQuickApplyRule={() => {}} />
     );
     expect(html).toContain('俯冲轰炸');
     expect(html).toContain('小丑学院');
     expect(html).toContain('鲨鱼诱饵');
-    expect(html).toContain('护送王子');
-    expect(html).toContain('212 楼层分组');
+    expect(html).toContain('4抓1');
+    expect(html).toContain('212 分队');
+    expect(html).toContain('把挂 / 单挑');
+    expect(html).toContain('凑十 / 末三位');
+    expect(html).toContain('套用 4抓1');
     expect(html).not.toContain('NaN');
   });
 });

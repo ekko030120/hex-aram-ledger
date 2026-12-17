@@ -1,12 +1,16 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   Check,
   Copy,
+  ExternalLink,
   Loader2,
   Lock,
+  Monitor,
   QrCode,
   UserPlus,
+  Zap,
 } from 'lucide-react';
 import {
   DISCLAIMER_STORAGE_KEY,
@@ -37,10 +41,12 @@ import {
   saveDismissedNoticeId,
 } from './sync/releaseUtils';
 import {
+  buildHexAramConnectUri,
   buildInviteMessage,
   buildShareOriginCandidates,
   buildShareRoomUrl,
   normalizeBaseUrl,
+  resolveLcuServerUrl,
 } from './sync/syncClient';
 import { SyncRole, TableStatus } from './sync/types';
 import { useLiveRoomSync } from './sync/useLiveRoomSync';
@@ -51,9 +57,6 @@ const RoomSettingsTab = lazy(() =>
     default: m.RoomSettingsTab,
   }))
 );
-const ToolkitTab = lazy(() =>
-  import('./components/ToolkitTab').then((m) => ({ default: m.ToolkitTab }))
-);
 const RulesEncyclopediaTab = lazy(() =>
   import('./components/RulesEncyclopediaTab').then((m) => ({
     default: m.RulesEncyclopediaTab,
@@ -61,7 +64,7 @@ const RulesEncyclopediaTab = lazy(() =>
 );
 
 type LedgerSubTab = 'summary' | 'history';
-type SettingsSubTab = 'room' | 'toolkit' | 'rules';
+type SettingsSubTab = 'room' | 'rules';
 
 export function App() {
   const cloudSyncedRoomIdRef = useRef<string | null>(null);
@@ -151,11 +154,6 @@ export function App() {
       setLedgerSubTab('history');
       return;
     }
-    if (tab === 'toolkit') {
-      setActiveTab('settings');
-      setSettingsSubTab('toolkit');
-      return;
-    }
     if (tab === 'rules') {
       setActiveTab('settings');
       setSettingsSubTab('rules');
@@ -170,10 +168,12 @@ export function App() {
     setActiveTab(tab);
   }, [activeTab]);
 
+  // Friends who only watch (view-only link) or open a finished table want the scores, not
+  // the entry form: send them straight to 结算 (今晚总分 + 清分方案).
   const handleAutoJoinSuccess = useCallback(
     (info: { roomCode: string; status: TableStatus; role: SyncRole }) => {
       setEditingRoundId(null);
-      if (info.status === 'settled') {
+      if (info.status === 'settled' || info.role === 'viewer') {
         setActiveTab('ledger');
         setLedgerSubTab('summary');
       } else {
@@ -182,6 +182,23 @@ export function App() {
     },
     []
   );
+
+  const handleCloseLiveSync = useCallback(() => setLiveSyncOpen(false), []);
+
+  const handleGoToLobby = useCallback(() => {
+    setEditingRoundId(null);
+    setActiveTab('lobby');
+  }, []);
+
+  const handleOpenCreateTable = useCallback(() => {
+    setEditingRoundId(null);
+    setActiveTab('lobby');
+    setTimeout(() => {
+      document
+        .getElementById('create-table')
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  }, []);
 
   const liveSync = useLiveRoomSync({
     activeRoom,
@@ -298,7 +315,7 @@ export function App() {
       setEditingRoundId(null);
       const res = await liveSync.joinRoom(opts);
       if (res.ok) {
-        if (res.status === 'settled') {
+        if (res.status === 'settled' || opts.role === 'viewer') {
           setActiveTab('ledger');
           setLedgerSubTab('summary');
         } else {
@@ -534,6 +551,14 @@ export function App() {
     [liveSync.isEffectiveReadOnly, liveSync.needsPinVerification, showToast, store]
   );
 
+  const handleLoadDemoRoom = useCallback(() => {
+    setEditingRoundId(null);
+    store.loadDemoRoom();
+    setActiveTab('ledger');
+    setLedgerSubTab('summary');
+    showToast('已打开示例桌（4 局示例数据），用完可在「设置」里删掉');
+  }, [showToast, store]);
+
   const handleDeleteRoomSafe = useCallback(
     (roomId: string) => {
       if (liveSync.session && liveSync.session.localRoomId === roomId) {
@@ -620,6 +645,38 @@ export function App() {
   );
 
   const isViewingSyncedRoom = !liveSync.session || liveSync.isActiveRoomSynced;
+  const activeAssistantClient = liveSync.isActiveRoomSynced
+    ? liveSync.assistantClient
+    : null;
+  const isAssistantConnected = Boolean(
+    liveSync.isActiveRoomSynced &&
+      (liveSync.assistantClient ||
+        liveSync.assistantSetup?.active ||
+        liveSync.liveTelemetry?.active)
+  );
+  const activeConnectUri = useMemo(() => {
+    if (!liveSync.session || !liveSync.isActiveRoomSynced) return '';
+    const srv = resolveLcuServerUrl({
+      syncServerBaseUrl: liveSync.session.serverBaseUrl || liveSync.serverBaseUrl,
+      publicOrigin: liveSync.networkInfo?.publicOrigin,
+      windowOrigin:
+        typeof window !== 'undefined' ? window.location.origin : undefined,
+      windowPort:
+        typeof window !== 'undefined' && window.location.port
+          ? window.location.port
+          : undefined,
+    });
+    return buildHexAramConnectUri({
+      serverUrl: srv,
+      roomCode: liveSync.session.roomCode,
+      pin: liveSync.session.pin,
+    });
+  }, [
+    liveSync.isActiveRoomSynced,
+    liveSync.networkInfo?.publicOrigin,
+    liveSync.serverBaseUrl,
+    liveSync.session,
+  ]);
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -639,24 +696,14 @@ export function App() {
           setEditingRoundId(null);
           store.selectRoom(id);
         }}
-        onCreateRoom={(name, presetId) => {
-          setEditingRoundId(null);
-          store.addFreshRoom(name, presetId);
-          setActiveTab('record');
-          showToast(`已创建本地房间「${name}」`);
-        }}
-        houseRuleProfiles={store.houseRuleProfiles}
-        defaultHouseRuleProfileId={store.defaultHouseRuleProfileId}
-        onCreateRoomFromProfile={(name, profileId) => {
-          setEditingRoundId(null);
-          store.addRoomFromHouseRuleProfile(name, profileId);
-          setActiveTab('record');
-          showToast(`已创建房间「${name}」`);
-        }}
-        displayMode={state.displayMode}
-        onDisplayModeChange={store.setDisplayMode}
+        onNewTable={handleOpenCreateTable}
         zeroSumOk={zeroSumOk}
         roundCount={activeRoom.rounds.length}
+        pendingIngestCount={
+          liveSync.isActiveRoomSynced && !liveSync.isEffectiveReadOnly
+            ? liveSync.pendingIngests.length
+            : 0
+        }
         liveSyncStatus={liveSync.status}
         liveRoomCode={liveSync.session?.roomCode}
         liveOnlineCount={liveSync.participants.length}
@@ -690,7 +737,32 @@ export function App() {
           }}
           onOpenReleaseNotes={() => setReleaseNotesOpen(true)}
           onNotify={(msg) => showToast(msg)}
+          hideGeneralDesktopRelease={
+            activeTab === 'lobby' ||
+            Boolean(activeAssistantClient && !activeAssistantClient.outdated)
+          }
         />
+        {liveSync.isActiveRoomSynced &&
+          !liveSync.isEffectiveReadOnly &&
+          activeTab !== 'record' &&
+          liveSync.pendingIngests.length > 0 && (
+            <div
+              role="status"
+              className="mb-3.5 px-3.5 py-2.5 rounded-xl bg-emerald-500/12 border border-emerald-400/40 text-emerald-100 text-xs flex flex-wrap items-center justify-between gap-2"
+            >
+              <span className="inline-flex items-center gap-1.5 font-medium">
+                <Zap className="w-4 h-4 text-emerald-300 shrink-0" aria-hidden="true" />
+                收到桌面助手推来的 {liveSync.pendingIngests.length} 局战绩待填入
+              </span>
+              <button
+                type="button"
+                onClick={() => setActiveTab('record')}
+                className="px-3 py-1 rounded-lg btn-gold font-semibold cursor-pointer"
+              >
+                去「记一局」填入
+              </button>
+            </div>
+          )}
         {liveSync.status === 'connecting' && !liveSync.session && (
           <div
             role="status"
@@ -702,24 +774,7 @@ export function App() {
           </div>
         )}
 
-        {globalToast && (
-          <div
-            role={globalToast.tone === 'error' ? 'alert' : 'status'}
-            aria-live="polite"
-            className={`mb-3.5 px-4 py-2.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-2 ${
-              globalToast.tone === 'error'
-                ? 'bg-rose-500/12 border-rose-400/35 text-rose-200'
-                : 'bg-emerald-500/12 border-emerald-400/35 text-emerald-200'
-            }`}
-          >
-            {globalToast.tone === 'error' ? (
-              <AlertTriangle className="w-4 h-4 shrink-0 text-rose-300" aria-hidden="true" />
-            ) : (
-              <Check className="w-4 h-4 shrink-0 text-emerald-300" aria-hidden="true" />
-            )}
-            <span>{globalToast.text}</span>
-          </div>
-        )}
+        {/* Floating non-jumping toast rendered near the bottom */}
 
         {/* Inline PIN Verification Banner (1-click unlock without opening modal) */}
         {liveSync.needsPinVerification && (
@@ -800,10 +855,43 @@ export function App() {
           activeTab !== 'lobby' && (
             <div className="mb-3.5 px-3 py-2 rounded-xl surface-card border-[#d8b56c]/20 text-xs space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-zinc-400 tabular-nums">
-                  {liveSync.isTableSettled ? '已清分归档' : '云端协作中'} ·{' '}
-                  <strong className="text-zinc-200">{activePlayerCount}</strong>人上桌
-                </span>
+                <div className="flex flex-wrap items-center gap-2 text-zinc-400 tabular-nums">
+                  <span>
+                    {liveSync.isTableSettled ? '已清分归档' : '云端协作中'} ·{' '}
+                    <strong className="text-zinc-200">{activePlayerCount}</strong>人上桌
+                  </span>
+                  {isAssistantConnected ? (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] bg-emerald-500/12 border border-emerald-400/30 text-emerald-200">
+                      {liveSync.liveTelemetry?.active ? (
+                        <Activity className="w-3 h-3 animate-pulse shrink-0" aria-hidden="true" />
+                      ) : (
+                        <Monitor className="w-3 h-3 shrink-0" aria-hidden="true" />
+                      )}
+                      桌面助手已连
+                      {activeAssistantClient?.version && !activeAssistantClient.isLegacy
+                        ? ` v${activeAssistantClient.version}`
+                        : ''}
+                      {liveSync.liveTelemetry?.active
+                        ? liveSync.liveTelemetry.phase === 'ChampSelect'
+                          ? ' · 选人中'
+                          : ' · 对局中'
+                        : ''}
+                    </span>
+                  ) : (
+                    !liveSync.isEffectiveReadOnly &&
+                    !liveSync.isTableSettled &&
+                    activeConnectUri && (
+                      <a
+                        href={activeConnectUri}
+                        className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] bg-[#d8b56c]/12 border border-[#d8b56c]/35 text-[#f2dfb0] hover:bg-[#d8b56c]/22 transition-colors"
+                        title="已安装 Windows 桌面助手时，点击即可自动拉起并绑定本桌"
+                      >
+                        <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+                        一键连桌面助手
+                      </a>
+                    )
+                  )}
+                </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
                   {!liveSync.isEffectiveReadOnly && (
@@ -943,19 +1031,14 @@ export function App() {
             onNicknameChange={liveSync.setNickname}
             onNicknameBlur={liveSync.commitNickname}
             serverOnline={liveSync.serverOnline}
-            serverHealth={liveSync.serverHealth}
             networkInfo={liveSync.networkInfo}
             session={liveSync.session}
             activeRoom={activeRoom}
             syncedRoom={syncedRoom}
             participantsCount={liveSync.participants.length}
-            lobbyTables={liveSync.lobbyTables}
-            lobbyStats={liveSync.lobbyStats}
-            lobbyLoading={liveSync.lobbyLoading}
             recentTables={liveSync.recentTables}
             houseRuleProfiles={store.houseRuleProfiles}
             defaultHouseRuleProfileId={store.defaultHouseRuleProfileId}
-            onRefreshLobby={liveSync.refreshLobby}
             onProbeServer={() => liveSync.probeServer()}
             onCreateCloudTable={handleCreateCloudTable}
             onCreateLocalTable={handleCreateLocalTable}
@@ -974,8 +1057,10 @@ export function App() {
               }
             }}
             onOpenLiveSyncModal={() => setLiveSyncOpen(true)}
+            onLoadDemo={handleLoadDemoRoom}
             downloadArtifacts={liveSync.downloadArtifacts}
             desktopRelease={liveSync.releaseInfo?.desktop ?? null}
+            assistantClient={liveSync.assistantClient}
             serverBaseUrl={liveSync.serverBaseUrl}
             onOpenReleaseNotes={() => setReleaseNotesOpen(true)}
           />
@@ -1042,6 +1127,7 @@ export function App() {
             pendingIngests={liveSync.pendingIngests}
             liveTelemetry={liveSync.isActiveRoomSynced ? liveSync.liveTelemetry : null}
             assistantSetup={liveSync.isActiveRoomSynced ? liveSync.assistantSetup : null}
+            assistantConnected={isAssistantConnected}
             downloadArtifacts={liveSync.downloadArtifacts}
             onDismissIngest={(id) => void liveSync.dismissPendingIngest(id)}
             onSaveRulesAsRoomDefault={handleSaveRulesAsRoomDefault}
@@ -1124,7 +1210,6 @@ export function App() {
               {(
                 [
                   { key: 'room', label: '房间与玩家' },
-                  { key: 'toolkit', label: '趣味工具' },
                   { key: 'rules', label: '玩法说明' },
                 ] as Array<{ key: SettingsSubTab; label: string }>
               ).map((sub) => (
@@ -1155,18 +1240,14 @@ export function App() {
                   room={activeRoom}
                   rooms={state.rooms}
                   displayMode={state.displayMode}
+                  onDisplayModeChange={store.setDisplayMode}
                   isReadOnlyView={liveSync.isEffectiveReadOnly}
                   onRenameRoom={(name) => {
                     store.renameActiveRoom(name);
                     showToast(`已改名为「${name}」`);
                   }}
                   onDeleteRoom={handleDeleteRoomSafe}
-                  onLoadDemoRoom={() => {
-                    store.loadDemoRoom();
-                    setActiveTab('ledger');
-                    setLedgerSubTab('summary');
-                    showToast('已生成示例桌，可查看结算效果');
-                  }}
+                  onLoadDemoRoom={handleLoadDemoRoom}
                   onUpdateUnitPreset={store.updateUnitPreset}
                   onUpsertPlayer={store.upsertPlayer}
                   onRemovePlayer={store.removePlayer}
@@ -1194,18 +1275,6 @@ export function App() {
               </Suspense>
             )}
 
-            {settingsSubTab === 'toolkit' && (
-              <Suspense
-                fallback={
-                  <div className="p-8 rounded-2xl surface-card text-center text-xs text-zinc-400">
-                    正在加载趣味工具…
-                  </div>
-                }
-              >
-                <ToolkitTab room={activeRoom} />
-              </Suspense>
-            )}
-
             {settingsSubTab === 'rules' && (
               <Suspense
                 fallback={
@@ -1226,7 +1295,8 @@ export function App() {
 
       <LiveSyncModal
         open={liveSyncOpen}
-        onClose={() => setLiveSyncOpen(false)}
+        onClose={handleCloseLiveSync}
+        onGoToLobby={handleGoToLobby}
         activeRoomName={liveSync.session ? syncedRoom.name : activeRoom.name}
         nickname={liveSync.nickname}
         onNicknameChange={liveSync.setNickname}
@@ -1242,6 +1312,7 @@ export function App() {
         conflict={liveSync.conflict}
         lastSyncedAt={liveSync.lastSyncedAt}
         isViewingSyncedRoom={isViewingSyncedRoom}
+        assistantClient={liveSync.assistantClient}
         onSwitchToSyncedRoom={() => {
           if (liveSync.session) {
             setEditingRoundId(null);
@@ -1251,7 +1322,6 @@ export function App() {
         }}
         onProbeServer={liveSync.probeServer}
         onHostRoom={liveSync.hostCurrentRoom}
-        onJoinRoom={liveSync.joinRoom}
         onDisconnect={liveSync.disconnect}
         onResolveConflictKeepRemote={liveSync.resolveConflictKeepRemote}
         onResolveConflictForceLocal={liveSync.resolveConflictForceLocal}
@@ -1280,6 +1350,25 @@ export function App() {
         onAccept={handleAcceptDisclaimer}
         onClose={() => setDisclaimerModalOpen(false)}
       />
+
+      {globalToast && (
+        <div
+          role={globalToast.tone === 'error' ? 'alert' : 'status'}
+          aria-live="polite"
+          className={`pointer-events-none fixed bottom-5 left-1/2 -translate-x-1/2 z-40 max-w-[calc(100vw-2rem)] px-4 py-2.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-2 shadow-2xl backdrop-blur-md ${
+            globalToast.tone === 'error'
+              ? 'bg-[#2a1218]/95 border-rose-400/45 text-rose-100'
+              : 'bg-[#0f221b]/95 border-emerald-400/45 text-emerald-100'
+          }`}
+        >
+          {globalToast.tone === 'error' ? (
+            <AlertTriangle className="w-4 h-4 shrink-0 text-rose-300" aria-hidden="true" />
+          ) : (
+            <Check className="w-4 h-4 shrink-0 text-emerald-300" aria-hidden="true" />
+          )}
+          <span className="truncate">{globalToast.text}</span>
+        </div>
+      )}
 
       <footer className="border-t border-white/[0.06] py-4 px-4 mt-8">
         <div className="max-w-5xl mx-auto text-center text-[11px] text-zinc-500 space-y-1">

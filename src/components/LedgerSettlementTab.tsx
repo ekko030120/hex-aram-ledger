@@ -242,8 +242,8 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Cloud table seal / archive strip */}
-      {liveRoomCode && (
+      {/* Cloud table seal / archive strip (shown when settled, or when user can seal the table) */}
+      {liveRoomCode && (tableStatus === 'settled' || canToggleTableSettled) && (
         <div
           className={`p-3.5 sm:p-4 rounded-2xl border flex flex-wrap items-center justify-between gap-3 text-xs ${
             tableStatus === 'settled'
@@ -306,11 +306,13 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-base font-semibold text-[#f5efe0]">
-              局末全局最优清分方案
+              散场清分方案
             </h2>
-            <span className="px-2 py-0.5 rounded-full text-[11px] bg-[#d8b56c]/14 border border-[#d8b56c]/35 text-[#f2dfb0] tabular-nums">
-              最少 {optimalPlan.transfers.length} 步 ·{' '}
-              {optimalPlan.algorithm === 'exact_bitmask_dp' ? 'Bitmask DP' : '化简'}
+            <span
+              className="px-2 py-0.5 rounded-full text-[11px] bg-[#d8b56c]/14 border border-[#d8b56c]/35 text-[#f2dfb0] tabular-nums"
+              title="已按最少步数算好：谁给谁记多少，照着做一遍就全部清零"
+            >
+              最少 {optimalPlan.transfers.length} 步
             </span>
           </div>
 
@@ -345,7 +347,7 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
             role="alert"
             className="p-4 rounded-xl bg-rose-500/12 border border-rose-500/35 text-center text-xs text-rose-200 font-medium"
           >
-            检测到积分零和偏差 ({ledger.unsettledZeroSumCents} 分)，已暂停清分计算，请核对对局流水。
+            分数没对平（差 {ledger.unsettledZeroSumCents}），先不出清分方案，请到「对局流水」检查最近几局。
           </div>
         ) : optimalPlan.transfers.length === 0 ? (
           <div className="p-5 rounded-xl surface-recessed text-center text-xs text-emerald-300 font-medium">
@@ -392,16 +394,6 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
               共 <strong className="text-zinc-200">{ledger.totalRounds}</strong> 局
               {ledger.voidedRounds > 0 ? ` (流局 ${ledger.voidedRounds})` : ''}
             </span>
-            <span>
-              累计流转{' '}
-              <strong className="text-[#e8cb8a]">
-                {displayMode === 'numeric'
-                  ? `${formatNumeric(ledger.totalGameVolumeCents)} ${room.unitPreset.baseUnitName}`
-                  : formatRanch(ledger.totalGameVolumeCents, room.unitPreset, {
-                      withEmoji: false,
-                    })}
-              </strong>
-            </span>
           </div>
           <span
             className={
@@ -412,8 +404,8 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
           >
             <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
             {ledger.gameNetZeroSumCents === 0 && ledger.unsettledZeroSumCents === 0
-              ? '100% 平衡 (0)'
-              : `偏差 ${ledger.unsettledZeroSumCents}`}
+              ? '分数已对平'
+              : `分数差 ${ledger.unsettledZeroSumCents}，请核对`}
           </span>
         </div>
       </section>
@@ -423,7 +415,7 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-semibold text-[#f5efe0]">全员战绩排行</h2>
           <span className="text-[11px] text-zinc-500">
-            若有人提前离场，可点右侧「提前清分」
+            有人先走？点他那行的「提前清分」
           </span>
         </div>
 
@@ -488,7 +480,7 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
 
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400">
                   <span className="tabular-nums">
-                    {p.roundsPlayed}局 · {p.firstPlaceCount}首 · {p.lastPlaceCount}垫
+                    {p.roundsPlayed}局 · 第一{p.firstPlaceCount}次 · 垫底{p.lastPlaceCount}次
                     {p.avgDamage > 0 ? ` · 场均${p.avgDamage.toLocaleString()}` : ''}
                   </span>
                   {p.unsettledCents !== 0 && (
@@ -526,7 +518,7 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
                     <th className="py-2 px-2 text-right font-medium">当前待清</th>
                   </>
                 )}
-                <th className="py-2 px-2 text-right font-medium">局 / 首 / 垫</th>
+                <th className="py-2 px-2 text-right font-medium">局数 / 第一 / 垫底</th>
                 <th className="py-2 px-2 text-right font-medium">场均伤害</th>
                 <th className="py-2 pl-2 text-right font-medium">中途下桌</th>
               </tr>

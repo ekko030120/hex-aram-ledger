@@ -64,7 +64,7 @@ func TestV250_MultiAccountIsolationThreeStatesAndLegacyMigration(t *testing.T) {
 		}
 	}))
 	defer cloudSrv.Close()
-	if err := damage.AtomicWriteFile(filepath.Join(cfgDir, "config.json"), []byte(`{"serverUrl":"`+cloudSrv.URL+`","roomCode":"LEGA01"}`), 0o600); err != nil {
+	if err := damage.AtomicWriteFile(filepath.Join(cfgDir, "config.json"), []byte(`{"serverUrl":"`+cloudSrv.URL+`","roomCode":"LEGA01","separateAccountLedgers":true}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -271,7 +271,8 @@ func TestV250_SilentAccountSwitchRecheckAndPerAccountBackdropCache(t *testing.T)
 	if fatal := eng.handlePhaseQuery(ctx, client, &lastPhase); fatal {
 		t.Fatal("handlePhaseQuery unexpectedly fatal")
 	}
-	if eng.Snapshot().Account.AccountID != "puuid-b" || eng.Snapshot().Summoner.PUUID != "puuid-b" {
+	// Works with one shared ledger (default) and with 「各用各的算分板」 alike: the login is what changes.
+	if eng.Snapshot().Account.PUUID != "puuid-b" || eng.Snapshot().Summoner.PUUID != "puuid-b" {
 		t.Fatalf("expected silent switch to puuid-b caught on Lobby re-check, got %+v", eng.Snapshot().Account)
 	}
 	bB, _, err := eng.FetchLCUBackdrop(ctx)
@@ -441,6 +442,10 @@ func TestV250_ManualCloudBindingDoesNotLeakToRealAccountAndURIHandoffWorks(t *te
 	defer cloudSrv.Close()
 
 	cfgDir := t.TempDir()
+	// Per-account cloud rooms only exist with 「每个登录账号各用各的算分板」 switched on.
+	if err := damage.AtomicWriteFile(filepath.Join(cfgDir, "config.json"), []byte(`{"separateAccountLedgers":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	eng := New(Options{ConfigDir: cfgDir, CloudClient: cloud.NewClient()})
 	ctx := context.Background()
 

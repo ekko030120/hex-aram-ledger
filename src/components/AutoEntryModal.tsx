@@ -720,7 +720,7 @@ export const AutoEntryModal: React.FC<AutoEntryModalProps> = ({
                   </span>
                   {!liveRoomCode && (
                     <span className="text-[11px] text-[#e8cb8a]">
-                      提示：先在顶部点「云端联机」开启房间，即可实时接收本机 LCU 推送！
+                      提示：先在顶部点「分享」开启云端房间，即可实时接收本机 LCU 推送！
                     </span>
                   )}
                 </div>
@@ -802,7 +802,7 @@ export const AutoEntryModal: React.FC<AutoEntryModalProps> = ({
 
               {/* Standalone Windows Desktop Assistant (HexBox-style 1-click download + hexaram:// bind) */}
               <div className="p-4 rounded-xl surface-hero border-[#d8b56c]/35 space-y-3">
-                <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
                   <div className="space-y-1 min-w-0 flex-1">
                     <div className="font-bold text-[#f5e3b3] text-sm flex flex-wrap items-center gap-1.5">
                       <Download className="w-4 h-4 text-[#e5c886] shrink-0" aria-hidden="true" />

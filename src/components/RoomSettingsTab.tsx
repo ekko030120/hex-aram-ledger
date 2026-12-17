@@ -47,6 +47,8 @@ interface RoomSettingsTabProps {
   room: Room;
   rooms: Room[];
   displayMode: DisplayCurrencyMode;
+  /** 牧场 / 积分 / 双显 switch (moved here from the header). */
+  onDisplayModeChange?: (mode: DisplayCurrencyMode) => void;
   isReadOnlyView?: boolean;
   onRenameRoom: (name: string) => void;
   onDeleteRoom: (id: string) => void;
@@ -75,6 +77,7 @@ export const RoomSettingsTab: React.FC<RoomSettingsTabProps> = ({
   room,
   rooms,
   displayMode,
+  onDisplayModeChange,
   isReadOnlyView = false,
   onRenameRoom,
   onDeleteRoom,
@@ -699,6 +702,39 @@ export const RoomSettingsTab: React.FC<RoomSettingsTabProps> = ({
               )}
             </span>
           </button>
+
+          {onDisplayModeChange && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-zinc-400">分数显示成：</span>
+              <div
+                role="group"
+                aria-label="单位显示模式"
+                className="inline-flex rounded-lg bg-[#0a0c11] p-0.5 border border-white/[0.08]"
+              >
+                {(
+                  [
+                    { key: 'ranch', label: '牧场（鸡羊牛）' },
+                    { key: 'numeric', label: '积分数字' },
+                    { key: 'both', label: '两个都显示' },
+                  ] as Array<{ key: DisplayCurrencyMode; label: string }>
+                ).map((opt) => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    aria-pressed={displayMode === opt.key}
+                    onClick={() => onDisplayModeChange(opt.key)}
+                    className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
+                      displayMode === opt.key
+                        ? 'bg-[#d8b56c]/18 text-[#f5e3b3] font-semibold'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           {openUnits && (
             <div className="space-y-3 pt-3 border-t border-white/[0.08]">

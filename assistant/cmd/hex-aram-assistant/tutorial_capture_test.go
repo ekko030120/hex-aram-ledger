@@ -94,10 +94,10 @@ func TestTutorialCaptureHarness(t *testing.T) {
 	}
 	virtualByFloor := []aliasEntry{
 		{name: "迷离之道", tag: "1001"}, // 1F (A group, Round 2 Yi 119,749 dmg)
-		{name: "冰块哥", tag: "1002"},   // 2F (A group)
-		{name: "石页", tag: "1003"},    // 3F (B group solo x2, Round 1 & 3 winner)
-		{name: "炫神", tag: "1004"},    // 4F (C group host, Round 1 raw dmg #1 66,417)
-		{name: "酱油瓶", tag: "1005"},   // 5F (C group)
+		{name: "冰块哥", tag: "1002"},  // 2F (A group)
+		{name: "石页", tag: "1003"},   // 3F (B group solo x2, Round 1 & 3 winner)
+		{name: "炫神", tag: "1004"},   // 4F (C group host, Round 1 raw dmg #1 66,417)
+		{name: "酱油瓶", tag: "1005"},  // 5F (C group)
 	}
 	aliasByPUUID := make(map[string]aliasEntry, len(g1.Players))
 	for i, pl := range g1.Players {
@@ -144,14 +144,14 @@ func TestTutorialCaptureHarness(t *testing.T) {
 		out := make([]map[string]any, 0, len(pick))
 		for idx, pl := range pick {
 			out = append(out, map[string]any{
-				"puuid":          pl.PUUID,
-				"summonerId":     int64(1001 + idx),
-				"gameName":       pl.GameName,
-				"tagLine":        pl.TagLine,
-				"summonerName":   pl.GameName,
-				"profileIconId":  pl.ProfileIcon,
-				"isLeader":       pl.PUUID == hostPl.PUUID,
-				"teamId":         100,
+				"puuid":         pl.PUUID,
+				"summonerId":    int64(1001 + idx),
+				"gameName":      pl.GameName,
+				"tagLine":       pl.TagLine,
+				"summonerName":  pl.GameName,
+				"profileIconId": pl.ProfileIcon,
+				"isLeader":      pl.PUUID == hostPl.PUUID,
+				"teamId":        100,
 			})
 		}
 		return out
@@ -224,12 +224,12 @@ func TestTutorialCaptureHarness(t *testing.T) {
 			}
 		}
 		return map[string]any{
-			"gameId":       gidNum,
-			"queueId":      m.QueueID,
-			"gameMode":     "KIWI",
-			"gameType":     "MATCHED_GAME",
-			"gameLength":   m.GameDuration,
-			"localPlayer":  localPlayer,
+			"gameId":      gidNum,
+			"queueId":     m.QueueID,
+			"gameMode":    "KIWI",
+			"gameType":    "MATCHED_GAME",
+			"gameLength":  m.GameDuration,
+			"localPlayer": localPlayer,
 			"teams": []any{
 				map[string]any{
 					"teamId":       100,

@@ -88,6 +88,7 @@ import {
 import { AmountBadge } from './AmountBadge';
 import { AssistantSetupStrip } from './AssistantSetupStrip';
 import { AutoEntryModal, AutoEntryTab } from './AutoEntryModal';
+import { ToolkitTab } from './ToolkitTab';
 
 interface RecordRoundTabProps {
   room: Room;
@@ -120,6 +121,8 @@ interface RecordRoundTabProps {
   liveTelemetry?: LiveTelemetryPayload | null;
   /** Mode / groups the host currently picked in the desktop assistant (EXE). */
   assistantSetup?: AssistantSetupPayload | null;
+  /** Whether a desktop assistant client is currently linked to this cloud room. */
+  assistantConnected?: boolean;
   downloadArtifacts?: DownloadArtifactInfo[];
   onDismissIngest?: (ingestId: string) => void;
   onSaveRulesAsRoomDefault?: (
@@ -314,6 +317,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
   pendingIngests = [],
   liveTelemetry = null,
   assistantSetup = null,
+  assistantConnected = false,
   downloadArtifacts = [],
   onDismissIngest,
   onSaveRulesAsRoomDefault,
@@ -407,6 +411,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
   const [showAdvancedCols, setShowAdvancedCols] = useState<boolean>(() =>
     Boolean(editingRound)
   );
+  const [showMoreTools, setShowMoreTools] = useState<boolean>(false);
   const [showDetailedBreakdown, setShowDetailedBreakdown] = useState<boolean>(false);
   const [autoEntryOpen, setAutoEntryOpen] = useState(false);
   const [autoEntryTab, setAutoEntryTab] = useState<AutoEntryTab>('ocr');
@@ -1225,7 +1230,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
           continue;
         }
         taken.add(clean.toLowerCase());
-        onRenamePlayer(row.targetPlayerId, clean);
+        onRenamePlayer(row.targetPlayerId, clean, { silent: true });
         renamedCount += 1;
       }
     }
@@ -1661,13 +1666,13 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
         </section>
       )}
 
-      {/* Incoming Windows LCU pushed match banner */}
+      {/* Incoming match pushed by the desktop assistant */}
       {pendingIngests.length > 0 && (
         <div className="p-3 rounded-xl bg-emerald-500/12 border border-emerald-400/40 text-emerald-100 flex flex-wrap items-center justify-between gap-2.5 text-xs">
           <div className="flex items-center gap-2">
             <Zap className="w-4 h-4 text-emerald-300 shrink-0" aria-hidden="true" />
             <span>
-              <strong>收到 Windows LCU 自动推送战绩</strong>：
+              <strong>收到桌面助手推来的战绩</strong>：
               {pendingIngests[pendingIngests.length - 1].queueName}（
               {pendingIngests[pendingIngests.length - 1].players.length}人）
             </span>
@@ -2702,85 +2707,10 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
       {/* CARD 2: UNIFIED PLAYER STATS & LIVE RESULT TABLE */}
       <section className="rounded-2xl surface-card p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-[#f5efe0]">
-            参战战绩（{draft.playerStats.length}人）
-          </h2>
-
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
-            <button
-              type="button"
-              disabled={isReadOnlyView}
-              onClick={() => {
-                setAutoEntryTab('ocr');
-                setAutoEntryIngest(null);
-                setAutoEntryOpen(true);
-              }}
-              className="px-2.5 py-1.5 rounded-lg bg-emerald-500/12 hover:bg-emerald-500/20 border border-emerald-400/35 text-emerald-200 font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
-            >
-              <Camera className="w-3.5 h-3.5" aria-hidden="true" />
-              截图 OCR 识别
-            </button>
-            <button
-              type="button"
-              disabled={isReadOnlyView}
-              onClick={() => {
-                setAutoEntryTab('lcu');
-                setAutoEntryIngest(pendingIngests[pendingIngests.length - 1] ?? null);
-                setAutoEntryOpen(true);
-              }}
-              className="px-2.5 py-1.5 rounded-lg bg-[#d8b56c]/14 hover:bg-[#d8b56c]/22 border border-[#d8b56c]/35 text-[#f2dfb0] font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
-            >
-              <Zap className="w-3.5 h-3.5" aria-hidden="true" />
-              桌面助手 · LCU 自动推数
-              {pendingIngests.length > 0 && (
-                <span className="px-1.5 rounded-full bg-emerald-400 text-[#0b0d12] text-[10px] font-bold">
-                  {pendingIngests.length}
-                </span>
-              )}
-            </button>
-            <button
-              type="button"
-              disabled={isReadOnlyView}
-              onClick={() => {
-                setOpenSidePanel('hooks');
-                scrollToHooksPanel();
-              }}
-              className="px-2.5 py-1.5 rounded-lg bg-[#d8b56c]/12 hover:bg-[#d8b56c]/22 border border-[#d8b56c]/35 text-[#f2dfb0] font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
-              title="直接展开持续把挂与单局单挑（1v1 / 1v4 围剿单挑）"
-            >
-              ⚔️ 把挂 / 单挑
-              {activeHookList.length + draft.adhocHooks.length > 0 && (
-                <span className="px-1.5 rounded-full bg-[#d8b56c] text-[#0b0d12] text-[10px] font-bold">
-                  {activeHookList.length + draft.adhocHooks.length}
-                </span>
-              )}
-            </button>
-            <button
-              type="button"
-              disabled={isReadOnlyView}
-              onClick={fillSimulatedData}
-              className="px-2.5 py-1.5 rounded-lg btn-ghost text-zinc-300 inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
-              title="填入随机伤害体验算分"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-[#e5c886]" aria-hidden="true" />
-              模拟
-            </button>
-            <button
-              type="button"
-              disabled={isReadOnlyView || !hasAnyTypedStats}
-              onClick={clearTypedStats}
-              className="px-2.5 py-1.5 rounded-lg btn-ghost text-zinc-400 hover:text-zinc-200 inline-flex items-center gap-1 cursor-pointer disabled:opacity-35"
-              title="清空本局已填数字"
-            >
-              <Eraser className="w-3.5 h-3.5" aria-hidden="true" />
-              清空
-            </button>
-          </div>
-        </div>
-
-        {/* Compact Roster & Columns Controls (player chips collapsed by default to keep damage input above the fold) */}
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex flex-wrap items-center gap-1.5">
+            <h2 className="text-sm font-semibold text-[#f5efe0] mr-1">
+              参战战绩（{draft.playerStats.length}人）
+            </h2>
             <button
               type="button"
               onClick={() => setShowRosterPicker((v) => !v)}
@@ -2813,14 +2743,101 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={() => setShowAdvancedCols((v) => !v)}
-            className="text-[11px] text-zinc-400 hover:text-[#e8cb8a] px-2 py-1 rounded-md hover:bg-white/[0.04] cursor-pointer"
-          >
-            {showAdvancedColumns ? '精简列' : '五杀 / 判垫底'}
-          </button>
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            <button
+              type="button"
+              disabled={isReadOnlyView}
+              onClick={() => {
+                setAutoEntryTab('lcu');
+                setAutoEntryIngest(pendingIngests[pendingIngests.length - 1] ?? null);
+                setAutoEntryOpen(true);
+              }}
+              className="px-2.5 py-1.5 rounded-lg bg-[#d8b56c]/14 hover:bg-[#d8b56c]/22 border border-[#d8b56c]/35 text-[#f2dfb0] font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+              title="查看桌面助手每局自动推来的战绩"
+            >
+              {assistantConnected && pendingIngests.length === 0 && (
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" aria-hidden="true" />
+              )}
+              <Zap className="w-3.5 h-3.5" aria-hidden="true" />
+              桌面助手
+              {pendingIngests.length > 0 && (
+                <span className="px-1.5 rounded-full bg-emerald-400 text-[#0b0d12] text-[10px] font-bold">
+                  {pendingIngests.length}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              aria-expanded={showMoreTools}
+              onClick={() => setShowMoreTools((v) => !v)}
+              className={`px-2.5 py-1.5 rounded-lg border inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                showMoreTools
+                  ? 'bg-[#d8b56c]/16 border-[#d8b56c]/40 text-[#f5e3b3] font-medium'
+                  : 'btn-ghost text-zinc-300'
+              }`}
+              title="截图识别、试算、清空、五杀列、212 抽签、马喽局"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+              更多
+              {showMoreTools ? (
+                <ChevronUp className="w-3 h-3" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="w-3 h-3" aria-hidden="true" />
+              )}
+            </button>
+          </div>
         </div>
+
+        {/* Less-used tools, one tap away */}
+        {showMoreTools && (
+          <div className="p-3 rounded-xl surface-recessed space-y-3 text-xs">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                disabled={isReadOnlyView}
+                onClick={() => {
+                  setAutoEntryTab('ocr');
+                  setAutoEntryIngest(null);
+                  setAutoEntryOpen(true);
+                }}
+                className="px-2.5 py-1.5 rounded-lg bg-emerald-500/12 hover:bg-emerald-500/20 border border-emerald-400/35 text-emerald-200 font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                title="上传结算截图，自动识别每人伤害"
+              >
+                <Camera className="w-3.5 h-3.5" aria-hidden="true" />
+                截图识别伤害
+              </button>
+              <button
+                type="button"
+                disabled={isReadOnlyView}
+                onClick={fillSimulatedData}
+                className="px-2.5 py-1.5 rounded-lg btn-ghost text-zinc-300 inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                title="填入随机伤害，看看怎么算分（不会自动保存）"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-[#e5c886]" aria-hidden="true" />
+                试算（随机填伤害）
+              </button>
+              <button
+                type="button"
+                disabled={isReadOnlyView || !hasAnyTypedStats}
+                onClick={clearTypedStats}
+                className="px-2.5 py-1.5 rounded-lg btn-ghost text-zinc-400 hover:text-zinc-200 inline-flex items-center gap-1 cursor-pointer disabled:opacity-35"
+                title="清空本局已填数字"
+              >
+                <Eraser className="w-3.5 h-3.5" aria-hidden="true" />
+                清空本局数字
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowAdvancedCols((v) => !v)}
+                aria-pressed={showAdvancedColumns}
+                className="px-2.5 py-1.5 rounded-lg btn-ghost text-zinc-300 inline-flex items-center gap-1 cursor-pointer"
+              >
+                {showAdvancedColumns ? '收起五杀 / 判垫底列' : '显示五杀 / 判垫底列'}
+              </button>
+            </div>
+            <ToolkitTab room={room} />
+          </div>
+        )}
 
         {showRosterPicker && (
           <div className="flex flex-wrap items-center gap-1.5 p-2.5 rounded-xl surface-recessed text-xs">
@@ -3029,8 +3046,9 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                     <th className="py-2 px-2 font-medium">违约垫底</th>
                   </>
                 )}
-                <th className="py-2 pl-2 text-right font-medium text-[#f2dfb0]">
-                  名次 / 本局净分
+                <th className="py-2 pl-2 text-right font-medium text-[#f2dfb0] whitespace-nowrap">
+                  <span className="hidden sm:inline">名次 / 本局净分</span>
+                  <span className="sm:hidden">名次 / 净分</span>
                 </th>
               </tr>
             </thead>
@@ -3124,6 +3142,16 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                                   <X className="w-3 h-3" aria-hidden="true" />
                                 </button>
                               )}
+                              {!showAdvancedColumns &&
+                                rules.metric.applyHandicap &&
+                                (s.handicapMultiplier ?? p?.handicapMultiplier ?? 1) !== 1 && (
+                                  <span
+                                    className="px-1.5 py-0.2 rounded bg-[#d8b56c]/16 border border-[#d8b56c]/30 text-[#e8cb8a] text-[10px] tabular-nums"
+                                    title="个人让分系数已生效"
+                                  >
+                                    ×{Number((s.handicapMultiplier ?? p?.handicapMultiplier ?? 1).toFixed(2))}
+                                  </span>
+                                )}
                               {!showAdvancedColumns && s.pentakills > 0 && (
                                 <span className="px-1.5 py-0.2 rounded bg-[#d8b56c]/16 text-[#f2dfb0] text-[10px]">
                                   五杀×{s.pentakills}
@@ -3287,7 +3315,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                               damage: Math.max(0, Number(e.target.value) || 0),
                             })
                           }
-                          className="w-28 sm:w-32 px-2.5 py-1.5 rounded-lg input-luxe text-sm text-[#f2dfb0] font-semibold tabular-nums focus:outline-none disabled:opacity-60"
+                          className="w-24 sm:w-32 px-2 sm:px-2.5 py-1.5 rounded-lg input-luxe text-sm text-[#f2dfb0] font-semibold tabular-nums focus:outline-none disabled:opacity-60"
                         />
                       </td>
                     )}
@@ -4894,18 +4922,22 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
       <section className="rounded-2xl surface-hero p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3 text-xs">
-            <span className="text-zinc-400">
-              零和守恒校验误差：
-              <strong
-                className={
-                  preview.zeroSumCheckCents === 0
-                    ? 'text-emerald-400 ml-0.5 tabular-nums'
-                    : 'text-rose-400 ml-0.5 tabular-nums'
-                }
+            {preview.zeroSumCheckCents === 0 ? (
+              <span
+                className="inline-flex items-center gap-1 text-emerald-300"
+                title="本局所有人的得分加起来正好是 0"
               >
-                {preview.zeroSumCheckCents}
-              </strong>
-            </span>
+                <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                分数已对平
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 text-rose-300">
+                <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+                分数没对平（差{' '}
+                <strong className="tabular-nums">{preview.zeroSumCheckCents}</strong>
+                ），请检查
+              </span>
+            )}
             {hasSidePotActivity && (
               <button
                 type="button"
@@ -4923,7 +4955,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
               className="w-full px-3 py-2 rounded-xl bg-amber-500/12 border border-amber-400/40 text-amber-200 text-xs flex flex-wrap items-center justify-between gap-2"
             >
               <span>
-                当前全员伤害/数据均为 0：请先在上方填写伤害，或点顶部「桌面助手 / 截图导入」填入战绩；若确实要记录 0 分空局，请再点一次右侧确认。
+                当前全员伤害/数据均为 0：请先在上方填写伤害，或点上方「桌面助手」（或在「更多」里截图识别）填入战绩；若确实要记录 0 分空局，请再点一次右侧确认。
               </span>
               <button
                 type="button"

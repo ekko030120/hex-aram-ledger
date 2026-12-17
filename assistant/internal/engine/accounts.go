@@ -23,12 +23,12 @@ const (
 
 // AccountContext describes which isolated account workspace is currently active in the assistant.
 type AccountContext struct {
-	Mode      string `json:"mode"`                // "manual" | "account" | "offline_checkout"
-	AccountID string `json:"accountId"`           // "_manual" or sanitized puuid
-	PUUID     string `json:"puuid,omitempty"`     // real puuid when Mode is account / offline_checkout
-	Name      string `json:"name,omitempty"`      // summoner name for account / offline_checkout
-	TagLine   string `json:"tagLine,omitempty"`   // riot tagLine when known
-	ReadOnly  bool   `json:"readOnly"`            // true only in offline_checkout
+	Mode      string `json:"mode"`              // "manual" | "account" | "offline_checkout"
+	AccountID string `json:"accountId"`         // "_manual" or sanitized puuid
+	PUUID     string `json:"puuid,omitempty"`   // real puuid when Mode is account / offline_checkout
+	Name      string `json:"name,omitempty"`    // summoner name for account / offline_checkout
+	TagLine   string `json:"tagLine,omitempty"` // riot tagLine when known
+	ReadOnly  bool   `json:"readOnly"`          // true only in offline_checkout
 }
 
 // AccountCloudBinding stores per-account cloud room binding under accounts/<accountId>/cloud_binding.json.
@@ -49,6 +49,10 @@ type legacyMigrationState struct {
 	LegacyServerURL    string          `json:"legacyServerUrl,omitempty"`
 	LegacyRoomCode     string          `json:"legacyRoomCode,omitempty"`
 	LegacyPin          string          `json:"legacyPin,omitempty"`
+	// SharedAbsorbed lists every game/night already folded into the shared ledger, so a game deleted
+	// there is never merged back in.
+	SharedAbsorbed       map[string]bool `json:"sharedAbsorbed,omitempty"`
+	SharedBindingAdopted bool            `json:"sharedBindingAdopted,omitempty"`
 }
 
 type summonerInfo struct {
@@ -206,10 +210,11 @@ func (e *Engine) saveLegacyMigrationState(st legacyMigrationState) {
 
 // prepareLegacyStorageOnStart seeds machine-local shared remarks from any legacy root damage_session.json,
 // migrates purely manual legacy files into accounts/_manual/, and preserves legacy root cloud room binding
-// for the account that owns the legacy data.
-func (e *Engine) prepareLegacyStorageOnStart(legacySrv, legacyRoom, legacyPin string) {
+// for the account that owns the legacy data. With one ledger for every account (the default) it also
+// folds the legacy files and every account's own ledger into it.
+func (e *Engine) prepareLegacyStorageOnStart(legacySrv, legacyRoom, legacyPin string) (logMsg string) {
 	if e.dataDir == "" {
-		return
+		return ""
 	}
 	e.migrationMu.Lock()
 	defer e.migrationMu.Unlock()
@@ -256,9 +261,24 @@ func (e *Engine) prepareLegacyStorageOnStart(legacySrv, legacyRoom, legacyPin st
 		}
 	}
 
+	if !e.cfg.SeparateAccountLedgers {
+		// First start of the shared ledger after a version before 2.5: that save becomes it as a whole
+		// (room roster, groups, side games and settings included); everything else is merged in below.
+		restored, _ := damage.CopyWorkspaceIfAbsent(legacySessionPath, legacyArchivePath, e.accountSessionPath(ManualAccountID), e.accountArchivePath(ManualAccountID))
+		res, err := damage.AbsorbWorkspaces(e.accountSessionPath(ManualAccountID), e.remarksFilePath(), e.sharedLedgerSources(), st.SharedAbsorbed, time.Time{})
+		if err == nil && rememberSharedAbsorbed(&st, res.Keys) {
+			dirty = true
+		}
+		logMsg = sharedMergeLog(restored, res)
+		if e.adoptSharedCloudBinding(&st) {
+			dirty = true
+		}
+	}
+
 	if dirty {
 		e.saveLegacyMigrationState(st)
 	}
+	return logMsg
 }
 
 func (e *Engine) ensureAccountMigrated(puuid, accountID, gameName string) bool {
@@ -491,7 +511,11 @@ func (e *Engine) verifyBoundRoomForAccount(expectedAccountID, srv, code, pin str
 func (e *Engine) applyCurrentSummoner(ctx context.Context, client *lcu.Client, info summonerInfo) (accountSwitched bool, firstAcquire bool) {
 	e.accountMu.Lock()
 	defer e.accountMu.Unlock()
+	return e.applyCurrentSummonerLocked(ctx, client, info)
+}
 
+// applyCurrentSummonerLocked is applyCurrentSummoner for a caller that holds accountMu.
+func (e *Engine) applyCurrentSummonerLocked(ctx context.Context, client *lcu.Client, info summonerInfo) (accountSwitched bool, firstAcquire bool) {
 	puuid := lcu.CleanPUUID(info.PUUID)
 	accountID := sanitizeAccountID(puuid)
 	name := strings.TrimSpace(info.Name)
@@ -505,7 +529,12 @@ func (e *Engine) applyCurrentSummoner(ctx context.Context, client *lcu.Client, i
 	prevAccountID := e.activeAccountID
 	prevAccountMode := e.accountMode
 	wasCloudActive := e.cloudTelemetryActive
+	separate := e.cfg.SeparateAccountLedgers
 	e.mu.RUnlock()
+
+	if !separate && puuid != "" {
+		return e.applySummonerSharedLocked(ctx, info, puuid, name, tagLine, prevLocalPUUID, prevAccountID, prevAccountMode, wasCloudActive)
+	}
 
 	needStorageSwitch := accountID != "" && (prevAccountID != accountID || prevAccountMode == AccountModeManual)
 	exitingOfflineSameAccount := accountID != "" && prevAccountID == accountID && prevAccountMode == AccountModeOfflineCheckout

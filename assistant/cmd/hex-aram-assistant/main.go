@@ -225,6 +225,27 @@ func openAppWindow(targetURL string) {
 	}
 }
 
+func openExternalURL(rawURL string) error {
+	trimmed := strings.TrimSpace(rawURL)
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.Host == "" {
+		return fmt.Errorf("无效的网址")
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return fmt.Errorf("仅支持打开 http/https 链接")
+	}
+	if runtime.GOOS != "windows" {
+		return nil
+	}
+	cmd := exec.Command("rundll32", "url.dll,FileProtocolHandler", parsed.String())
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() { _ = cmd.Wait() }()
+	return nil
+}
+
 func buildUIQuery(light bool, tab int, backdropMode int) string {
 	q := url.Values{}
 	if light {
@@ -1127,6 +1148,59 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 		snap := eng.Snapshot()
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "roomCode": snap.RoomCode, "roomName": snap.RoomName})
 	})
+	mux.HandleFunc("/api/cloud/create-room", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		if rejectIfOfflineReadOnly(w) {
+			return
+		}
+		var body struct {
+			ServerURL string `json:"serverUrl"`
+			RoomName  string `json:"roomName"`
+			Pin       string `json:"pin"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body); err != nil && err != io.EOF {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无效的请求体"})
+			return
+		}
+		cCtx, cCancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cCancel()
+		created, err := eng.CreateAndBindCloudRoom(cCtx, body.ServerURL, body.RoomName, body.Pin)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		snap := eng.Snapshot()
+		srv := protocol.NormalizeServerURL(snap.ServerURL)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":        true,
+			"roomCode":  created.RoomCode,
+			"roomName":  created.Room.Name,
+			"serverUrl": srv,
+			"shareUrl":  fmt.Sprintf("%s/?join=%s", srv, url.QueryEscape(created.RoomCode)),
+			"viewUrl":   fmt.Sprintf("%s/?join=%s&mode=view", srv, url.QueryEscape(created.RoomCode)),
+		})
+	})
+	mux.HandleFunc("/api/open-url", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		var body struct {
+			URL string `json:"url"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 8<<10)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无效的请求体"})
+			return
+		}
+		if err := openExternalURL(body.URL); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	})
 	mux.HandleFunc("/api/connect-uri", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
@@ -1417,6 +1491,21 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 			return
 		}
 		eng.SetAutoRecordSolo(body.AutoRecordSolo)
+		writeJSON(w, http.StatusOK, eng.Snapshot())
+	})
+	mux.HandleFunc("/api/prefs/account-ledgers", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		var body struct {
+			SeparateAccountLedgers bool `json:"separateAccountLedgers"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 8<<10)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无效的请求体"})
+			return
+		}
+		eng.SetSeparateAccountLedgers(r.Context(), body.SeparateAccountLedgers)
 		writeJSON(w, http.StatusOK, eng.Snapshot())
 	})
 	mux.HandleFunc("/api/crew/confirm", func(w http.ResponseWriter, r *http.Request) {

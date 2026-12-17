@@ -262,6 +262,25 @@
     }
     .icon-btn:hover { background: var(--bg-hover); border-color: var(--border-strong); }
     .icon-btn.icon-only { width: 34px; padding: 0; justify-content: center; }
+    .icon-btn.cloud-ok { color: var(--ok); border-color: var(--ok-border); background: var(--ok-soft); }
+    .cloud-bound-card {
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--ok-border);
+      background: var(--ok-soft);
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .cloud-bound-card.show { display: flex; }
+    .cloud-bound-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
+    .cloud-bound-code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-weight: 800;
+      font-size: 13.5px;
+      letter-spacing: 0.08em;
+      color: var(--ok);
+    }
 
     /* Responsive Topbar & Main Padding for Split-Screen / High-DPI Laptops */
     @media (max-width: 920px) {
@@ -559,7 +578,7 @@
     .qs-steps li.current .qs-num { background: var(--accent); color: #fff; }
     .qs-foot { font-size: 11.5px; color: var(--text-muted); }
 
-    .sync-tag { display: none; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 600; border: 1px solid var(--border); color: var(--text-sec); background: var(--bg-recess); white-space: nowrap; }
+    .sync-tag { display: none; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 600; border: 1px solid var(--border); color: var(--text-sec); background: var(--bg-recess); white-space: nowrap; cursor: pointer; }
     .sync-tag.show { display: inline-flex; }
     .sync-tag.ok { color: var(--ok); border-color: var(--ok-border); background: var(--ok-soft); }
     .sync-tag.warn { color: var(--warn); border-color: var(--warn-border); background: var(--warn-soft); }
@@ -2152,6 +2171,9 @@
         <button type="button" class="icon-btn" id="topUpdateBtn" onclick="openUpdateModal()" style="display:none;border-color:var(--accent-border);background:var(--accent-soft);color:var(--accent);" title="查看新版本并一键更新">
           <span id="topUpdateBtnText">⬆ 更新</span>
         </button>
+        <button type="button" class="icon-btn" id="topCloudBtn" onclick="openCloudSyncSection()" title="一键开云端房，让朋友在手机上看实时总分与清分方案">
+          <span id="topCloudBtnText">☁ 手机同看</span>
+        </button>
         <button type="button" class="icon-btn icon-only" id="themeBtn" onclick="toggleTheme()" title="切换暗色 / 暖羊皮纸浅色主题" aria-label="切换主题">
           <span id="themeIcon">☀️</span>
         </button>
@@ -2268,7 +2290,7 @@
               <button type="button" class="mode-pill" data-mode="custom10" onclick="changeMode('custom10')">十人自定义</button>
             </div>
             <span class="factor-chip boosted" id="autoModeTag" style="display:none;" title="212 要 5 人、2+2 要 4 人；人不够时自动按各自为战算，人齐了自动回到你选的玩法"></span>
-            <span class="sync-tag" id="setupSyncTag" title="分组 / 模式是否已同步到云端房间（朋友手机上的网页）"></span>
+            <span class="sync-tag" id="setupSyncTag" onclick="openCloudSyncSection()" title="分组 / 模式是否已同步到云端房间（点此复制分享链接或管理同步）"></span>
           </div>
           <div class="btn-row" id="matchToolbarRight">
             <button type="button" class="btn btn-sm" id="jumpHooksBtn" onclick="jumpToHookCreator()" title="新增持续把挂或单局单挑">⚔️ 把挂 / 单挑</button>
@@ -2306,7 +2328,7 @@
             <li id="qsStep2"><span class="qs-num">2</span><div><strong>创建或加入大乱斗房间</strong><div class="sub-tag" id="qsStep2Text">房间里的人会自动出现在下方</div></div></li>
             <li id="qsStep3"><span class="qs-num">3</span><div><strong>选模式 → 抽签 → 开打</strong><div class="sub-tag">打完自动读取伤害并结算</div></div></li>
           </ol>
-          <div class="qs-foot">没开客户端也能用：点下面玩家旁的 ✏️ 改成朋友的名字，赛后到「结算 → 录入 / 重开」手动填伤害。朋友想用手机看：点右上「管理 → 云端多设备同步」填网页上的房号。</div>
+          <div class="qs-foot">没开客户端也能用：点下面玩家旁的 ✏️ 改成朋友的名字，赛后到「结算 → 录入 / 重开」手动填伤害。朋友想用手机看：点右上「☁ 手机同看 → 一键开云端房」，再复制链接发群里。</div>
         </section>
 
         <section class="live-telemetry-panel" id="liveTelemetryPanel" aria-label="对局实时动态"></section>
@@ -2531,6 +2553,18 @@
         </div>
       </div>
 
+      <!-- 3b. Account switching: one ledger by default -->
+      <div class="side-sec">
+        <div class="side-sec-title"><span>换号算分</span></div>
+        <div style="font-size:12px;color:var(--text-sec);">
+          默认本机所有账号共用同一个算分板：换号、关客户端都不拆开，谁跟谁一起按房间里的人来。
+        </div>
+        <label class="update-opt-row" style="padding-top:4px;border-top:1px dashed var(--border);">
+          <span>每个登录账号各用各的算分板（几个人共用这台电脑时再打开）</span>
+          <input type="checkbox" id="separateLedgersChk" onchange="toggleSeparateLedgers(this.checked)" style="width:auto;accent-color:var(--accent);cursor:pointer;" />
+        </label>
+      </div>
+
       <!-- 4. Banned Hextech Augments Detection -->
       <div class="side-sec">
         <div class="side-sec-title">
@@ -2548,7 +2582,7 @@
       </div>
 
       <!-- 5. Optional Cloud Room Sync -->
-      <div class="side-sec">
+      <div class="side-sec" id="cloudSyncSec">
         <div class="side-sec-title">
           <span>可选 · 云端多设备同步</span>
           <span class="sub-tag" id="cloudStateTag">未绑定</span>
@@ -2556,13 +2590,25 @@
         <div style="font-size:11.5px;color:var(--text-sec);">
           异地好友可用手机打开 <strong>hd.thewzy.com</strong> 实时查看本局战绩，不绑定也可 100% 离线单机使用。
         </div>
+        <div class="cloud-bound-card" id="cloudBoundCard">
+          <div class="cloud-bound-head">
+            <span>已连房间 <span class="cloud-bound-code" id="cloudBoundCode">-</span></span>
+            <span class="sub-tag" id="cloudBoundRoomName" style="max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span>
+          </div>
+          <div class="btn-row">
+            <button type="button" class="btn btn-primary btn-sm" onclick="copyBoundWebLink('view')">复制看分链接</button>
+            <button type="button" class="btn btn-sm" onclick="openBoundWebRoom()">打开网页版</button>
+            <button type="button" class="btn btn-sm" onclick="copyBoundWebLink('edit')">复制协作链接</button>
+          </div>
+        </div>
+        <button type="button" class="btn btn-primary btn-sm" id="cloudCreateBtn" onclick="createAndBindCloudRoom()" style="width:100%;">✨ 一键开云端房（给朋友手机看）</button>
         <input type="text" id="cloudServerInput" placeholder="同步域名（默认 https://hd.thewzy.com）" />
         <div style="display:grid;grid-template-columns:1fr 110px;gap:8px;">
-          <input type="text" id="cloudRoomInput" placeholder="输入 6 位云端房号" />
+          <input type="text" id="cloudRoomInput" placeholder="或输入 6 位云端房号" />
           <input type="password" id="cloudPinInput" placeholder="房间口令(可选)" />
         </div>
         <div class="btn-row">
-          <button type="button" class="btn btn-primary btn-sm" id="cloudBindBtn" onclick="bindCloudRoom()">连接同步</button>
+          <button type="button" class="btn btn-sm" id="cloudBindBtn" onclick="bindCloudRoom()">连接已有房号</button>
           <button type="button" class="btn btn-sm" id="cloudRepushBtn" onclick="repushLast()">补推最近战绩</button>
           <button type="button" class="btn btn-danger btn-sm" id="unbindCloudBtn" onclick="unbindCloudRoom()" style="display:none;">断开云端同步</button>
         </div>
@@ -2579,7 +2625,7 @@
           <span class="sub-tag" id="sideUpdateStatusTag">检测中</span>
         </div>
         <div style="font-size:12px;color:var(--text-sec);" id="sideUpdateSummary">
-          当前版本 v2.5.3 · 支持内置校验与一键热更新
+          当前版本 v2.5.4 · 支持内置校验与一键热更新
         </div>
         <div class="btn-row">
           <button type="button" class="btn btn-sm" id="sideCheckUpdateBtn" onclick="checkForUpdates(true)">检查更新</button>
@@ -2599,7 +2645,7 @@
       <div class="side-sec">
         <div class="side-sec-title">
           <span>客户端连接诊断</span>
-          <span class="sub-tag" id="verTag">v2.5.3</span>
+          <span class="sub-tag" id="verTag">v2.5.4</span>
         </div>
         <div class="diag-row"><span>本机客户端 (LCU)</span><strong id="diagLcu">检测中</strong></div>
         <div class="diag-row"><span>WebSocket 实时流</span><strong id="diagWs">待机</strong></div>
@@ -3496,6 +3542,17 @@
 
       if (sys?.hudVisible || sys?.update?.updateAvailable) showManageDot = true;
       dot.style.display = showManageDot ? 'block' : 'none';
+
+      const topCloudBtn = document.getElementById('topCloudBtn');
+      const topCloudTxt = document.getElementById('topCloudBtnText');
+      if (topCloudBtn && topCloudTxt) {
+        const isBound = sys?.cloudStatus === 'connected' && Boolean(sys?.roomCode);
+        topCloudBtn.classList.toggle('cloud-ok', isBound);
+        topCloudTxt.textContent = isBound ? `● ${sys.roomCode}` : '☁ 手机同看';
+        topCloudBtn.title = isBound
+          ? `已连云端房间 ${sys.roomCode}（点此复制分享链接、打开网页版或断开）`
+          : '一键开云端房，让朋友在手机上看实时总分与清分方案';
+      }
 
       const validRounds = dmg?.leaderboard?.validRounds || 0;
       const badge = document.getElementById('tabRoundBadge');
@@ -5077,9 +5134,11 @@
     function renderSideDiagnostics() {
       const sys = state.sys;
       if (!sys) return;
-      document.getElementById('verTag').textContent = 'v' + (sys.version || '2.5.3');
+      document.getElementById('verTag').textContent = 'v' + (sys.version || '2.5.4');
       const autoSoloChk = document.getElementById('autoRecordSoloChk');
       if (autoSoloChk) autoSoloChk.checked = Boolean(sys.autoRecordSolo);
+      const sepLedgersChk = document.getElementById('separateLedgersChk');
+      if (sepLedgersChk && document.activeElement !== sepLedgersChk) sepLedgersChk.checked = Boolean(sys.separateAccountLedgers);
       const crewDiagEl = document.getElementById('diagCrew');
       if (crewDiagEl) {
         const cs = sys.crewStats;
@@ -5107,6 +5166,8 @@
           if (el.id !== 'exitDemoBtn') el.disabled = readOnly;
         });
       }
+      const cloudCreateBtn = document.getElementById('cloudCreateBtn');
+      if (cloudCreateBtn) cloudCreateBtn.disabled = readOnly;
       const cloudBindBtn = document.getElementById('cloudBindBtn');
       if (cloudBindBtn) cloudBindBtn.disabled = readOnly;
       const cloudRepushBtn = document.getElementById('cloudRepushBtn');
@@ -5114,6 +5175,14 @@
 
       const csTag = document.getElementById('cloudStateTag');
       const unbindBtn = document.getElementById('unbindCloudBtn');
+      const boundCard = document.getElementById('cloudBoundCard');
+      const boundCodeEl = document.getElementById('cloudBoundCode');
+      const boundNameEl = document.getElementById('cloudBoundRoomName');
+      const isConnectedRoom = !readOnly && sys.cloudStatus === 'connected' && Boolean(sys.roomCode);
+      if (boundCard) boundCard.classList.toggle('show', isConnectedRoom);
+      if (boundCodeEl) boundCodeEl.textContent = isConnectedRoom ? sys.roomCode : '-';
+      if (boundNameEl) boundNameEl.textContent = isConnectedRoom ? (sys.roomName || '') : '';
+      if (cloudCreateBtn) cloudCreateBtn.style.display = isConnectedRoom ? 'none' : 'inline-flex';
       const hasCloudBinding = !readOnly && Boolean(sys.roomCode || sys.cloudStatus === 'connected' || sys.cloudStatus === 'error');
       if (unbindBtn) {
         unbindBtn.style.display = hasCloudBinding ? 'inline-flex' : 'none';
@@ -5828,6 +5897,26 @@
           ? '已开启：单排路人局也会自动计入并推送云端'
           : '已恢复单排防污染门禁：纯单排仅本机 HUD 显示，不自动计入与推云端');
       } catch (e) { showToast(e.message); }
+    }
+
+    async function toggleSeparateLedgers(enabled) {
+      const chk = document.getElementById('separateLedgersChk');
+      if (chk) chk.disabled = true;
+      try {
+        state.sys = await postJSON('/api/prefs/account-ledgers', { separateAccountLedgers: Boolean(enabled) });
+        state.archiveLoadedAt = 0;
+        state.archiveView = null;
+        await refreshData({ force: true, damage: true });
+        if (state.tab === 2) loadArchive(false);
+        showToast(enabled
+          ? '已打开：之后每个账号各用各的算分板；之前的记录留在共用算分板里，关掉这个选项会合并回来'
+          : '已改回共用同一个算分板：各账号的记录已合并（重复的局不会算两次）');
+      } catch (e) {
+        if (chk) chk.checked = !enabled;
+        showToast(e.message);
+      } finally {
+        if (chk) chk.disabled = false;
+      }
     }
 
     function jumpToHookCreator() {
@@ -6588,6 +6677,68 @@
       } catch (e) { showToast(e.message); }
     }
 
+    function openCloudSyncSection() {
+      toggleSideDrawer(true);
+      setTimeout(() => {
+        const sec = document.getElementById('cloudSyncSec');
+        if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 80);
+    }
+
+    function getBoundWebUrl(mode) {
+      const sys = state.sys || {};
+      const code = (sys.roomCode || '').trim().toUpperCase();
+      if (!code) return '';
+      const base = (sys.serverUrl || 'https://hd.thewzy.com').trim().replace(/\/+$/, '') || 'https://hd.thewzy.com';
+      return mode === 'view'
+        ? `${base}/?join=${encodeURIComponent(code)}&mode=view`
+        : `${base}/?join=${encodeURIComponent(code)}`;
+    }
+
+    async function copyBoundWebLink(mode) {
+      const url = getBoundWebUrl(mode);
+      const code = (state.sys?.roomCode || '').trim().toUpperCase();
+      if (!url) return;
+      const label = mode === 'view'
+        ? `已复制房间 ${code} 看分链接（只读），发到开黑群即可扫码/点开看总分`
+        : `已复制房间 ${code} 协作链接，队友点开可一起记分`;
+      await copyTextSafe(url, label);
+    }
+
+    async function openBoundWebRoom() {
+      const url = getBoundWebUrl('edit');
+      if (!url) return;
+      try {
+        await postJSON('/api/open-url', { url });
+        showToast('已在浏览器打开网页版房间');
+      } catch (e) {
+        showToast(e.message || '打开浏览器失败');
+      }
+    }
+
+    async function createAndBindCloudRoom() {
+      const btn = document.getElementById('cloudCreateBtn');
+      const serverUrl = (document.getElementById('cloudServerInput')?.value || '').trim();
+      const pin = (document.getElementById('cloudPinInput')?.value || '').trim();
+      if (btn) { btn.disabled = true; btn.textContent = '正在创建云端房间…'; }
+      try {
+        const res = await postJSON('/api/cloud/create-room', { serverUrl, pin });
+        await refreshData();
+        if (res.viewUrl) {
+          await copyTextSafe(res.viewUrl, `已开房 ${res.roomCode} 并复制看分链接，直接发到开黑群即可！`);
+        } else {
+          showToast(`已创建并绑定云端房间 ${res.roomCode}`);
+        }
+      } catch (e) {
+        showToast(e.message || '一键开云端房失败');
+      } finally {
+        if (btn) {
+          btn.disabled = isReadOnlyCheckout();
+          btn.textContent = '✨ 一键开云端房（给朋友手机看）';
+        }
+      }
+    }
+
     async function bindCloudRoom() {
       const serverUrl = document.getElementById('cloudServerInput').value.trim();
       const roomInput = document.getElementById('cloudRoomInput').value.trim();
@@ -6923,7 +7074,7 @@
         }
       }
       if (sideSum) {
-        const curV = u.currentVersion || sys.version || '2.5.3';
+        const curV = u.currentVersion || sys.version || '2.5.4';
         const checked = u.checkedAt ? ` · 上次检查 ${u.checkedAt}` : '';
         if (u.updateAvailable && u.latestVersion) {
           sideSum.textContent = `当前 v${curV} → 最新 v${u.latestVersion}${u.downloadSize ? ' (' + fmtMB(u.downloadSize) + ')' : ''}${checked}`;
@@ -7063,7 +7214,7 @@
         } else if (res.phase === 'error') {
           showToast('检查更新失败：' + (res.error || '网络异常'));
         } else {
-          showToast(`当前 v${res.currentVersion || state.sys?.version || '2.5.3'} 已是最新版本`);
+          showToast(`当前 v${res.currentVersion || state.sys?.version || '2.5.4'} 已是最新版本`);
         }
       } catch (e) {
         showToast('检查更新失败：' + e.message);

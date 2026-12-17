@@ -7,7 +7,6 @@ import {
   createRemoteRoom,
   deleteRemoteRoom,
   fetchDownloadsManifest,
-  fetchLobbyTables,
   fetchNetworkInfo,
   fetchReleaseManifest,
   fetchRemoteRoom,
@@ -23,8 +22,6 @@ import {
   AssistantSetupPayload,
   DownloadArtifactInfo,
   LiveTelemetryPayload,
-  LobbyStats,
-  LobbyTableSummary,
   MatchIngestPayload,
   RecentCloudTable,
   ReleaseManifest,
@@ -212,9 +209,6 @@ export function useLiveRoomSync({
   const [serverHealth, setServerHealth] = useState<SyncServerHealth | null>(null);
   const [networkInfo, setNetworkInfo] = useState<SyncNetworkInfo | null>(null);
 
-  const [lobbyTables, setLobbyTables] = useState<LobbyTableSummary[]>([]);
-  const [lobbyStats, setLobbyStats] = useState<LobbyStats | null>(null);
-  const [lobbyLoading, setLobbyLoading] = useState<boolean>(false);
   const [recentTables, setRecentTables] = useState<RecentCloudTable[]>(() =>
     loadRecentTables()
   );
@@ -317,27 +311,6 @@ export function useLiveRoomSync({
     }
   }, []);
 
-  const refreshLobby = useCallback(
-    async (opts?: { baseUrl?: string; status?: 'open' | 'settled' | 'all'; q?: string }) => {
-      const base = normalizeBaseUrl(
-        opts?.baseUrl !== undefined ? opts.baseUrl : serverBaseUrl
-      );
-      setLobbyLoading(true);
-      const res = await fetchLobbyTables(base, {
-        status: opts?.status,
-        q: opts?.q,
-      });
-      setLobbyLoading(false);
-      if (res.ok) {
-        setLobbyTables(res.data.tables || []);
-        setLobbyStats(res.data.stats || null);
-        return true;
-      }
-      return false;
-    },
-    [serverBaseUrl]
-  );
-
   const applyReleaseManifest = useCallback(
     (manifest: ReleaseManifest | null, sourceBase: string = '') => {
       if (!manifest) return;
@@ -387,7 +360,6 @@ export function useLiveRoomSync({
           fetchNetworkInfo(base),
           fetchDownloadsManifest(base),
           fetchReleaseManifest(base),
-          refreshLobby({ baseUrl: base }),
         ]);
         lastReleaseCheckAtRef.current = Date.now();
         setNetworkInfo(net);
@@ -399,7 +371,7 @@ export function useLiveRoomSync({
       setServerHealth(null);
       return false;
     },
-    [applyReleaseManifest, refreshLobby, serverBaseUrl]
+    [applyReleaseManifest, serverBaseUrl]
   );
 
   const clearPendingPushes = useCallback(() => {
@@ -700,7 +672,7 @@ export function useLiveRoomSync({
                   ]
             );
             onNotifyRef.current?.(
-              `收到客户端自动推送战绩（${data.ingest.queueName} · ${data.ingest.players.length}人），可在「快速记一局」一键填入！`
+              `收到桌面助手推来的战绩（${data.ingest.queueName} · ${data.ingest.players.length}人），可在「记一局」一键填入！`
             );
           }
         } catch {
@@ -832,7 +804,6 @@ export function useLiveRoomSync({
         lastJoinedAt: new Date().toISOString(),
       });
       openSseStream(nextSess, { selectOnSnapshot: false });
-      void refreshLobby({ baseUrl: base });
       onNotifyRef.current?.(`云端开桌成功！房号 ${nextSess.roomCode}，发链接给各地队友即可上桌`);
       return { ok: true as const, roomCode: nextSess.roomCode };
     },
@@ -841,7 +812,6 @@ export function useLiveRoomSync({
       clearPendingPushes,
       openSseStream,
       recordRecentTable,
-      refreshLobby,
       serverBaseUrl,
       setStatusSynced,
     ]
@@ -947,7 +917,6 @@ export function useLiveRoomSync({
         lastJoinedAt: new Date().toISOString(),
       });
       openSseStream(nextSess, { selectOnSnapshot: true });
-      void refreshLobby({ baseUrl: base });
 
       if (tableStatus === 'settled') {
         onNotifyRef.current?.(
@@ -976,7 +945,6 @@ export function useLiveRoomSync({
       clearPendingPushes,
       openSseStream,
       recordRecentTable,
-      refreshLobby,
       serverBaseUrl,
       setStatusSynced,
     ]
@@ -1083,19 +1051,14 @@ export function useLiveRoomSync({
         status: nextStatus,
         lastJoinedAt: new Date().toISOString(),
       });
-      void refreshLobby({ baseUrl: currentSess.serverBaseUrl });
       if (patch.status === 'settled') {
         onNotifyRef.current?.('本桌已标记「清分归档」，当前已锁定为最终只读统计视图！');
       } else if (patch.status === 'open') {
         onNotifyRef.current?.('已重新开启本桌协作算分！');
-      } else if (patch.visibility === 'public') {
-        onNotifyRef.current?.('本桌已设为「大厅公开」，同群好友可在大厅直接点进');
-      } else if (patch.visibility === 'private') {
-        onNotifyRef.current?.('本桌已设为「私密桌」，仅凭房号或邀请链接可进入');
       }
       return { ok: true };
     },
-    [recordRecentTable, refreshLobby, updateSessionRefAndState]
+    [recordRecentTable, updateSessionRefAndState]
   );
 
   const executePush = useCallback(
@@ -1342,14 +1305,12 @@ export function useLiveRoomSync({
       return { ok: false, error: res.error };
     }
     const deletedCode = currentSess.roomCode;
-    const base = currentSess.serverBaseUrl;
     removeHostToken(deletedCode);
     removeRecentTable(deletedCode);
     disconnect();
-    void refreshLobby({ baseUrl: base });
     onNotifyRef.current?.(`已解散云端房间 ${deletedCode}（本地数据副本仍保留）`);
     return { ok: true };
-  }, [disconnect, refreshLobby, removeRecentTable]);
+  }, [disconnect, removeRecentTable]);
 
   // Auto-probe server & auto-join via URL query (?join=CODE&mode=view|edit&syncServer=...) on mount.
   // React 19 StrictMode safe: only marks initCompletedRef inside the timer callback so double-mount
@@ -1558,9 +1519,6 @@ export function useLiveRoomSync({
     serverOnline,
     serverHealth,
     networkInfo,
-    lobbyTables,
-    lobbyStats,
-    lobbyLoading,
     recentTables,
     removeRecentTable,
     session,
@@ -1583,7 +1541,6 @@ export function useLiveRoomSync({
     needsPinVerification,
     isEffectiveReadOnly: isReadOnlyView || isTableSettled || needsPinVerification,
     probeServer,
-    refreshLobby,
     hostCurrentRoom,
     joinRoom,
     joinSeat,

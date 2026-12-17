@@ -24,20 +24,24 @@ import (
 )
 
 // AppVersion is the semantic version of this binary (overridable via -ldflags -X).
-var AppVersion = "2.5.3"
+var AppVersion = "2.5.4"
 
 // SavedConfig persists non-sensitive assistant settings under %LOCALAPPDATA%\HexAramAssistant.
 type SavedConfig struct {
-	ServerURL            string `json:"serverUrl"`
-	RoomCode             string `json:"roomCode"`
-	Pin                  string `json:"pin,omitempty"`
-	IncludeAllTeams      bool   `json:"includeAllTeams,omitempty"`
-	AutoOpenHUD          bool   `json:"autoOpenHud,omitempty"`
-	AutoRecordSolo       bool   `json:"autoRecordSolo,omitempty"`
+	ServerURL                 string `json:"serverUrl"`
+	RoomCode                  string `json:"roomCode"`
+	Pin                       string `json:"pin,omitempty"`
+	IncludeAllTeams           bool   `json:"includeAllTeams,omitempty"`
+	AutoOpenHUD               bool   `json:"autoOpenHud,omitempty"`
+	AutoRecordSolo            bool   `json:"autoRecordSolo,omitempty"`
 	AutoCheckUpdate           *bool  `json:"autoCheckUpdate,omitempty"`
 	AutoInstallUpdate         bool   `json:"autoInstallUpdate,omitempty"`
 	SkippedUpdateVersion      string `json:"skippedUpdateVersion,omitempty"`
 	AcceptedDisclaimerVersion string `json:"acceptedDisclaimerVersion,omitempty"`
+	// SeparateAccountLedgers gives every logged-in LOL account its own ledger. Off by default: one
+	// ledger for every account on this computer, because who played is read from the room, not from
+	// which account happens to be logged in here.
+	SeparateAccountLedgers bool `json:"separateAccountLedgers,omitempty"`
 }
 
 // LogEntry records an assistant status event for display in the local UI.
@@ -92,6 +96,7 @@ type Snapshot struct {
 
 	// Smart crew detection & solo-queue guard status
 	AutoRecordSolo                bool                     `json:"autoRecordSolo"`
+	SeparateAccountLedgers        bool                     `json:"separateAccountLedgers"`
 	LiveTelemetryCloudPaused      bool                     `json:"liveTelemetryCloudPaused,omitempty"`
 	LiveTelemetryCloudPauseReason string                   `json:"liveTelemetryCloudPauseReason,omitempty"`
 	PendingCrewConfirm            *PendingCrewConfirmation `json:"pendingCrewConfirm,omitempty"`
@@ -311,6 +316,7 @@ func New(opts Options) *Engine {
 			cfg.IncludeAllTeams = loaded.IncludeAllTeams
 			cfg.AutoOpenHUD = loaded.AutoOpenHUD
 			cfg.AutoRecordSolo = loaded.AutoRecordSolo
+			cfg.SeparateAccountLedgers = loaded.SeparateAccountLedgers
 			cfg.AutoCheckUpdate = loaded.AutoCheckUpdate
 			cfg.AutoInstallUpdate = loaded.AutoInstallUpdate
 			cfg.SkippedUpdateVersion = strings.TrimSpace(loaded.SkippedUpdateVersion)
@@ -371,7 +377,7 @@ func New(opts Options) *Engine {
 		backfillRetryDelay:   350 * time.Millisecond,
 		coplayTailDelay:      80 * time.Millisecond,
 	}
-	e.prepareLegacyStorageOnStart(legacySrv, legacyRoom, legacyPin)
+	startMergeLog := e.prepareLegacyStorageOnStart(legacySrv, legacyRoom, legacyPin)
 	e.damage = damage.NewEngineWithOptions(damage.EngineOptions{
 		StoragePath:     e.accountSessionPath(ManualAccountID),
 		RemarksPath:     e.remarksFilePath(),
@@ -424,6 +430,9 @@ func New(opts Options) *Engine {
 		CanAutoInstall: e.IsSafeToAutoInstall,
 	})
 	e.addLog("info", "海克斯大乱斗桌面助手已启动（本地只读接口模式，零侵入、纯净零干扰）")
+	if startMergeLog != "" {
+		e.addLog("ok", startMergeLog)
+	}
 	go e.runDamageFanout()
 	return e
 }
@@ -745,6 +754,7 @@ func (e *Engine) Snapshot() Snapshot {
 		Update:                        e.upd.Snapshot(),
 		AcceptedDisclaimerVersion:     e.cfg.AcceptedDisclaimerVersion,
 		AutoRecordSolo:                e.cfg.AutoRecordSolo,
+		SeparateAccountLedgers:        e.cfg.SeparateAccountLedgers,
 		LiveTelemetryCloudPaused:      liveCloudPaused,
 		LiveTelemetryCloudPauseReason: livePauseReason,
 		PendingCrewConfirm:            pendingCrew,
@@ -1799,7 +1809,20 @@ func (e *Engine) resetLCUSessionState() {
 	e.resetCrewState()
 	e.damage.ClearLiveLobby()
 
-	if prevAccountMode == AccountModeAccount && prevAccountID != "" && prevAccountID != ManualAccountID {
+	if prevAccountMode == AccountModeAccount && (prevAccountID == "" || prevAccountID == ManualAccountID) {
+		// One ledger for every account: closing the client changes nothing about tonight's games.
+		e.mu.Lock()
+		e.accountMode = AccountModeManual
+		e.activeAccountID = ManualAccountID
+		e.accountPUUID = ""
+		e.accountName = ""
+		e.accountTagLine = ""
+		e.mu.Unlock()
+		e.syncHUD()
+		if wasConnected {
+			e.addLog("warn", "英雄联盟客户端已断开，今晚的记录都还在；重新打开客户端（换号也行）会接着记在同一个算分板里")
+		}
+	} else if prevAccountMode == AccountModeAccount && prevAccountID != "" && prevAccountID != ManualAccountID {
 		dsnap := e.damage.Snapshot()
 		if !dsnap.IsDemo && len(dsnap.History) > 0 {
 			e.mu.Lock()

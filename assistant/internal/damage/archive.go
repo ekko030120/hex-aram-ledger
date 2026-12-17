@@ -431,7 +431,13 @@ func (e *Engine) archiveNightLocked() error {
 	if err != nil {
 		return err
 	}
-	night := e.buildArchivedNightLocked()
+	e.addNightToArchiveLocked(&af, e.buildArchivedNightLocked())
+	return e.writeArchiveLocked(af)
+}
+
+// addNightToArchiveLocked files one night into the archive: an earlier save on the same date by the
+// same table (same crew within 2.5h) merges with it, a different table gets its own entry.
+func (e *Engine) addNightToArchiveLocked(af *archiveFile, night ArchivedNight) {
 	merged := false
 	sameDateCount := 0
 	usedIDs := make(map[string]bool, len(af.Nights))
@@ -460,7 +466,6 @@ func (e *Engine) archiveNightLocked() error {
 		}
 		af.Nights = append(af.Nights, night)
 	}
-	return e.writeArchiveLocked(af)
 }
 
 // clearNightLocked empties tonight's games (roster, hooks, factors and remarks stay).

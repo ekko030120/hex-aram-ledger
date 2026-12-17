@@ -130,19 +130,19 @@ func TestBackfillAugmentsNoCrossTeamDuplicateNameContamination(t *testing.T) {
 	// Blue local player: 眼泪成诗#45213 (PUUID p-blue, championId 103) has NO banned augments.
 	// Red enemy player:  眼泪成诗#96365 (PUUID p-red, championId 157) picked banned augment 1025 (恶魔契约).
 	eog := map[string]any{
-		"gameId":       11574635840,
-		"gameMode":     "KIWI",
-		"queueType":    "KIWI",
-		"mapId":        12,
-		"gameLength":   1100,
+		"gameId":     11574635840,
+		"gameMode":   "KIWI",
+		"queueType":  "KIWI",
+		"mapId":      12,
+		"gameLength": 1100,
 		"localPlayer": map[string]any{
 			"puuid":  "p-blue",
 			"teamId": 100,
 		},
 		"teams": []any{
 			map[string]any{
-				"teamId":        100,
-				"isPlayerTeam":  true,
+				"teamId":       100,
+				"isPlayerTeam": true,
 				"players": []any{
 					map[string]any{
 						"puuid": "p-blue", "riotIdGameName": "眼泪成诗", "riotIdTagLine": "45213",

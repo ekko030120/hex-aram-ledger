@@ -13,12 +13,12 @@ import {
   ReleaseNotesModal,
   UpdateNoticeBanner,
 } from '../components/UpdateNoticeBanner';
-import { createDemoRoom, createInitialAppState } from '../engine/demoData';
+import { createDemoRoom, createDemoAppState } from '../engine/demoData';
 import { createDefaultHouseRuleProfiles } from '../engine/houseRules';
 import { DesktopReleaseInfo, MatchIngestPayload } from '../sync/types';
 
 describe('New features UI render checks (House Rules, Live Sync + QR, OCR & LCU Auto Entry)', () => {
-  const state = createInitialAppState();
+  const state = createDemoAppState();
   const room = createDemoRoom();
   const profiles = createDefaultHouseRuleProfiles();
 
@@ -117,7 +117,6 @@ describe('New features UI render checks (House Rules, Live Sync + QR, OCR & LCU 
         lastSyncedAt={null}
         onProbeServer={async () => false}
         onHostRoom={async () => ({ ok: true })}
-        onJoinRoom={async () => ({ ok: true })}
         onDisconnect={() => {}}
         onResolveConflictKeepRemote={() => {}}
         onResolveConflictForceLocal={async () => {}}
@@ -125,9 +124,11 @@ describe('New features UI render checks (House Rules, Live Sync + QR, OCR & LCU 
         onSwitchSessionRole={() => {}}
       />
     );
-    expect(offlineHtml).toContain('多人跨设备实时联机房间');
+    expect(offlineHtml).toContain('分享这桌');
     expect(offlineHtml).toContain('npm run server');
-    expect(offlineHtml).toContain('房主发起联机');
+    expect(offlineHtml).toContain('发到云端');
+    // Joining by room code lives in the lobby now
+    expect(offlineHtml).not.toContain('加入联机房间');
     expect(offlineHtml).not.toContain('NaN');
 
     const connectedHtml = renderToStaticMarkup(
@@ -181,7 +182,6 @@ describe('New features UI render checks (House Rules, Live Sync + QR, OCR & LCU 
         lastSyncedAt="2026-04-01T12:01:00.000Z"
         onProbeServer={async () => true}
         onHostRoom={async () => ({ ok: true })}
-        onJoinRoom={async () => ({ ok: true })}
         onDisconnect={() => {}}
         onResolveConflictKeepRemote={() => {}}
         onResolveConflictForceLocal={async () => {}}
@@ -190,8 +190,13 @@ describe('New features UI render checks (House Rules, Live Sync + QR, OCR & LCU 
       />
     );
     expect(connectedHtml).toContain('AB34CD');
-    expect(connectedHtml).toContain('队友协作扫码');
-    expect(connectedHtml).toContain('观战只读扫码');
+    expect(connectedHtml).toContain('一起记分（能改）');
+    expect(connectedHtml).toContain('朋友看分（只读）');
+    // Watching (what most friends want) comes first
+    expect(connectedHtml.indexOf('朋友看分（只读）')).toBeLessThan(
+      connectedHtml.indexOf('一起记分（能改）')
+    );
+    expect(connectedHtml).toContain('云端多设备同步');
     expect(connectedHtml).toContain('192.168.1.50');
     expect(connectedHtml).toContain('检测到多人同时编辑冲突');
     expect(connectedHtml).toContain('验证口令');
@@ -240,12 +245,7 @@ describe('New features UI render checks (House Rules, Live Sync + QR, OCR & LCU 
         rooms={state.rooms}
         activeRoom={room}
         onSelectRoom={() => {}}
-        onCreateRoom={() => {}}
-        houseRuleProfiles={profiles}
-        defaultHouseRuleProfileId={profiles[0].id}
-        onCreateRoomFromProfile={() => {}}
-        displayMode="both"
-        onDisplayModeChange={() => {}}
+        onNewTable={() => {}}
         zeroSumOk
         roundCount={room.rounds.length}
         liveSyncStatus="connected"
@@ -272,10 +272,12 @@ describe('New features UI render checks (House Rules, Live Sync + QR, OCR & LCU 
         onSaveRulesAsRoomDefault={() => {}}
       />
     );
-    expect(recordHtml).toContain('收到 Windows LCU 自动推送战绩');
+    expect(recordHtml).toContain('收到桌面助手推来的战绩');
     expect(recordHtml).toContain('只读同步模式');
-    expect(recordHtml).toContain('截图 OCR 识别');
-    expect(recordHtml).toContain('LCU 自动推数');
+    expect(recordHtml).toContain('title="查看桌面助手每局自动推来的战绩"');
+    // Screenshot OCR, 试算, 清空 sit behind the collapsed 「更多」
+    expect(recordHtml).toContain('更多');
+    expect(recordHtml).not.toContain('截图识别伤害');
     expect(recordHtml).not.toContain('NaN');
 
     // Read-only viewer mode locks mutations across HistoryTab, LedgerSettlementTab, and RoomSettingsTab too
@@ -312,17 +314,6 @@ describe('New features UI render checks (House Rules, Live Sync + QR, OCR & LCU 
         nickname="大飞"
         onNicknameChange={() => {}}
         serverOnline
-        serverHealth={{
-          ok: true,
-          mode: 'cloud',
-          publicOrigin: 'https://aram.example.com',
-          activeRooms: 3,
-          openRooms: 2,
-          settledRooms: 1,
-          publicRooms: 2,
-          sseClients: 11,
-          uptimeSec: 600,
-        }}
         networkInfo={{
           mode: 'cloud',
           publicOrigin: 'https://aram.example.com',
@@ -345,54 +336,6 @@ describe('New features UI render checks (House Rules, Live Sync + QR, OCR & LCU 
         }}
         activeRoom={room}
         participantsCount={4}
-        lobbyTables={[
-          {
-            roomCode: 'TBL001',
-            name: '北京上海5黑A桌',
-            hostNickname: '大飞',
-            status: 'open',
-            settledAt: null,
-            visibility: 'public',
-            hasPin: false,
-            playerCount: 4,
-            totalPlayers: 4,
-            maxSeats: 5,
-            roundCount: 3,
-            validRounds: 3,
-            onlineCount: 4,
-            unitLabel: '鸡/羊/牛 (1鸡=10)',
-            mainMode: 'grab_1',
-            createdAt: '2026-04-01T12:00:00.000Z',
-            updatedAt: '2026-04-01T12:30:00.000Z',
-          },
-          {
-            roomCode: 'TBL002',
-            name: '深圳内战封账桌',
-            hostNickname: '老陈',
-            status: 'settled',
-            settledAt: '2026-04-01T11:50:00.000Z',
-            visibility: 'public',
-            hasPin: true,
-            playerCount: 10,
-            totalPlayers: 10,
-            maxSeats: 10,
-            roundCount: 5,
-            validRounds: 5,
-            onlineCount: 1,
-            unitLabel: '鸡/羊/牛 (1鸡=100)',
-            mainMode: 'custom_10p',
-            createdAt: '2026-04-01T10:00:00.000Z',
-            updatedAt: '2026-04-01T11:50:00.000Z',
-          },
-        ]}
-        lobbyStats={{
-          totalRooms: 3,
-          openRooms: 2,
-          settledRooms: 1,
-          publicRooms: 2,
-          onlineClients: 11,
-        }}
-        lobbyLoading={false}
         recentTables={[
           {
             roomCode: 'PRIV99',
@@ -405,7 +348,6 @@ describe('New features UI render checks (House Rules, Live Sync + QR, OCR & LCU 
         ]}
         houseRuleProfiles={profiles}
         defaultHouseRuleProfileId={profiles[0].id}
-        onRefreshLobby={async () => true}
         onProbeServer={async () => true}
         onCreateCloudTable={async () => ({ ok: true, roomCode: 'NEW001' })}
         onJoinTable={async () => ({ ok: true, status: 'open' })}
@@ -415,10 +357,9 @@ describe('New features UI render checks (House Rules, Live Sync + QR, OCR & LCU 
         onOpenLiveSyncModal={() => {}}
       />
     );
-    expect(lobbyHtml).toContain('云端多桌组局大厅');
-    expect(lobbyHtml).toContain('仅做战绩统计与最少步数清分');
-    expect(lobbyHtml).toContain('北京上海5黑A桌');
-    expect(lobbyHtml).toContain('深圳内战封账桌');
+    expect(lobbyHtml).toContain('三步上手');
+    expect(lobbyHtml).toContain('只做好友间的娱乐统计');
+    expect(lobbyHtml).not.toContain('公开组局桌');
     expect(lobbyHtml).toContain('PRIV99');
     expect(lobbyHtml).toContain('https://aram.example.com/?join=TBL001');
     expect(lobbyHtml).not.toContain('NaN');
@@ -467,7 +408,6 @@ describe('New features UI render checks (House Rules, Live Sync + QR, OCR & LCU 
         lastSyncedAt="2026-04-01T12:00:00.000Z"
         onProbeServer={async () => true}
         onHostRoom={async () => ({ ok: true })}
-        onJoinRoom={async () => ({ ok: true })}
         onDisconnect={() => {}}
         onResolveConflictKeepRemote={() => {}}
         onResolveConflictForceLocal={async () => {}}
@@ -479,6 +419,7 @@ describe('New features UI render checks (House Rules, Live Sync + QR, OCR & LCU 
     expect(cloudModalHtml).toContain('https://aram.example.com/?join=CLD888');
     expect(cloudModalHtml).toContain('复制开黑群邀请文案');
     expect(cloudModalHtml).toContain('标记本桌已清分归档');
+    expect(cloudModalHtml).not.toContain('大厅公开');
     expect(cloudModalHtml).not.toContain('192.168.');
 
     const settledLedgerHtml = renderToStaticMarkup(

@@ -1,4 +1,7 @@
-import { createDefaultHouseRuleProfiles } from './houseRules';
+import {
+  createDefaultHouseRuleProfiles,
+  createRoomFromHouseRuleProfile,
+} from './houseRules';
 import { calculateRoundSettlement } from './roundEngine';
 import { createDefaultRules } from './rulesData';
 import {
@@ -246,7 +249,8 @@ export function createDemoRoom(): Room {
   };
 }
 
-export function createInitialAppState(): AppStateV1 {
+/** State holding only the example table (4 recorded rounds); also the fixture most UI tests render. */
+export function createDemoAppState(): AppStateV1 {
   const demoRoom = createDemoRoom();
   const houseRuleProfiles = createDefaultHouseRuleProfiles();
   return {
@@ -256,5 +260,26 @@ export function createInitialAppState(): AppStateV1 {
     rooms: [demoRoom],
     houseRuleProfiles,
     defaultHouseRuleProfileId: houseRuleProfiles[0]?.id,
+  };
+}
+
+/**
+ * First-visit state: one empty table from the default house rules, not the example table.
+ * The example (4 recorded rounds) is one click away via 「看一桌示例」 / loadDemoRoom, so new
+ * visitors never mistake made-up rounds for real data.
+ */
+export function createInitialAppState(): AppStateV1 {
+  const houseRuleProfiles = createDefaultHouseRuleProfiles();
+  const defaultProfile = houseRuleProfiles[0];
+  const firstRoom = defaultProfile
+    ? createRoomFromHouseRuleProfile('我的海斗桌', defaultProfile)
+    : createFreshRoom('我的海斗桌', 'friends_dec');
+  return {
+    schemaVersion: 1,
+    activeRoomId: firstRoom.id,
+    displayMode: 'both',
+    rooms: [firstRoom],
+    houseRuleProfiles,
+    defaultHouseRuleProfileId: defaultProfile?.id,
   };
 }

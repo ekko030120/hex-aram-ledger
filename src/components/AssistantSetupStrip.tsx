@@ -76,7 +76,15 @@ export function AssistantSetupStrip({
         </span>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-1.5">
+      <div
+        className={`grid gap-1.5 ${
+          sections.length <= 2
+            ? 'grid-cols-1 sm:grid-cols-2'
+            : sections.length === 3
+            ? 'grid-cols-1 sm:grid-cols-3'
+            : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4'
+        }`}
+      >
         {sections.map((sec) => (
           <div
             key={sec.key}

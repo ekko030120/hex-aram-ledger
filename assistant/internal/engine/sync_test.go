@@ -471,3 +471,105 @@ func TestRepushLastIngestSendsForceRepushWithRecomputedMode(t *testing.T) {
 		t.Fatalf("second RepushLastIngest must set ForceRepush=true & mode=solo, got %+v", received[1])
 	}
 }
+
+func TestCreateAndBindCloudRoomMapsRosterModeAndUnit(t *testing.T) {
+	var mu sync.Mutex
+	var createBody map[string]any
+	setupPushed := make(chan cloud.AssistantSetupPayload, 2)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/rooms":
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			mu.Lock()
+			createBody = body
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"roomCode":"NEW789","hostToken":"tok_abc","hasPin":true,"room":{"name":"测试桌"}}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/rooms/NEW789/assistant-setup":
+			var p cloud.AssistantSetupPayload
+			_ = json.NewDecoder(r.Body).Decode(&p)
+			select {
+			case setupPushed <- p:
+			default:
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	eng := New(Options{ConfigDir: t.TempDir(), DisableAutoUpdate: true})
+	eng.Damage().SyncLobbyMembers(fiveFriendLobby())
+	if err := eng.Damage().SetMode(damage.Mode221); err != nil {
+		t.Fatal(err)
+	}
+	_ = eng.Damage().SetLedgerRule(damage.LedgerRule{Unit: "鸡", MainStake: 100, HookStake: 100})
+
+	created, err := eng.CreateAndBindCloudRoom(context.Background(), srv.URL, "测试桌", "1357")
+	if err != nil {
+		t.Fatalf("CreateAndBindCloudRoom failed: %v", err)
+	}
+	if created.RoomCode != "NEW789" {
+		t.Fatalf("expected roomCode NEW789, got %q", created.RoomCode)
+	}
+
+	snap := eng.Snapshot()
+	if snap.CloudStatus != "connected" || snap.RoomCode != "NEW789" || !snap.HasPin {
+		t.Fatalf("expected connected room NEW789 with pin, got status=%s code=%s hasPin=%v", snap.CloudStatus, snap.RoomCode, snap.HasPin)
+	}
+
+	mu.Lock()
+	vis := createBody["visibility"]
+	pin := createBody["pin"]
+	roomObj := createBody["room"].(map[string]any)
+	defaultRules := roomObj["defaultRules"].(map[string]any)
+	mainRule := defaultRules["main"].(map[string]any)
+	unitPreset := roomObj["unitPreset"].(map[string]any)
+	players := roomObj["players"].([]any)
+	mu.Unlock()
+
+	if vis != "private" || pin != "1357" {
+		t.Fatalf("expected private room with pin 1357, got vis=%v pin=%v", vis, pin)
+	}
+	if mainRule["mode"] != "mode_212" {
+		t.Fatalf("expected mode_212 for 2+2+1, got %v", mainRule["mode"])
+	}
+	// 1 鸡 = 1000 cents per duo member -> 2000 cents per team in web 212 mode
+	if int(mainRule["baseStakeCents"].(float64)) != 2000 {
+		t.Fatalf("expected baseStakeCents=2000 for 212 1鸡, got %v", mainRule["baseStakeCents"])
+	}
+	if unitPreset["id"] != "friends_dec" {
+		t.Fatalf("expected friends_dec preset for 鸡, got %v", unitPreset["id"])
+	}
+	if len(players) != 5 {
+		t.Fatalf("expected 5 real players, got %d", len(players))
+	}
+
+	// Verify fresh/placeholder engine pads with 5 default seats and uses custom unit for 分
+	emptyEng := New(Options{ConfigDir: t.TempDir(), DisableAutoUpdate: true})
+	emptyRoom, maxSeats := buildCloudRoomPayload(emptyEng.Damage().Snapshot(), "", "", time.Now())
+	if maxSeats != 5 || len(emptyRoom["players"].([]map[string]any)) != 5 {
+		t.Fatalf("expected 5 padded placeholder seats, got maxSeats=%d", maxSeats)
+	}
+	emptyPreset := emptyRoom["unitPreset"].(map[string]any)
+	if emptyPreset["baseUnitName"] != "分" {
+		t.Fatalf("expected baseUnitName=分, got %v", emptyPreset["baseUnitName"])
+	}
+
+	select {
+	case p := <-setupPushed:
+		if p.Mode != "2+2+1" {
+			t.Fatalf("expected immediate 2+2+1 setup push, got %+v", p)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected assistant-setup push after CreateAndBindCloudRoom")
+	}
+}

@@ -719,7 +719,7 @@ describe('demo room, WeChat report, and JSON import/export', () => {
     // Verify WeChat report generation
     const report = generateWeChatReport(room, 'both');
     expect(report).toContain(room.name);
-    expect(report).toContain('局末最优清分方案');
+    expect(report).toContain('散场清分方案');
 
     // Verify JSON export + import roundtrip
     const json = exportAppStateJson({

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { createDemoRoom, createInitialAppState } from '../engine/demoData';
+import { createDemoRoom, createDemoAppState } from '../engine/demoData';
 import { generateWeChatReport } from '../engine/export';
 import { createDefaultHouseRuleProfiles } from '../engine/houseRules';
 import { RULES_ENCYCLOPEDIA } from '../engine/rulesData';
@@ -90,7 +90,7 @@ describe('Zero-sensitive-word compliance gate (Web, Server & Release)', () => {
   it('produces zero sensitive words in exported reports, invites, presets, rules encyclopedia, and rendered UI tabs/modals', () => {
     const room = createDemoRoom();
     const state = {
-      ...createInitialAppState(),
+      ...createDemoAppState(),
       rooms: [room],
       activeRoomId: room.id,
     };
@@ -120,10 +120,8 @@ describe('Zero-sensitive-word compliance gate (Web, Server & Release)', () => {
             onTabChange={() => {}}
             rooms={state.rooms}
             activeRoom={room}
-            displayMode="both"
-            onDisplayModeChange={() => {}}
             onSelectRoom={() => {}}
-            onCreateRoom={() => {}}
+            onNewTable={() => {}}
             onOpenLiveSync={() => {}}
             zeroSumOk
             roundCount={room.rounds.length}
@@ -218,17 +216,6 @@ describe('Zero-sensitive-word compliance gate (Web, Server & Release)', () => {
             nickname="阿伟"
             onNicknameChange={() => {}}
             serverOnline
-            serverHealth={{
-              ok: true,
-              mode: 'cloud',
-              publicOrigin: 'https://hd.thewzy.com',
-              activeRooms: 1,
-              openRooms: 1,
-              settledRooms: 0,
-              publicRooms: 1,
-              sseClients: 2,
-              uptimeSec: 120,
-            }}
             networkInfo={{
               mode: 'cloud',
               publicOrigin: 'https://hd.thewzy.com',
@@ -240,19 +227,9 @@ describe('Zero-sensitive-word compliance gate (Web, Server & Release)', () => {
             session={null}
             activeRoom={room}
             participantsCount={5}
-            lobbyTables={[]}
-            lobbyStats={{
-              totalRooms: 1,
-              openRooms: 1,
-              settledRooms: 0,
-              publicRooms: 1,
-              onlineClients: 2,
-            }}
-            lobbyLoading={false}
             recentTables={[]}
             houseRuleProfiles={profiles}
             defaultHouseRuleProfileId={profiles[0].id}
-            onRefreshLobby={async () => true}
             onProbeServer={async () => true}
             onCreateCloudTable={async () => ({ ok: true, roomCode: 'NEW001' })}
             onJoinTable={async () => ({ ok: true, status: 'open' })}
@@ -260,6 +237,7 @@ describe('Zero-sensitive-word compliance gate (Web, Server & Release)', () => {
             onDisconnect={() => {}}
             onGoToTable={() => {}}
             onOpenLiveSyncModal={() => {}}
+            onLoadDemo={() => {}}
           />
         ),
       },
@@ -272,6 +250,7 @@ describe('Zero-sensitive-word compliance gate (Web, Server & Release)', () => {
             activeRoomName={room.name}
             nickname="阿伟"
             onNicknameChange={() => {}}
+            onGoToLobby={() => {}}
             serverBaseUrl=""
             onServerBaseUrlChange={() => {}}
             serverOnline
@@ -285,7 +264,6 @@ describe('Zero-sensitive-word compliance gate (Web, Server & Release)', () => {
             lastSyncedAt={null}
             onProbeServer={async () => true}
             onHostRoom={async () => ({ ok: true })}
-            onJoinRoom={async () => ({ ok: true })}
             onDisconnect={() => {}}
             onResolveConflictKeepRemote={() => {}}
             onResolveConflictForceLocal={async () => {}}

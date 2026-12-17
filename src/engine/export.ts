@@ -114,11 +114,7 @@ export function generateWeChatReport(
   if (plan.transfers.length === 0) {
     lines.push(`🎉 所有待清积分已全部归零，无需清分！`);
   } else {
-    lines.push(
-      `✨ 局末最优清分方案（${
-        plan.algorithm === 'exact_bitmask_dp' ? '全局最少' : '化简后'
-      } ${plan.transfers.length} 步清分）：`
-    );
+    lines.push(`✨ 散场清分方案（最少 ${plan.transfers.length} 步）：`);
     plan.transfers.forEach((t, idx) => {
       const amtRanch = formatRanch(t.amountCents, room.unitPreset, {
         withEmoji: false,
@@ -133,7 +129,11 @@ export function generateWeChatReport(
   }
 
   lines.push(`──────────────────`);
-  lines.push(`※ 免费开源大乱斗伤害统计与纯虚拟趣味算分工具，全部数值无现实财产属性，非游戏官方产品，零和校验通过 (误差 ${ledger.unsettledZeroSumCents}) · hd.thewzy.com`);
+  const balanceNote =
+    ledger.unsettledZeroSumCents === 0
+      ? '分数已对平'
+      : `分数差 ${ledger.unsettledZeroSumCents}，请核对`;
+  lines.push(`※ 免费开源大乱斗伤害统计与纯虚拟趣味算分工具，全部数值无现实财产属性，非游戏官方产品，${balanceNote} · hd.thewzy.com`);
 
   return lines.join('\n');
 }
@@ -296,12 +296,12 @@ export function renderSettlementCardToCanvas(
     .join('  ·  ');
   const zeroSumText =
     ledger.unsettledZeroSumCents === 0 && ledger.gameNetZeroSumCents === 0
-      ? '0 (完全守恒)'
-      : `异常 (${ledger.unsettledZeroSumCents})`;
+      ? '已对平'
+      : `差 ${ledger.unsettledZeroSumCents}，请核对`;
   ctx.fillStyle = '#94a3b8';
   ctx.font = `400 14px ${fontSans}`;
   ctx.fillText(
-    fitText(ctx, `牧场换算：${unitLegend}   |   零和检验：${zeroSumText}`, headerMaxW),
+    fitText(ctx, `牧场换算：${unitLegend}   |   分数：${zeroSumText}`, headerMaxW),
     padding + 24,
     y + 116,
     headerMaxW
@@ -470,13 +470,9 @@ export function renderSettlementCardToCanvas(
   ctx.font = `700 18px ${fontSans}`;
   const transferTitle =
     ledger.unsettledZeroSumCents !== 0
-      ? '局末清分方案（积分零和异常，请核对流水）'
-      : `局末全局最优清分方案（${
-          plan.transfers.length === 0
-            ? '全部已归零'
-            : `仅需 ${plan.transfers.length} 步清分 · ${
-                plan.algorithm === 'exact_bitmask_dp' ? 'Bitmask DP 最优' : '化简方案'
-              }`
+      ? '散场清分方案（分数没对平，请核对对局流水）'
+      : `散场清分方案（${
+          plan.transfers.length === 0 ? '全部已清零' : `最少 ${plan.transfers.length} 步`
         }）`;
   ctx.fillText(fitText(ctx, transferTitle, headerMaxW), padding + 22, y + 36, headerMaxW);
 
@@ -487,7 +483,7 @@ export function renderSettlementCardToCanvas(
     ctx.fillText(
       ledger.unsettledZeroSumCents === 0
         ? '所有玩家待清积分均为 0，本桌完美清分！'
-        : `检测到积分零和偏差 (${ledger.unsettledZeroSumCents})，无法生成最优清分方案。`,
+        : `分数没对平（差 ${ledger.unsettledZeroSumCents}），暂时出不了清分方案。`,
       padding + 24,
       ty + 20
     );

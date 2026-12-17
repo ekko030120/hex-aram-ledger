@@ -657,6 +657,10 @@ func TestV250_HTTPExitOfflineCheckoutAndRoundHookLedger(t *testing.T) {
 
 func TestV250_OfflineCheckoutReadOnlyGuardsAllMutatingEndpoints(t *testing.T) {
 	cfgDir := t.TempDir()
+	// The read-only offline view only exists with 「每个登录账号各用各的算分板」 switched on.
+	if err := os.WriteFile(filepath.Join(cfgDir, "config.json"), []byte(`{"separateAccountLedgers":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	// Seed 2 unarchived rounds for puuid-ro-test inside its isolated account directory
 	accSess := filepath.Join(cfgDir, "accounts", "puuid-ro-test", "damage_session.json")
@@ -790,6 +794,7 @@ func TestV250_OfflineCheckoutReadOnlyGuardsAllMutatingEndpoints(t *testing.T) {
 		{"/api/damage/archive/delete", `{"date":"2026-12-15"}`},
 		{"/api/damage/demo", `{"preset":"5p"}`},
 		{"/api/bind", `{"roomInput":"ROOM99"}`},
+		{"/api/cloud/create-room", `{}`},
 		{"/api/demo", `{}`},
 		{"/api/import-table", `{"gameIds":["123"]}`},
 		{"/api/pull-latest", `{"gameId":"123"}`},
@@ -820,5 +825,52 @@ func TestV250_OfflineCheckoutReadOnlyGuardsAllMutatingEndpoints(t *testing.T) {
 	}
 	if eng.IsOfflineCheckoutReadOnly() || eng.Snapshot().Account.Mode != engine.AccountModeManual {
 		t.Fatalf("expected manual workspace after offline checkout archive, got %+v", eng.Snapshot().Account)
+	}
+}
+
+func TestV254_OpenExternalURLRejectsUnsafeSchemesAndCreateRoomEndpoint(t *testing.T) {
+	cloudSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/api/rooms" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"roomCode":"EXE254","hostToken":"ht","hasPin":false,"room":{"name":"自动开房"}}`))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer cloudSrv.Close()
+
+	cfgDir := t.TempDir()
+	eng := engine.New(engine.Options{ConfigDir: cfgDir, DisableAutoUpdate: true})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	handler := buildHandler(ctx, eng, 24681, cancel)
+	post := func(path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:24681"+path, strings.NewReader(body))
+		req.Host = "127.0.0.1:24681"
+		req.Header.Set("Origin", "http://127.0.0.1:24681")
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	for _, bad := range []string{`javascript:alert(1)`, `file:///C:/Windows/win.ini`, `cmd.exe`, ``} {
+		rec := post("/api/open-url", fmt.Sprintf(`{"url":%q}`, bad))
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("expected 400 for unsafe url %q, got %d", bad, rec.Code)
+		}
+	}
+
+	rec := post("/api/cloud/create-room", fmt.Sprintf(`{"serverUrl":%q}`, cloudSrv.URL))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 from /api/cloud/create-room, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var resp map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp["roomCode"] != "EXE254" || !strings.Contains(fmt.Sprint(resp["viewUrl"]), "join=EXE254&mode=view") {
+		t.Fatalf("unexpected create-room response: %+v", resp)
 	}
 }

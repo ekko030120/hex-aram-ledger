@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { LedgerSettlementTab } from '../../components/LedgerSettlementTab';
 import { RecordRoundTab } from '../../components/RecordRoundTab';
 import { RoomSettingsTab } from '../../components/RoomSettingsTab';
-import { createDemoRoom, createInitialAppState } from '../../engine/demoData';
+import { createDemoRoom, createDemoAppState } from '../../engine/demoData';
 import { exportAppStateJson } from '../../engine/export';
 import { calculateRoundSettlement } from '../../engine/roundEngine';
 import {
@@ -442,7 +442,7 @@ describe('one-click 1v4 persistent hook helper (buildBatchHooksForChallenger & d
 
 describe('cross-tab localStorage sync validation and listener', () => {
   it('loads valid persisted state with loadedFromStorage=true and falls back cleanly on empty/corrupt/throwing storage', () => {
-    const savedState = createInitialAppState();
+    const savedState = createDemoAppState();
     savedState.displayMode = 'numeric';
     savedState.rooms[0].name = '已持久化的房间';
     const raw = exportAppStateJson(savedState);
@@ -474,7 +474,7 @@ describe('cross-tab localStorage sync validation and listener', () => {
   });
 
   it('parses valid STORAGE_KEY updates and rejects wrong keys, empty values, wrong storageArea, or invalid/non-zero-sum JSON', () => {
-    const validState = createInitialAppState();
+    const validState = createDemoAppState();
     const validJson = exportAppStateJson(validState);
     const mockLocal = {} as Storage;
     const mockSession = {} as Storage;
@@ -577,7 +577,7 @@ describe('cross-tab localStorage sync validation and listener', () => {
 
     expect(fakeWindow.addEventListener).toHaveBeenCalledTimes(1);
 
-    const incomingState = createInitialAppState();
+    const incomingState = createDemoAppState();
     incomingState.displayMode = 'ranch';
     incomingState.rooms[0].name = '跨标签页同步桌';
 
@@ -616,7 +616,7 @@ describe('cross-tab localStorage sync validation and listener', () => {
     const cloudRoom = { ...createDemoRoom(), id: 'cloud_room_1', name: '云端桌 v1' };
     const offlineRoom = { ...createDemoRoom(), id: 'local_room_2', name: '本地旧名' };
     const prevState = {
-      ...createInitialAppState(),
+      ...createDemoAppState(),
       activeRoomId: 'cloud_room_1',
       displayMode: 'both' as const,
       rooms: [cloudRoom, offlineRoom],
@@ -648,7 +648,7 @@ describe('cross-tab localStorage sync validation and listener', () => {
 
 describe('UI render regression checks for 1v4 hook button & checked-out rooms', () => {
   it('renders one-click 1v4 hook button with accurate non-duplicate count in RoomSettingsTab', () => {
-    const state = createInitialAppState();
+    const state = createDemoAppState();
     const demo = createDemoRoom();
 
     // Demo room: 5 active players, default hookA=demo_p1 already has 1 active hook with demo_p2 => +3
@@ -780,7 +780,7 @@ describe('UI render regression checks for 1v4 hook button & checked-out rooms', 
     expect(html).not.toContain('NaN');
 
     const ledgerState = {
-      ...createInitialAppState(),
+      ...createDemoAppState(),
       rooms: [afterCheckout],
       activeRoomId: afterCheckout.id,
     };
@@ -795,7 +795,7 @@ describe('UI render regression checks for 1v4 hook button & checked-out rooms', 
       />
     );
     expect(htmlLedger).toContain('已暂停');
-    expect(htmlLedger).toContain('100% 平衡 (0)');
+    expect(htmlLedger).toContain('分数已对平');
     expect(htmlLedger).not.toContain('NaN');
   });
 });

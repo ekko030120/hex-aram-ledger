@@ -26,15 +26,15 @@ func TestTableClusteringRealWorldAccountPattern(t *testing.T) {
 	today := time.Date(2026, 12, 15, 12, 6, 0, 0, time.Local)
 
 	type gameSpec struct {
-		gid       string
-		queueID   int
-		mode      string
-		gameType  string
-		eogRes    string
-		start     time.Time
-		durSec    int
-		team100   []struct{ pu, nm string }
-		team200   []struct{ pu, nm string }
+		gid      string
+		queueID  int
+		mode     string
+		gameType string
+		eogRes   string
+		start    time.Time
+		durSec   int
+		team100  []struct{ pu, nm string }
+		team200  []struct{ pu, nm string }
 	}
 
 	me := struct{ pu, nm string }{"pu-me", "眼泪成诗"}

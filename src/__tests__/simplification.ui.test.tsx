@@ -6,11 +6,12 @@ import { LobbyTab } from '../components/LobbyTab';
 import { RecordRoundTab } from '../components/RecordRoundTab';
 import { RoomSettingsTab } from '../components/RoomSettingsTab';
 import { RulesEncyclopediaTab } from '../components/RulesEncyclopediaTab';
-import { createDemoRoom, createInitialAppState } from '../engine/demoData';
+import { UpdateNoticeBanner } from '../components/UpdateNoticeBanner';
+import { createDemoRoom, createDemoAppState } from '../engine/demoData';
 import { createDefaultHouseRuleProfiles } from '../engine/houseRules';
 
 describe('Simplified UI & button-reliability regression suite', () => {
-  const state = createInitialAppState();
+  const state = createDemoAppState();
   const room = createDemoRoom();
   const profiles = createDefaultHouseRuleProfiles();
 
@@ -22,9 +23,7 @@ describe('Simplified UI & button-reliability regression suite', () => {
         rooms={state.rooms}
         activeRoom={room}
         onSelectRoom={() => {}}
-        onCreateRoom={() => {}}
-        displayMode="both"
-        onDisplayModeChange={() => {}}
+        onNewTable={() => {}}
         zeroSumOk
         roundCount={4}
         liveSyncStatus="connected"
@@ -43,6 +42,9 @@ describe('Simplified UI & button-reliability regression suite', () => {
     // Verify old 7-tab chrome is gone from top nav
     expect(html).not.toContain('算牌工具箱');
     expect(html).not.toContain('玩法规则大全');
+    // 牧场/积分/双显 moved to 设置; the 「+」 opens the lobby's 开一桌 form
+    expect(html).not.toContain('单位显示模式');
+    expect(html).toContain('aria-label="开一桌"');
   });
 
   it('LobbyTab falls back to an enabled local-table CTA when cloud server is offline and hides empty recent list', () => {
@@ -51,18 +53,13 @@ describe('Simplified UI & button-reliability regression suite', () => {
         nickname="大飞"
         onNicknameChange={() => {}}
         serverOnline={false}
-        serverHealth={null}
         networkInfo={null}
         session={null}
         activeRoom={room}
         participantsCount={0}
-        lobbyTables={[]}
-        lobbyStats={null}
-        lobbyLoading={false}
         recentTables={[]}
         houseRuleProfiles={profiles}
         defaultHouseRuleProfileId={profiles[0].id}
-        onRefreshLobby={async () => false}
         onProbeServer={async () => false}
         onCreateCloudTable={async () => ({ ok: false })}
         onCreateLocalTable={() => {}}
@@ -75,6 +72,9 @@ describe('Simplified UI & button-reliability regression suite', () => {
     );
     expect(html).toContain('创建本地离线房间并开始算分');
     expect(html).not.toContain('最近参与 (0)');
+    // Home page: three steps, no public table list
+    expect(html).toContain('三步上手');
+    expect(html).not.toContain('公开组局桌');
   });
 
   it('RecordRoundTab locks editing actions in read-only mode and suppresses premature void chips on blank rounds', () => {
@@ -145,7 +145,6 @@ describe('Simplified UI & button-reliability regression suite', () => {
         onSwitchToSyncedRoom={() => {}}
         onProbeServer={async () => true}
         onHostRoom={async () => ({ ok: true })}
-        onJoinRoom={async () => ({ ok: true })}
         onDisconnect={() => {}}
         onResolveConflictKeepRemote={() => {}}
         onResolveConflictForceLocal={async () => {}}
@@ -177,9 +176,12 @@ describe('Simplified UI & button-reliability regression suite', () => {
         onDeleteHouseRuleProfile={() => {}}
         onSetDefaultHouseRuleProfile={() => {}}
         onApplyHouseRuleProfile={() => {}}
+        onDisplayModeChange={() => {}}
       />
     );
     expect(html).toContain('修改换算');
+    expect(html).toContain('分数显示成');
+    expect(html).toContain('aria-pressed="true"');
     expect(html).toContain('车队专属家规默认值');
   });
 
@@ -249,7 +251,6 @@ describe('Simplified UI & button-reliability regression suite', () => {
         lastSyncedAt={null}
         onProbeServer={async () => false}
         onHostRoom={async () => ({ ok: false })}
-        onJoinRoom={async () => ({ ok: false })}
         onDisconnect={() => {}}
         onResolveConflictKeepRemote={() => {}}
         onResolveConflictForceLocal={async () => {}}
@@ -257,7 +258,7 @@ describe('Simplified UI & button-reliability regression suite', () => {
         onSwitchSessionRole={() => {}}
       />
     );
-    expect(htmlOffline).toContain('云端服务离线（暂无法联机）');
+    expect(htmlOffline).toContain('云端服务离线（暂无法分享）');
 
     const htmlNeedPin = renderToStaticMarkup(
       <LiveSyncModal
@@ -287,7 +288,6 @@ describe('Simplified UI & button-reliability regression suite', () => {
         lastSyncedAt={null}
         onProbeServer={async () => true}
         onHostRoom={async () => ({ ok: true })}
-        onJoinRoom={async () => ({ ok: true })}
         onDisconnect={() => {}}
         onResolveConflictKeepRemote={() => {}}
         onResolveConflictForceLocal={async () => {}}
@@ -317,9 +317,7 @@ describe('Simplified UI & button-reliability regression suite', () => {
         rooms={state.rooms}
         activeRoom={room}
         onSelectRoom={() => {}}
-        onCreateRoom={() => {}}
-        displayMode="both"
-        onDisplayModeChange={() => {}}
+        onNewTable={() => {}}
         zeroSumOk
         roundCount={0}
         downloadArtifacts={artifacts}
@@ -334,18 +332,13 @@ describe('Simplified UI & button-reliability regression suite', () => {
         nickname="大飞"
         onNicknameChange={() => {}}
         serverOnline
-        serverHealth={null}
         networkInfo={null}
         session={null}
         activeRoom={room}
         participantsCount={0}
-        lobbyTables={[]}
-        lobbyStats={null}
-        lobbyLoading={false}
         recentTables={[]}
         houseRuleProfiles={profiles}
         defaultHouseRuleProfileId={profiles[0].id}
-        onRefreshLobby={async () => true}
         onProbeServer={async () => true}
         onCreateCloudTable={async () => ({ ok: true })}
         onJoinTable={async () => ({ ok: true })}
@@ -359,5 +352,143 @@ describe('Simplified UI & button-reliability regression suite', () => {
     expect(lobbyHtml).toContain('下载 HexAramAssistant.exe');
     expect(lobbyHtml).toContain('7.59 MB');
     expect(lobbyHtml).toContain('bef3d9aad2dc');
+  });
+
+  it('v2.5.4 UI polish: HeaderBar ingest badge, LobbyTab connected ordering, LiveSyncModal EXE link, UpdateNoticeBanner suppression, and factor chip', () => {
+    const headerHtml = renderToStaticMarkup(
+      <HeaderBar
+        activeTab="ledger"
+        onTabChange={() => {}}
+        rooms={state.rooms}
+        activeRoom={room}
+        onSelectRoom={() => {}}
+        zeroSumOk
+        roundCount={2}
+        pendingIngestCount={3}
+      />
+    );
+    expect(headerHtml).toContain('收到 3 局桌面助手推送战绩待填入');
+
+    const suppressedBanner = renderToStaticMarkup(
+      <UpdateNoticeBanner
+        hideGeneralDesktopRelease
+        desktopRelease={{
+          available: true,
+          version: '2.5.4',
+          filename: 'HexAramAssistant.exe',
+          size: 9_500_000,
+          sha256: 'abc',
+          publishedAt: '2026-12-17T00:00:00Z',
+          updatedAt: '2026-12-17T00:00:00Z',
+          url: '/downloads/HexAramAssistant.exe',
+          downloadUrl: 'https://hd.thewzy.com/downloads/HexAramAssistant.exe',
+          notes: [],
+        }}
+      />
+    );
+    expect(suppressedBanner).toBe('');
+
+    const connectedLobby = renderToStaticMarkup(
+      <LobbyTab
+        nickname="大飞"
+        onNicknameChange={() => {}}
+        serverOnline
+        networkInfo={{
+          mode: 'cloud',
+          publicOrigin: 'https://hd.thewzy.com',
+          port: 8787,
+          hostname: '',
+          lanAddresses: [],
+          suggestedOrigins: ['https://hd.thewzy.com'],
+        }}
+        session={{
+          roomCode: 'LINK01',
+          localRoomId: room.id,
+          serverBaseUrl: '',
+          role: 'editor',
+          hasPin: false,
+          pin: '',
+          version: 1,
+        }}
+        activeRoom={room}
+        participantsCount={2}
+        recentTables={[]}
+        houseRuleProfiles={profiles}
+        defaultHouseRuleProfileId={profiles[0].id}
+        onProbeServer={async () => true}
+        onCreateCloudTable={async () => ({ ok: true })}
+        onJoinTable={async () => ({ ok: true })}
+        onRemoveRecentTable={() => {}}
+        onDisconnect={() => {}}
+        onGoToTable={() => {}}
+        onOpenLiveSyncModal={() => {}}
+      />
+    );
+    expect(connectedLobby.indexOf('当前桌：')).toBeLessThan(
+      connectedLobby.indexOf('三步上手')
+    );
+    expect(connectedLobby).toContain('hexaram://connect?');
+    expect(connectedLobby).toContain('连桌面助手');
+    expect(connectedLobby).toContain('<details');
+
+    const modalWithExeLink = renderToStaticMarkup(
+      <LiveSyncModal
+        open
+        onClose={() => {}}
+        activeRoomName={room.name}
+        nickname="大飞"
+        onNicknameChange={() => {}}
+        serverBaseUrl=""
+        onServerBaseUrlChange={() => {}}
+        serverOnline
+        serverHealth={{ ok: true, activeRooms: 1, sseClients: 1, uptimeSec: 10 }}
+        networkInfo={null}
+        session={{
+          roomCode: 'LINK01',
+          localRoomId: room.id,
+          serverBaseUrl: '',
+          role: 'editor',
+          hasPin: false,
+          pin: '',
+          version: 1,
+        }}
+        status="connected"
+        errorMessage={null}
+        participants={[]}
+        conflict={null}
+        lastSyncedAt={null}
+        onProbeServer={async () => true}
+        onHostRoom={async () => ({ ok: true })}
+        onDisconnect={() => {}}
+        onResolveConflictKeepRemote={() => {}}
+        onResolveConflictForceLocal={async () => {}}
+        onUpdateSessionPin={() => {}}
+        onSwitchSessionRole={() => {}}
+      />
+    );
+    expect(modalWithExeLink).toContain('一键连桌面助手');
+    expect(modalWithExeLink).toContain('hexaram://connect?');
+
+    const factoredRoom = {
+      ...room,
+      defaultRules: {
+        ...room.defaultRules,
+        metric: { ...room.defaultRules.metric, applyHandicap: true },
+      },
+      players: room.players.map((p, idx) =>
+        idx === 0 ? { ...p, handicapMultiplier: 1.25 } : p
+      ),
+    };
+    const recordHtml = renderToStaticMarkup(
+      <RecordRoundTab
+        room={factoredRoom}
+        displayMode="both"
+        editingRound={null}
+        onCancelEdit={() => {}}
+        onSaveRound={() => {}}
+        assistantConnected
+      />
+    );
+    expect(recordHtml).toContain('×1.25');
   });
 });

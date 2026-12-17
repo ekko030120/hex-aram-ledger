@@ -2,24 +2,22 @@ import React, { useMemo, useState } from 'react';
 import {
   ArrowRight,
   Check,
-  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clock,
   Copy,
   Download,
-  Eye,
-  Globe,
-  Lock,
+  ExternalLink,
+  Monitor,
   PlusCircle,
   QrCode,
   Radio,
   RefreshCw,
-  Search,
-  ShieldCheck,
+  Share2,
   SlidersHorizontal,
+  Sparkles,
+  Swords,
   Trash2,
-  Users,
   Wifi,
   WifiOff,
 } from 'lucide-react';
@@ -30,21 +28,21 @@ import {
 } from '../engine/types';
 import { resolveDesktopDownloadHref } from '../sync/releaseUtils';
 import {
+  buildHexAramConnectUri,
   buildInviteMessage,
   buildShareOriginCandidates,
   buildShareRoomUrl,
   extractJoinInfoFromInput,
   normalizeBaseUrl,
+  resolveLcuServerUrl,
 } from '../sync/syncClient';
 import {
+  AssistantClientInfo,
   DesktopReleaseInfo,
   DownloadArtifactInfo,
-  LobbyStats,
-  LobbyTableSummary,
   RecentCloudTable,
   SyncNetworkInfo,
   SyncRole,
-  SyncServerHealth,
   TableStatus,
   TableVisibility,
 } from '../sync/types';
@@ -66,19 +64,14 @@ interface LobbyTabProps {
   onNicknameChange: (name: string) => void;
   onNicknameBlur?: () => void;
   serverOnline: boolean | null;
-  serverHealth: SyncServerHealth | null;
   networkInfo: SyncNetworkInfo | null;
   session: LiveSyncSessionInfo | null;
   activeRoom: Room;
   syncedRoom?: Room;
   participantsCount: number;
-  lobbyTables: LobbyTableSummary[];
-  lobbyStats: LobbyStats | null;
-  lobbyLoading: boolean;
   recentTables: RecentCloudTable[];
   houseRuleProfiles: HouseRuleProfile[];
   defaultHouseRuleProfileId: string;
-  onRefreshLobby: (opts?: { status?: 'open' | 'settled' | 'all'; q?: string }) => Promise<boolean>;
   onProbeServer: () => Promise<boolean>;
   onCreateCloudTable: (
     req: CreateCloudTableRequest
@@ -94,8 +87,11 @@ interface LobbyTabProps {
   onDisconnect: () => void;
   onGoToTable: (tab: 'record' | 'ledger') => void;
   onOpenLiveSyncModal: () => void;
+  /** Loads a ready-made example table (4 rounds) so first-time visitors can see how scoring looks. */
+  onLoadDemo?: () => void;
   downloadArtifacts?: DownloadArtifactInfo[];
   desktopRelease?: DesktopReleaseInfo | null;
+  assistantClient?: AssistantClientInfo | null;
   serverBaseUrl?: string;
   onOpenReleaseNotes?: () => void;
 }
@@ -114,19 +110,14 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
   onNicknameChange,
   onNicknameBlur,
   serverOnline,
-  serverHealth,
   networkInfo,
   session,
   activeRoom,
   syncedRoom,
   participantsCount,
-  lobbyTables,
-  lobbyStats,
-  lobbyLoading,
   recentTables,
   houseRuleProfiles,
   defaultHouseRuleProfileId,
-  onRefreshLobby,
   onProbeServer,
   onCreateCloudTable,
   onCreateLocalTable,
@@ -135,8 +126,10 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
   onDisconnect,
   onGoToTable,
   onOpenLiveSyncModal,
+  onLoadDemo,
   downloadArtifacts = [],
   desktopRelease = null,
+  assistantClient = null,
   serverBaseUrl = '',
   onOpenReleaseNotes,
 }) => {
@@ -153,7 +146,7 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
   const desktopSizeBytes = desktopRelease?.size || desktopExe?.size || 0;
   const desktopExeSizeMb = desktopSizeBytes > 0
     ? `${(desktopSizeBytes / (1024 * 1024)).toFixed(2)} MB`
-    : '~8.3 MB';
+    : '';
   const defaultTemplateKey =
     houseRuleProfiles.length > 0
       ? `profile:${defaultHouseRuleProfileId || houseRuleProfiles[0].id}`
@@ -170,7 +163,6 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
     'preset_roster'
   );
   const [maxSeats, setMaxSeats] = useState<number>(5);
-  const [visibility, setVisibility] = useState<TableVisibility>('private');
   const [hostPin, setHostPin] = useState('');
   const [customRoomCode, setCustomRoomCode] = useState('');
   const [createBusy, setCreateBusy] = useState(false);
@@ -182,8 +174,6 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
   const [joinBusy, setJoinBusy] = useState(false);
   const [showJoinOptions, setShowJoinOptions] = useState(false);
 
-  const [statusFilter, setStatusFilter] = useState<'all' | 'open' | 'settled'>('all');
-  const [searchQuery, setSearchQuery] = useState('');
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -211,6 +201,21 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
     });
   }, [primaryShareOrigin, session]);
 
+  const currentConnectUri = useMemo(() => {
+    if (!session || session.role !== 'editor') return '';
+    const srv = resolveLcuServerUrl({
+      syncServerBaseUrl: session.serverBaseUrl || serverBaseUrl,
+      publicOrigin: networkInfo?.publicOrigin,
+      windowOrigin: currentOrigin,
+      windowPort: currentPort,
+    });
+    return buildHexAramConnectUri({
+      serverUrl: srv,
+      roomCode: session.roomCode,
+      pin: session.pin,
+    });
+  }, [currentOrigin, currentPort, networkInfo?.publicOrigin, serverBaseUrl, session]);
+
   const copyText = async (key: string, value: string) => {
     const ok = await copyTextToClipboard(value);
     if (ok) {
@@ -230,12 +235,13 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
     });
     const finalName =
       tableName.trim() || `${nickname.trim() || '车队'}的海斗桌 (${nowLabel})`;
+    // Tables are always private: friends get in with the room code or the share link.
     const req: CreateCloudTableRequest = {
       name: finalName,
       templateKey,
       rosterMode,
       maxSeats,
-      visibility,
+      visibility: 'private',
       pin: hostPin.trim() || undefined,
       customRoomCode: customRoomCode.trim() || undefined,
     };
@@ -290,146 +296,140 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
     });
   };
 
-  const filteredTables = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return lobbyTables.filter((t) => {
-      if (statusFilter !== 'all' && t.status !== statusFilter) return false;
-      if (q) {
-        const hay = `${t.roomCode} ${t.name} ${t.hostNickname}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-  }, [lobbyTables, searchQuery, statusFilter]);
+  const isViewerSession = session?.role === 'viewer';
 
-  const totalOpenRooms = lobbyStats?.openRooms ?? serverHealth?.openRooms ?? serverHealth?.activeRooms ?? 0;
-  const totalOnline = lobbyStats?.onlineClients ?? serverHealth?.sseClients ?? 0;
+  const statusPill = serverOnline ? (
+    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs bg-emerald-500/10 border border-emerald-400/25 text-emerald-200 shrink-0">
+      <Wifi className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+      云端在线
+    </span>
+  ) : (
+    <button
+      type="button"
+      onClick={() => void onProbeServer()}
+      title="重新检测云端服务"
+      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs bg-[#d8b56c]/12 border border-[#d8b56c]/30 text-[#f2dfb0] cursor-pointer shrink-0"
+    >
+      {serverOnline === null ? (
+        <RefreshCw className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+      ) : (
+        <WifiOff className="w-3.5 h-3.5" aria-hidden="true" />
+      )}
+      {serverOnline === null ? '连接云端中…' : '离线（可本机记分）· 点此重试'}
+    </button>
+  );
+
+  const onboardingSection = (
+    <section className="p-4 sm:p-5 rounded-2xl surface-hero space-y-3.5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-1 min-w-0">
+          <h2 className="text-base sm:text-lg font-semibold text-[#f5efe0]">
+            三步上手
+          </h2>
+          <p className="text-xs text-zinc-400">
+            开黑打完自动算分，散场一键出清分方案。纯虚拟积分，只做好友间的娱乐统计。
+          </p>
+        </div>
+        {!session && statusPill}
+      </div>
+
+      <ol className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+        <li className="p-3.5 rounded-xl surface-recessed flex flex-col justify-between gap-2.5">
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2 font-semibold text-[#f5efe0] text-sm">
+              <span className="w-5 h-5 rounded-full bg-[#d8b56c] text-[#0b0d12] text-[11px] font-bold flex items-center justify-center shrink-0">
+                1
+              </span>
+              下载桌面助手
+            </div>
+            <p className="text-zinc-400 leading-relaxed">
+              Windows 单文件免安装，开着英雄联盟客户端就能用，后续自动提醒更新。
+            </p>
+          </div>
+          <div className="space-y-1.5">
+            <a
+              href={desktopExeHref}
+              download={desktopRelease?.filename || desktopExe?.filename || 'HexAramAssistant.exe'}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg btn-gold font-semibold max-w-full"
+            >
+              <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">下载 HexAramAssistant.exe</span>
+            </a>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-zinc-500 tabular-nums">
+              {desktopVersion && <span>v{desktopVersion}</span>}
+              {desktopExeSizeMb && <span>{desktopExeSizeMb}</span>}
+              {desktopSha256 && (
+                <span className="font-mono" title={`SHA-256: ${desktopSha256}`}>
+                  SHA-256 {desktopSha256.slice(0, 12)}…
+                </span>
+              )}
+              {onOpenReleaseNotes && (
+                <button
+                  type="button"
+                  onClick={onOpenReleaseNotes}
+                  className="text-[#e8cb8a] hover:underline cursor-pointer"
+                >
+                  更新日志
+                </button>
+              )}
+            </div>
+          </div>
+        </li>
+        <li className="p-3.5 rounded-xl surface-recessed flex flex-col justify-between gap-2.5">
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2 font-semibold text-[#f5efe0] text-sm">
+              <span className="w-5 h-5 rounded-full bg-[#d8b56c] text-[#0b0d12] text-[11px] font-bold flex items-center justify-center shrink-0">
+                2
+              </span>
+              开黑时开着它
+            </div>
+            <p className="text-zinc-400 leading-relaxed">
+              自动认出一起开黑的人和 1F-5F 楼层，换号不拆分；每局打完自动算分，路人不算，散场一键复制清分清单。
+            </p>
+          </div>
+          <div className="text-[11px] text-zinc-500">
+            纯单机也能用 · 不改任何游戏文件
+          </div>
+        </li>
+        <li className="p-3.5 rounded-xl surface-recessed flex flex-col justify-between gap-2.5">
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2 font-semibold text-[#f5efe0] text-sm">
+              <span className="w-5 h-5 rounded-full bg-[#d8b56c] text-[#0b0d12] text-[11px] font-bold flex items-center justify-center shrink-0">
+                3
+              </span>
+              一键联动手机看分
+            </div>
+            <p className="text-zinc-400 leading-relaxed">
+              在助手里点「手机同看 → 一键开云端房」，或在下面「开一桌」后点「连桌面助手」，再把
+              <Share2 className="w-3 h-3 inline mx-0.5 -mt-0.5" aria-hidden="true" />
+              链接发到群里，每局战绩自动推过来。
+            </p>
+          </div>
+          <div className="text-[11px] text-zinc-500">
+            朋友扫码即看 · 免登录免安装
+          </div>
+        </li>
+      </ol>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-white/[0.07] text-xs text-zinc-400">
+        <span>没装助手也能用：开一桌，每局在「记一局」手动填伤害。</span>
+        {onLoadDemo && (
+          <button
+            type="button"
+            onClick={onLoadDemo}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg btn-ghost text-[#f2dfb0] cursor-pointer"
+          >
+            <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+            第一次来？看一桌示例
+          </button>
+        )}
+      </div>
+    </section>
+  );
 
   return (
     <div className="space-y-4">
-      {/* Compact Top Bar: Title + Nickname + Online Status */}
-      <section className="p-4 sm:p-5 rounded-2xl surface-hero space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="space-y-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-base sm:text-lg font-semibold text-[#f5efe0]">
-                云端多桌组局大厅
-              </h2>
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] bg-emerald-500/10 text-emerald-300 border border-emerald-400/25">
-                <ShieldCheck className="w-3 h-3" aria-hidden="true" />
-                仅做战绩统计与最少步数清分
-              </span>
-            </div>
-            <p className="text-xs text-zinc-400">
-              开一桌发链接给朋友，每局录伤害，散场自动算清最少步数清分方案。
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            {serverOnline ? (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-400/25 text-emerald-200 tabular-nums">
-                <Wifi className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
-                在线 · {totalOpenRooms}桌 · {totalOnline}人
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#d8b56c]/12 border border-[#d8b56c]/30 text-[#f2dfb0]">
-                <WifiOff className="w-3.5 h-3.5" aria-hidden="true" />
-                {serverOnline === null ? '连接云端中…' : '离线模式（可本地算分）'}
-              </span>
-            )}
-            <button
-              type="button"
-              onClick={() => void onProbeServer()}
-              aria-label="刷新云端状态"
-              className="px-2.5 py-1 rounded-lg btn-ghost text-zinc-300 flex items-center gap-1 cursor-pointer"
-            >
-              <RefreshCw
-                aria-hidden="true"
-                className={`w-3.5 h-3.5 ${lobbyLoading ? 'animate-spin' : ''}`}
-              />
-              刷新
-            </button>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-white/[0.07] text-xs">
-          <label className="flex items-center gap-2">
-            <span className="text-zinc-400 whitespace-nowrap">我的昵称</span>
-            <input
-              type="text"
-              name="playerNickname"
-              autoComplete="off"
-              spellCheck={false}
-              value={nickname}
-              onChange={(e) => onNicknameChange(e.target.value)}
-              onBlur={() => onNicknameBlur?.()}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  onNicknameBlur?.();
-                }
-              }}
-              placeholder="游戏 ID，如：大飞…"
-              maxLength={24}
-              className="w-44 sm:w-52 px-3 py-1.5 rounded-lg input-luxe text-zinc-100 focus:outline-none"
-            />
-          </label>
-          <span className="text-[11px] text-zinc-500">
-            开桌后自动作为 1 楼默认昵称
-          </span>
-        </div>
-      </section>
-
-      {/* Prominent Windows Desktop Assistant 1-Click Download Banner */}
-      <section className="p-4 rounded-2xl surface-card border-[#d8b56c]/30 flex flex-wrap items-center justify-between gap-3">
-        <div className="space-y-1 min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-sm font-semibold text-[#f5efe0]">
-              Windows 桌面端 · 海克斯大乱斗伤害局助手
-            </span>
-            {desktopVersion && (
-              <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/12 text-emerald-300 border border-emerald-400/30 tabular-nums">
-                v{desktopVersion} · 自动更新
-              </span>
-            )}
-            <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#d8b56c]/15 text-[#f2dfb0] border border-[#d8b56c]/35 tabular-nums">
-              单文件免安装 · {desktopExeSizeMb}
-            </span>
-            {desktopSha256 && (
-              <span
-                className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-white/[0.05] text-zinc-400 border border-white/[0.08]"
-                title={`SHA-256: ${desktopSha256}`}
-              >
-                SHA-256 {desktopSha256.slice(0, 12)}…
-              </span>
-            )}
-          </div>
-          <p className="text-xs text-zinc-400">
-            自动读取本机 LOL 大厅与赛后精准伤害 · 2+2+1 / 个人赛 / 十人自定义 · 系数 &gt;2/3 投票 · 游戏内置顶 HUD · 内置新版本自动提醒与一键热更新
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2 max-w-full min-w-0">
-          {onOpenReleaseNotes && (
-            <button
-              type="button"
-              onClick={onOpenReleaseNotes}
-              className="px-3 py-2 rounded-xl btn-ghost text-zinc-200 text-xs font-medium cursor-pointer"
-            >
-              更新日志
-            </button>
-          )}
-          <a
-            href={desktopExeHref}
-            download={desktopRelease?.filename || desktopExe?.filename || 'HexAramAssistant.exe'}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl btn-gold text-xs font-semibold max-w-full"
-          >
-            <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span className="truncate">
-              下载 HexAramAssistant.exe{desktopVersion ? ` (v${desktopVersion})` : ''}
-            </span>
-          </a>
-        </div>
-      </section>
+      {!session && onboardingSection}
 
       {feedbackError && (
         <div
@@ -440,9 +440,9 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
         </div>
       )}
 
-      {/* Currently Connected Cloud Table Banner */}
+      {/* Currently Connected Cloud Table Banner (pinned to top when active) */}
       {session && (
-        <section className="p-4 rounded-2xl bg-emerald-500/[0.08] border border-emerald-400/30 flex flex-wrap items-center justify-between gap-3">
+        <section className="p-4 rounded-2xl bg-emerald-500/[0.08] border border-emerald-400/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="space-y-1 min-w-0">
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <Radio className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
@@ -459,6 +459,13 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
                 {participantsCount}台在线 · {bannerRoom.rounds.length}局
                 {session.status === 'settled' ? ' · 已归档' : ''}
               </span>
+              {assistantClient && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] bg-emerald-500/15 border border-emerald-400/35 text-emerald-200">
+                  <Monitor className="w-3 h-3" aria-hidden="true" />
+                  助手已连{assistantClient.version && !assistantClient.isLegacy ? ` v${assistantClient.version}` : ''}
+                </span>
+              )}
+              {serverOnline === false && statusPill}
             </div>
             <div className="text-[11px] text-zinc-400 truncate">
               邀请链接：
@@ -468,7 +475,17 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          <div className="flex flex-wrap items-center gap-1.5 text-xs shrink-0">
+            {currentConnectUri && !assistantClient && session.status !== 'settled' && (
+              <a
+                href={currentConnectUri}
+                className="hidden sm:inline-flex px-2.5 py-1.5 rounded-lg btn-ghost text-emerald-200 border-emerald-400/35 font-medium items-center gap-1"
+                title="一键拉起 Windows 桌面助手并绑定本桌"
+              >
+                <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                连桌面助手
+              </a>
+            )}
             <button
               type="button"
               onClick={() =>
@@ -501,10 +518,10 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => onGoToTable('record')}
+              onClick={() => onGoToTable(isViewerSession ? 'ledger' : 'record')}
               className="px-3 py-1.5 rounded-lg btn-gold font-semibold cursor-pointer"
             >
-              去算分
+              {isViewerSession ? '看总分' : '去算分'}
             </button>
             <button
               type="button"
@@ -517,17 +534,18 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
         </section>
       )}
 
-      {/* Primary 2-Column Action Area: Create & Join */}
+      {/* Two cards: open a table / join a friend's table */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         {/* Card A: Create Table */}
         <form
+          id="create-table"
           onSubmit={handleCreateSubmit}
-          className="lg:col-span-7 p-5 rounded-2xl surface-card space-y-4 text-xs"
+          className="lg:col-span-7 p-5 rounded-2xl surface-card space-y-4 text-xs scroll-mt-28"
         >
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-[15px] font-semibold text-[#f5efe0] flex items-center gap-1.5">
               <PlusCircle className="w-4 h-4 text-[#e5c886]" aria-hidden="true" />
-              开一桌新局
+              开一桌
             </h3>
             <button
               type="button"
@@ -560,7 +578,7 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
             </label>
 
             <label className="space-y-1 block">
-              <span className="text-zinc-300 font-medium">玩法与规则预设</span>
+              <span className="text-zinc-300 font-medium">玩法</span>
               <select
                 value={templateKey}
                 onChange={(e) => setSelectedTemplateKey(e.target.value)}
@@ -587,6 +605,29 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
               </select>
             </label>
           </div>
+
+          <label className="flex flex-wrap items-center gap-2">
+            <span className="text-zinc-300 font-medium whitespace-nowrap">我的昵称</span>
+            <input
+              type="text"
+              name="playerNickname"
+              autoComplete="off"
+              spellCheck={false}
+              value={nickname}
+              onChange={(e) => onNicknameChange(e.target.value)}
+              onBlur={() => onNicknameBlur?.()}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  onNicknameBlur?.();
+                }
+              }}
+              placeholder="游戏 ID，如：大飞…"
+              maxLength={24}
+              className="w-44 sm:w-52 px-3 py-1.5 rounded-lg input-luxe text-zinc-100 focus:outline-none"
+            />
+            <span className="text-[11px] text-zinc-500">开桌后作为 1 楼的名字</span>
+          </label>
 
           {showCreateAdvanced && (
             <div className="space-y-3 pt-3 border-t border-white/[0.07]">
@@ -619,44 +660,20 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
                   </div>
                 </div>
 
-                <div className="space-y-1">
-                  <span className="text-zinc-400 block">可见性与人数</span>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setVisibility('private')}
-                      className={`flex-1 py-2 px-2 rounded-xl border flex items-center justify-center gap-1 transition-colors cursor-pointer ${
-                        visibility === 'private'
-                          ? 'bg-emerald-500/12 border-emerald-400/40 text-emerald-200 font-medium'
-                          : 'surface-recessed text-zinc-400'
-                      }`}
-                    >
-                      <Lock className="w-3.5 h-3.5" aria-hidden="true" /> 私密
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setVisibility('public')}
-                      className={`flex-1 py-2 px-2 rounded-xl border flex items-center justify-center gap-1 transition-colors cursor-pointer ${
-                        visibility === 'public'
-                          ? 'bg-[#d8b56c]/15 border-[#d8b56c]/45 text-[#f5e3b3] font-medium'
-                          : 'surface-recessed text-zinc-400'
-                      }`}
-                    >
-                      <Globe className="w-3.5 h-3.5" aria-hidden="true" /> 公开
-                    </button>
-                    <select
-                      value={maxSeats}
-                      onChange={(e) => setMaxSeats(Number(e.target.value))}
-                      aria-label="计划人数"
-                      className="px-2 py-2 rounded-xl input-luxe text-zinc-200"
-                    >
-                      <option value={4}>4人</option>
-                      <option value={5}>5人</option>
-                      <option value={6}>6人</option>
-                      <option value={10}>10人</option>
-                    </select>
-                  </div>
-                </div>
+                <label className="space-y-1 block">
+                  <span className="text-zinc-400 block">计划人数</span>
+                  <select
+                    value={maxSeats}
+                    onChange={(e) => setMaxSeats(Number(e.target.value))}
+                    aria-label="计划人数"
+                    className="w-full px-2 py-2 rounded-xl input-luxe text-zinc-200"
+                  >
+                    <option value={4}>4人</option>
+                    <option value={5}>5人</option>
+                    <option value={6}>6人</option>
+                    <option value={10}>10人</option>
+                  </select>
+                </label>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -701,11 +718,11 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
               ? '正在创建房间…'
               : serverOnline === false && onCreateLocalTable
               ? '创建本地离线房间并开始算分'
-              : '一键开桌并生成邀请链接'}
+              : '开桌并生成分享链接'}
           </button>
         </form>
 
-        {/* Card B: Join by Room Code */}
+        {/* Card B: Join a friend's table by room code */}
         <div className="lg:col-span-5 space-y-4">
           <form
             onSubmit={handleJoinSubmit}
@@ -714,7 +731,7 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-[15px] font-semibold text-[#f5efe0] flex items-center gap-1.5">
                 <ArrowRight className="w-4 h-4 text-[#e5c886]" aria-hidden="true" />
-                房号加入
+                进朋友的房间
               </h3>
               <button
                 type="button"
@@ -745,8 +762,8 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
                   aria-label="加入身份"
                   className="px-2.5 py-2 rounded-xl input-luxe text-zinc-200"
                 >
-                  <option value="editor">协作算分</option>
-                  <option value="viewer">只读观战</option>
+                  <option value="editor">一起记分</option>
+                  <option value="viewer">只看分（只读）</option>
                 </select>
                 <input
                   type="password"
@@ -764,8 +781,9 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
             <button
               type="submit"
               disabled={joinBusy || !joinRawInput.trim()}
-              className="w-full py-2.5 rounded-xl bg-white/[0.1] hover:bg-white/[0.16] border border-white/[0.15] disabled:opacity-40 text-white font-semibold text-sm cursor-pointer transition-colors"
+              className="w-full py-2.5 rounded-xl bg-white/[0.1] hover:bg-white/[0.16] border border-white/[0.15] disabled:opacity-40 text-white font-semibold text-sm cursor-pointer transition-colors inline-flex items-center justify-center gap-1.5"
             >
+              <Swords className="w-4 h-4" aria-hidden="true" />
               {joinBusy ? '正在进入…' : '进入房间'}
             </button>
           </form>
@@ -831,191 +849,25 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
         </div>
       </div>
 
-      {/* Public Active Tables Directory (quiet 1-line strip when empty) */}
-      {(() => {
-        const hasActiveFilter = statusFilter !== 'all' || searchQuery.trim() !== '';
-        const showControls = lobbyTables.length > 0 || hasActiveFilter;
-        return (
-          <section className="px-4 py-3 sm:px-5 sm:py-4 rounded-2xl surface-card space-y-3 text-xs">
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-sm font-semibold text-[#f5efe0] flex items-center gap-1.5">
-                  <Users className="w-4 h-4 text-emerald-400" aria-hidden="true" />
-                  公开组局桌 ({filteredTables.length})
-                </h3>
-                {!showControls && (
-                  <span className="text-zinc-500">
-                    开桌选「公开」会展示在这里，私密桌凭房号进入
-                  </span>
-                )}
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                {showControls && (
-                  <>
-                    <div className="relative">
-                      <Search
-                        aria-hidden="true"
-                        className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2"
-                      />
-                      <input
-                        type="text"
-                        aria-label="搜索公开桌"
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        placeholder="搜桌名 / 房号…"
-                        className="pl-8 pr-2.5 py-1.5 rounded-lg input-luxe text-zinc-200 w-36 sm:w-44"
-                      />
-                    </div>
-                    <div className="inline-flex rounded-lg bg-[#0d1016] p-0.5 border border-white/[0.08]">
-                      {(
-                        [
-                          { key: 'all', label: '全部' },
-                          { key: 'open', label: '进行中' },
-                          { key: 'settled', label: '已归档' },
-                        ] as const
-                      ).map((tab) => (
-                        <button
-                          key={tab.key}
-                          type="button"
-                          onClick={() => setStatusFilter(tab.key)}
-                          className={`px-2 py-1 rounded-md transition-colors cursor-pointer ${
-                            statusFilter === tab.key
-                              ? 'bg-[#d8b56c]/18 text-[#f2dfb0] font-medium'
-                              : 'text-zinc-400 hover:text-zinc-200'
-                          }`}
-                        >
-                          {tab.label}
-                        </button>
-                      ))}
-                    </div>
-                  </>
-                )}
-                <button
-                  type="button"
-                  onClick={() => void onRefreshLobby({ status: 'all', q: '' })}
-                  className="px-2.5 py-1.5 rounded-lg btn-ghost text-zinc-300 flex items-center gap-1 cursor-pointer"
-                >
-                  <RefreshCw
-                    aria-hidden="true"
-                    className={`w-3.5 h-3.5 ${lobbyLoading ? 'animate-spin' : ''}`}
-                  />
-                  刷新
-                </button>
-              </div>
-            </div>
-
-            {filteredTables.length === 0 && hasActiveFilter && (
-              <div className="flex flex-wrap items-center justify-between gap-2 py-1 text-zinc-400">
-                <span>当前筛选下没有匹配的公开桌。</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setStatusFilter('all');
-                    setSearchQuery('');
-                  }}
-                  className="px-2.5 py-1 rounded-lg btn-ghost text-[#f2dfb0] cursor-pointer"
-                >
-                  重置筛选
-                </button>
-              </div>
-            )}
-
-            {filteredTables.length > 0 && (
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-                {filteredTables.map((t) => (
-                  <div
-                    key={t.roomCode}
-                    className={`p-3.5 rounded-xl border space-y-2.5 transition-colors ${
-                      t.status === 'settled'
-                        ? 'surface-recessed opacity-85'
-                        : 'surface-recessed hover:border-[#d8b56c]/35'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="font-semibold text-zinc-100 text-sm truncate">
-                          {t.name}
-                        </div>
-                        <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                          <span
-                            translate="no"
-                            className="px-1.5 py-0.5 rounded bg-white/[0.05] border border-[#d8b56c]/30 text-[#f2dfb0] font-mono font-semibold"
-                          >
-                            {t.roomCode}
-                          </span>
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${
-                              t.status === 'settled'
-                                ? 'bg-white/[0.06] text-[#f2dfb0]'
-                                : 'bg-emerald-500/15 text-emerald-300'
-                            }`}
-                          >
-                            {t.status === 'settled' ? '已归档' : '进行中'}
-                          </span>
-                          {t.hasPin && (
-                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[#d8b56c]/12 text-[#f2dfb0] text-[10px]">
-                              <Lock className="w-2.5 h-2.5" aria-hidden="true" /> 口令
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                      <span className="text-[11px] text-zinc-500 whitespace-nowrap">
-                        {formatRelativeTime(t.updatedAt)}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center justify-between text-[11px] text-zinc-400 tabular-nums">
-                      <span>
-                        {t.playerCount}/{t.maxSeats}人 · {t.roundCount}局 · {t.onlineCount}台在线
-                      </span>
-                      <span className="truncate max-w-[120px]">{t.hostNickname || '桌长'}</span>
-                    </div>
-
-                    <div className="flex items-center gap-2 pt-0.5">
-                      {t.status === 'open' ? (
-                        <>
-                          <button
-                            type="button"
-                            disabled={joinBusy}
-                            onClick={() =>
-                              void handleQuickJoin({ roomCode: t.roomCode, role: 'editor' })
-                            }
-                            className="flex-1 py-1.5 rounded-lg btn-gold disabled:opacity-45 font-semibold cursor-pointer"
-                          >
-                            上桌协作
-                          </button>
-                          <button
-                            type="button"
-                            disabled={joinBusy}
-                            onClick={() =>
-                              void handleQuickJoin({ roomCode: t.roomCode, role: 'viewer' })
-                            }
-                            className="px-3 py-1.5 rounded-lg btn-ghost disabled:opacity-45 text-zinc-200 flex items-center gap-1 cursor-pointer"
-                          >
-                            <Eye className="w-3.5 h-3.5" aria-hidden="true" /> 观战
-                          </button>
-                        </>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={joinBusy}
-                          onClick={() =>
-                            void handleQuickJoin({ roomCode: t.roomCode, role: 'viewer' })
-                          }
-                          className="w-full py-1.5 rounded-lg btn-ghost disabled:opacity-45 text-[#f2dfb0] font-medium flex items-center justify-center gap-1.5 cursor-pointer"
-                        >
-                          <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" /> 查看最终结算
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-        );
-      })()}
+      {/* When already inside a cloud table, keep the onboarding/download card tucked neatly below */}
+      {session && (
+        <details className="rounded-2xl surface-card overflow-hidden">
+          <summary className="px-4 py-3 cursor-pointer select-none flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-300 hover:text-[#f5efe0]">
+            <span className="inline-flex items-center gap-2 font-medium">
+              <Download className="w-3.5 h-3.5 text-[#e5c886]" aria-hidden="true" />
+              三步上手与 Windows 桌面助手下载
+              {desktopVersion && (
+                <span className="text-[11px] text-zinc-500 tabular-nums">
+                  v{desktopVersion}
+                  {desktopExeSizeMb ? ` · ${desktopExeSizeMb}` : ''}
+                </span>
+              )}
+            </span>
+            <span className="text-[11px] text-zinc-500">点击展开</span>
+          </summary>
+          <div className="px-4 pb-4">{onboardingSection}</div>
+        </details>
+      )}
     </div>
   );
 };

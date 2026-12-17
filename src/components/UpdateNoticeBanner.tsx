@@ -41,6 +41,8 @@ interface UpdateNoticeBannerProps {
   onDismissDesktopVersion?: (version: string) => void;
   onOpenReleaseNotes?: () => void;
   onNotify?: (msg: string) => void;
+  /** Suppresses the general new-release download banner (e.g. on the lobby where download CTA is already featured). */
+  hideGeneralDesktopRelease?: boolean;
 }
 
 export const UpdateNoticeBanner: React.FC<UpdateNoticeBannerProps> = ({
@@ -58,6 +60,7 @@ export const UpdateNoticeBanner: React.FC<UpdateNoticeBannerProps> = ({
   onDismissDesktopVersion,
   onOpenReleaseNotes,
   onNotify,
+  hideGeneralDesktopRelease = false,
 }) => {
   const [roomAlertDismissedKey, setRoomAlertDismissedKey] = useState<string>('');
   const [copiedLink, setCopiedLink] = useState(false);
@@ -98,6 +101,7 @@ export const UpdateNoticeBanner: React.FC<UpdateNoticeBannerProps> = ({
   );
 
   const showDesktopReleaseNotice =
+    !hideGeneralDesktopRelease &&
     !showRoomOutdated &&
     Boolean(latestVer) &&
     (!dismissedDesktopVersion || compareSemver(latestVer, dismissedDesktopVersion) > 0);
@@ -174,7 +178,7 @@ export const UpdateNoticeBanner: React.FC<UpdateNoticeBannerProps> = ({
       {showRoomOutdated && assistantClient && (
         <div
           role="alert"
-          className="px-3.5 py-3 rounded-xl bg-amber-500/12 border border-amber-400/45 text-amber-100 flex flex-wrap items-center justify-between gap-2.5"
+          className="px-3.5 py-3 rounded-xl bg-amber-500/12 border border-amber-400/45 text-amber-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5"
         >
           <div className="space-y-0.5 min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-1.5 font-semibold text-[#f5e3b3]">
@@ -239,7 +243,7 @@ export const UpdateNoticeBanner: React.FC<UpdateNoticeBannerProps> = ({
         <div
           role="status"
           aria-label="桌面助手新版本提醒"
-          className="px-3.5 py-3 rounded-xl surface-hero border-[#d8b56c]/40 flex flex-wrap items-center justify-between gap-2.5"
+          className="px-3.5 py-3 rounded-xl surface-hero border-[#d8b56c]/40 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5"
         >
           <div className="space-y-0.5 min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-1.5">

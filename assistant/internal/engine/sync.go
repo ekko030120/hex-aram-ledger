@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -642,4 +643,352 @@ func annotateIngestWithRoundAndRoster(payload *cloud.MatchIngestPayload, rr *dam
 	payload.AssistantMode = string(rr.Mode)
 	payload.AssistantModeLabel = ModeLabel(rr.Mode)
 	payload.WinnerLabels = append([]string(nil), rr.WinnerLabels...)
+}
+
+var cloudAvatarColors = []string{
+	"#f59e0b", "#06b6d4", "#10b981", "#ec4899", "#8b5cf6",
+	"#f97316", "#3b82f6", "#84cc16", "#ef4444", "#14b8a6",
+}
+
+// buildCloudRoomPayload produces a web-schema Room JSON mirroring the desktop assistant's current
+// roster, mode, and scoring unit so a 1-click created cloud room opens seamlessly in the browser.
+func buildCloudRoomPayload(ds damage.StateSnapshot, roomName, hostName string, now time.Time) (map[string]any, int) {
+	nowISO := now.UTC().Format(time.RFC3339)
+	roomID := fmt.Sprintf("room_%d_exe", now.UnixMilli())
+
+	name := strings.TrimSpace(roomName)
+	if name == "" {
+		owner := strings.TrimSpace(hostName)
+		if owner == "" {
+			owner = "车队"
+		}
+		name = fmt.Sprintf("%s的海斗桌 (%s)", owner, now.Format("15:04"))
+	}
+	if rs := []rune(name); len(rs) > 48 {
+		name = string(rs[:48])
+	}
+
+	play := playedMode(ds)
+	webMode := "grab_1"
+	switch play {
+	case damage.Mode221, damage.Mode22:
+		webMode = "mode_212"
+	case damage.ModeCustom10:
+		webMode = "custom_10p"
+	default:
+		webMode = "grab_1"
+	}
+
+	rule := ds.NightLedger.Rule
+	unit := strings.TrimSpace(rule.Unit)
+	if unit == "" {
+		unit = "分"
+	}
+	stakeHundredths := rule.MainStake
+	if stakeHundredths <= 0 {
+		stakeHundredths = 100
+	}
+
+	var unitPreset map[string]any
+	perMemberCents := stakeHundredths
+	switch unit {
+	case "鸡", "羊", "牛":
+		unitPreset = map[string]any{
+			"id":           "friends_dec",
+			"name":         "亲友十进制 (10 / 100 / 1000)",
+			"description":  "熟人开黑常用：1鸡=10、1羊=100、1牛=1,000",
+			"baseUnitName": "积分",
+			"units": []map[string]any{
+				{"id": "cow", "name": "牛", "emoji": "🐂", "valueCents": 100000},
+				{"id": "sheep", "name": "羊", "emoji": "🐑", "valueCents": 10000},
+				{"id": "chicken", "name": "鸡", "emoji": "🐔", "valueCents": 1000},
+			},
+		}
+		unitCents := 1000
+		if unit == "羊" {
+			unitCents = 10000
+		} else if unit == "牛" {
+			unitCents = 100000
+		}
+		perMemberCents = (stakeHundredths * unitCents) / 100
+	default:
+		unitPreset = map[string]any{
+			"id":           "custom",
+			"name":         fmt.Sprintf("桌面助手 (%s)", unit),
+			"description":  fmt.Sprintf("与桌面助手同口径：1%s = 1", unit),
+			"baseUnitName": unit,
+			"units": []map[string]any{
+				{"id": "unit_main", "name": unit, "emoji": "⭐", "valueCents": 100},
+			},
+		}
+	}
+	if perMemberCents < 1 {
+		perMemberCents = 100
+	}
+	baseStakeCents := perMemberCents
+	if webMode == "mode_212" {
+		// In web 212 mode, baseStakeCents is per team (= 2x per member of a duo, 1x for the 3F solo).
+		baseStakeCents = perMemberCents * 2
+	}
+
+	var realPlayers []damage.Player
+	if !ds.IsDemo && !ds.Placeholder {
+		for _, p := range ds.Players {
+			if p.Excluded || strings.TrimSpace(p.Name) == "" {
+				continue
+			}
+			realPlayers = append(realPlayers, p)
+		}
+	}
+	if len(realPlayers) >= 2 && ds.FloorOrdered {
+		sort.SliceStable(realPlayers, func(i, j int) bool {
+			fi, fj := realPlayers[i].Floor, realPlayers[j].Floor
+			if fi <= 0 {
+				fi = 99
+			}
+			if fj <= 0 {
+				fj = 99
+			}
+			return fi < fj
+		})
+	}
+	if len(realPlayers) > 10 {
+		realPlayers = realPlayers[:10]
+	}
+
+	players := make([]map[string]any, 0, 5)
+	usedNames := make(map[string]bool)
+	for i, p := range realPlayers {
+		pn := strings.TrimSpace(p.Name)
+		if rs := []rune(pn); len(rs) > 24 {
+			pn = string(rs[:24])
+		}
+		key := strings.ToLower(pn)
+		if pn == "" || usedNames[key] {
+			continue
+		}
+		usedNames[key] = true
+		mult := 1.0
+		if p.Factor > 0 {
+			mult = float64(p.Factor) / 100.0
+			if mult < 0.5 {
+				mult = 0.5
+			} else if mult > 5.0 {
+				mult = 5.0
+			}
+		}
+		seat := len(players) + 1
+		entry := map[string]any{
+			"id":                 fmt.Sprintf("%s_p%d", roomID, seat),
+			"name":               pn,
+			"seat":               seat,
+			"role":               "player",
+			"active":             true,
+			"avatarColor":        cloudAvatarColors[i%len(cloudAvatarColors)],
+			"handicapMultiplier": mult,
+			"handicapBonus":      0,
+		}
+		if webMode == "custom_10p" {
+			if i < 5 {
+				entry["team10p"] = "blue"
+			} else {
+				entry["team10p"] = "red"
+			}
+		}
+		players = append(players, entry)
+	}
+	// Pad fresh/solo rooms with standard placeholder seats so the web table auto-renames when the squad joins.
+	defaults := []string{"1楼·大飞", "2楼·小虎", "3楼·阿水", "4楼·左手", "5楼·小天"}
+	if len(players) < 2 {
+		for _, dn := range defaults {
+			if len(players) >= 5 {
+				break
+			}
+			if usedNames[strings.ToLower(dn)] {
+				continue
+			}
+			usedNames[strings.ToLower(dn)] = true
+			seat := len(players) + 1
+			players = append(players, map[string]any{
+				"id":                 fmt.Sprintf("%s_p%d", roomID, seat),
+				"name":               dn,
+				"seat":               seat,
+				"role":               "player",
+				"active":             true,
+				"avatarColor":        cloudAvatarColors[(seat-1)%len(cloudAvatarColors)],
+				"handicapMultiplier": 1,
+				"handicapBonus":      0,
+			})
+		}
+	}
+
+	maxSeats := 5
+	if webMode == "custom_10p" || len(players) > 5 {
+		maxSeats = 10
+	}
+
+	halfStake := baseStakeCents / 2
+	if halfStake < 1 {
+		halfStake = 1
+	}
+	diffRate := baseStakeCents / 10
+	if diffRate < 1 {
+		diffRate = 1
+	}
+
+	defaultRules := map[string]any{
+		"main": map[string]any{
+			"mode":                webMode,
+			"baseStakeCents":      baseStakeCents,
+			"grab1PayoutStyle":    "per_winner",
+			"grab1TiePolicy":      "void",
+			"grab2Variant":        "keep3_paired",
+			"ladderWeights":       []int{2, 1, 0, -1, -2},
+			"mode212VoidOnTie":    true,
+			"custom10pVariant":    "team_5v5_damage",
+			"custom10pWinnerSide": "blue",
+			"princeDoubleStake":   false,
+			"voteUndercoverMode":  false,
+			"undercoverCaught":    true,
+		},
+		"metric": map[string]any{
+			"metricType":         "damage",
+			"rankDirection":      "higher_wins",
+			"applyHandicap":      true,
+			"killPenaltyPerKill": 0,
+		},
+		"winLoss": map[string]any{
+			"enabled":        false,
+			"lossMultiplier": 2,
+			"lossExtraGrab":  false,
+		},
+		"damageGapCrit": map[string]any{
+			"enabled":            false,
+			"minDamageThreshold": 10000,
+			"halfOfFirstEnabled": true,
+			"ratioThreshold":     0.5,
+			"multiplier":         2,
+		},
+		"pentakill": map[string]any{
+			"bountyPerTeammateCents": 0,
+			"exemptFromBottom":       false,
+			"doubleMainStake":        false,
+		},
+		"niuniu": map[string]any{
+			"enabled":          false,
+			"baseStakeCents":   halfStake,
+			"digitMode":        "best_5",
+			"shortDigitPolicy": "pad_zero",
+			"zeroMode":         "poker_ten",
+			"tieBreaker":       "max_digit",
+			"topology":         "round_robin",
+			"multipliers": map[string]int{
+				"no_niu": 1, "niu_1": 1, "niu_2": 1, "niu_3": 1, "niu_4": 1,
+				"niu_5": 1, "niu_6": 1, "niu_7": 2, "niu_8": 2, "niu_9": 3,
+				"niu_niu": 4, "straight_niu": 5, "full_house_niu": 6, "bomb_niu": 7,
+				"five_small_niu": 8, "five_small_bomb": 15, "five_of_a_kind": 20,
+			},
+		},
+		"jinhua": map[string]any{
+			"enabled":        false,
+			"baseStakeCents": halfStake,
+			"zeroMode":       "poker_ten",
+			"topology":       "round_robin",
+			"multipliers": map[string]int{
+				"high_card": 1, "pair": 2, "straight": 3, "leopard": 5,
+			},
+		},
+		"damageDiff": map[string]any{
+			"enabled":          false,
+			"stepDamage":       1000,
+			"ratePerStepCents": diffRate,
+			"capCents":         baseStakeCents * 5,
+			"mode":             "last_vs_first",
+		},
+	}
+
+	room := map[string]any{
+		"id":                 roomID,
+		"name":               name,
+		"createdAt":          nowISO,
+		"updatedAt":          nowISO,
+		"unitPreset":         unitPreset,
+		"defaultRules":       defaultRules,
+		"players":            players,
+		"persistentHooks":    []any{},
+		"rounds":             []any{},
+		"settlementPayments": []any{},
+	}
+	return room, maxSeats
+}
+
+// CreateAndBindCloudRoom creates a new private cloud table matching the assistant's current roster,
+// mode, and unit, then binds the assistant directly to it so friends can view/share right away.
+func (e *Engine) CreateAndBindCloudRoom(ctx context.Context, serverURL, roomName, pin string) (*cloud.CreateRoomResponse, error) {
+	if e.IsOfflineCheckoutReadOnly() {
+		return nil, fmt.Errorf("当前为离线清分只读视图，请先退出离线清分后再开云端房")
+	}
+	e.mu.RLock()
+	srv := strings.TrimSpace(serverURL)
+	if srv == "" {
+		srv = e.cfg.ServerURL
+	}
+	hostName := strings.TrimSpace(e.localGameName)
+	targetAccountID := e.activeAccountID
+	e.mu.RUnlock()
+
+	srv = protocol.NormalizeServerURL(srv)
+	if targetAccountID == "" {
+		targetAccountID = ManualAccountID
+	}
+	ds := e.damage.Snapshot()
+	roomObj, maxSeats := buildCloudRoomPayload(ds, roomName, hostName, time.Now())
+
+	body := map[string]any{
+		"room":       roomObj,
+		"visibility": "private",
+		"maxSeats":   maxSeats,
+	}
+	if hostName != "" {
+		body["hostNickname"] = hostName
+	}
+	trimmedPin := strings.TrimSpace(pin)
+	if trimmedPin != "" {
+		body["pin"] = trimmedPin
+	}
+
+	created, err := e.cloudClient.CreateRoom(ctx, srv, body)
+	if err != nil {
+		e.addLog("error", fmt.Sprintf("一键开云端房失败: %v", err))
+		return nil, err
+	}
+
+	e.mu.Lock()
+	stillSame := e.activeAccountID == targetAccountID || (e.activeAccountID == "" && targetAccountID == ManualAccountID)
+	if stillSame {
+		e.cfg.ServerURL = srv
+		e.cfg.RoomCode = created.RoomCode
+		e.cfg.Pin = trimmedPin
+		e.cloudStatus = "connected"
+		e.cloudError = ""
+		e.telemetryPausedReason = ""
+		e.roomName = created.Room.Name
+		e.hasPin = created.HasPin || trimmedPin != ""
+		e.pendingSessionBind = nil
+		e.saveConfigLocked()
+	}
+	e.mu.Unlock()
+
+	e.saveAccountCloudBinding(targetAccountID, AccountCloudBinding{
+		ServerURL: srv,
+		RoomCode:  created.RoomCode,
+		Pin:       trimmedPin,
+	})
+	if stillSame {
+		e.addLog("ok", fmt.Sprintf("已一键创建并绑定云端房间 %s「%s」(%s)", created.RoomCode, created.Room.Name, srv))
+		e.syncHUD()
+		e.resetSetupSyncForRebind()
+		e.scheduleSetupPush(0)
+	}
+	return created, nil
 }

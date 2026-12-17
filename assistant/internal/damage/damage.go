@@ -314,8 +314,8 @@ type StateSnapshot struct {
 	AccountID       string               `json:"accountId,omitempty"` // active account directory key ("_manual" or sanitized puuid)
 	ReadOnly        bool                 `json:"readOnly,omitempty"`  // true in offline_checkout read-only settlement view
 	Mode            Mode                 `json:"mode"`                // the style the host picked
-	EffectiveMode   Mode                 `json:"effectiveMode"` // the style actually played with tonight's head count
-	FloorOrdered    bool                 `json:"floorOrdered"`  // roster is in champ-select floor order (1F first)
+	EffectiveMode   Mode                 `json:"effectiveMode"`       // the style actually played with tonight's head count
+	FloorOrdered    bool                 `json:"floorOrdered"`        // roster is in champ-select floor order (1F first)
 	ModeFormula     string               `json:"modeFormula"`
 	RosterSource    string               `json:"rosterSource"` // lcu, manual, demo
 	IsDemo          bool                 `json:"isDemo"`
@@ -358,18 +358,18 @@ type ManualSettleInput struct {
 }
 
 type persistedSession struct {
-	Mode                   Mode                      `json:"mode"`
-	RosterSource           string                    `json:"rosterSource"`
-	GroupsLocked           bool                      `json:"groupsLocked"`
-	Players                []Player                  `json:"players"`
-	Groups                 []Group                   `json:"groups"`
-	Hooks                  []SideHook                `json:"hooks,omitempty"`
-	FactorMemory           map[string]Factor         `json:"factorMemory,omitempty"`
-	AliasMemory            map[string]string         `json:"aliasMemory,omitempty"`
-	ExcludedMemory         map[string]bool           `json:"excludedMemory,omitempty"`
-	KnownCrew              map[string]KnownCrewEntry `json:"knownCrew,omitempty"`
-	History                []RoundResult             `json:"history"`
-	LobbySig               string                    `json:"lobbySig,omitempty"`
+	Mode                    Mode                      `json:"mode"`
+	RosterSource            string                    `json:"rosterSource"`
+	GroupsLocked            bool                      `json:"groupsLocked"`
+	Players                 []Player                  `json:"players"`
+	Groups                  []Group                   `json:"groups"`
+	Hooks                   []SideHook                `json:"hooks,omitempty"`
+	FactorMemory            map[string]Factor         `json:"factorMemory,omitempty"`
+	AliasMemory             map[string]string         `json:"aliasMemory,omitempty"`
+	ExcludedMemory          map[string]bool           `json:"excludedMemory,omitempty"`
+	KnownCrew               map[string]KnownCrewEntry `json:"knownCrew,omitempty"`
+	History                 []RoundResult             `json:"history"`
+	LobbySig                string                    `json:"lobbySig,omitempty"`
 	SessionDate             string                    `json:"sessionDate,omitempty"`
 	LastRoundAt             string                    `json:"lastRoundAt,omitempty"`
 	OvernightDismissedDate  string                    `json:"overnightDismissedDate,omitempty"`
@@ -397,39 +397,39 @@ type realSessionStash struct {
 
 // Engine owns authoritative damage-match state (roster, factors, votes, groups, hooks, settlement, tonight's leaderboard).
 type Engine struct {
-	mu                     sync.RWMutex
-	storagePath            string
-	remarksPath            string
-	accountID              string
-	readOnly               bool
-	sharedRemarksLoaded    bool
-	remarksDirty           bool
-	mode                   Mode
-	rosterSource           string
-	isDemo                 bool
-	demoPreset             string
-	groupsLocked           bool
-	players                []Player
-	groups                 []Group
-	hooks                  []SideHook
-	activeVote             *FactorVote
-	history                []RoundResult
-	activeRoundID          string
-	factorMemory           map[string]Factor         // keyed by normalized identity (puuid / sid / gameName / name)
-	aliasMemory            map[string]string         // preserves streamer custom nicknames across LCU syncs
-	excludedMemory         map[string]bool           // preserves "路人不算" flags across LCU syncs
-	knownCrew              map[string]KnownCrewEntry // persistent local acquaintance book (multiplayer lobby / manual confirm / restored)
-	realStash              *realSessionStash         // preserves real tonight's session while previewing demo presets
-	lobbySig               string                    // who was in the client lobby the last time it was read (join / leave / team swap changes it)
-	lcuRosterUnconfirmed   bool                      // true when an LCU roster was loaded from disk and not yet freshly confirmed by live LCU
+	mu                      sync.RWMutex
+	storagePath             string
+	remarksPath             string
+	accountID               string
+	readOnly                bool
+	sharedRemarksLoaded     bool
+	remarksDirty            bool
+	mode                    Mode
+	rosterSource            string
+	isDemo                  bool
+	demoPreset              string
+	groupsLocked            bool
+	players                 []Player
+	groups                  []Group
+	hooks                   []SideHook
+	activeVote              *FactorVote
+	history                 []RoundResult
+	activeRoundID           string
+	factorMemory            map[string]Factor         // keyed by normalized identity (puuid / sid / gameName / name)
+	aliasMemory             map[string]string         // preserves streamer custom nicknames across LCU syncs
+	excludedMemory          map[string]bool           // preserves "路人不算" flags across LCU syncs
+	knownCrew               map[string]KnownCrewEntry // persistent local acquaintance book (multiplayer lobby / manual confirm / restored)
+	realStash               *realSessionStash         // preserves real tonight's session while previewing demo presets
+	lobbySig                string                    // who was in the client lobby the last time it was read (join / leave / team swap changes it)
+	lcuRosterUnconfirmed    bool                      // true when an LCU roster was loaded from disk and not yet freshly confirmed by live LCU
 	sessionDate             string                    // local YYYY-MM-DD when history was last recorded
 	lastRoundAt             string                    // HH:MM of last recorded round
 	overnightDismissedDate  string                    // YYYY-MM-DD when user chose "继续沿用"
 	tableSwitchDismissedSig string                    // signature dismissed by "继续算同一桌"
 	ledgerRule              LedgerRule                // how settled games turn into recorded payments
-	nowFn                  func() time.Time
-	rng                    *rand.Rand
-	seq                    uint64
+	nowFn                   func() time.Time
+	rng                     *rand.Rand
+	seq                     uint64
 
 	// rev increases on every state change so UIs can drop stale poll responses, and
 	// changeCh (buffered 1) wakes listeners (HUD / local UI push / cloud setup sync).

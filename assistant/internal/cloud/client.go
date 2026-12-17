@@ -15,7 +15,7 @@ import (
 	"hex-aram-assistant/internal/protocol"
 )
 
-const defaultUserAgent = "HexAramAssistant/2.5.2 (OfficialReadOnly)"
+const defaultUserAgent = "HexAramAssistant/2.5.4 (OfficialReadOnly)"
 
 // HTTPError represents a non-2xx response from the cloud sync server.
 type HTTPError struct {
@@ -93,7 +93,7 @@ type AssistantSetupPlayer struct {
 	GroupLabel    string `json:"groupLabel,omitempty"`
 	Floor         int    `json:"floor,omitempty"` // 1..5 champ-select floor when known
 	Multiplier    int    `json:"multiplier"`      // group multiplier (3楼单人双倍 = 2)
-	FactorPct     int    `json:"factorPct"`  // personal factor in hundredths (115 = 1.15x)
+	FactorPct     int    `json:"factorPct"`       // personal factor in hundredths (115 = 1.15x)
 	IsHost        bool   `json:"isHost,omitempty"`
 	Excluded      bool   `json:"excluded,omitempty"`
 }
@@ -188,6 +188,16 @@ type RoomSummary struct {
 	HasPin   bool   `json:"hasPin"`
 	Status   string `json:"status"`
 	Room     struct {
+		Name string `json:"name"`
+	} `json:"room"`
+}
+
+// CreateRoomResponse holds the created room metadata returned by POST /api/rooms.
+type CreateRoomResponse struct {
+	RoomCode  string `json:"roomCode"`
+	HostToken string `json:"hostToken,omitempty"`
+	HasPin    bool   `json:"hasPin"`
+	Room      struct {
 		Name string `json:"name"`
 	} `json:"room"`
 }
@@ -298,6 +308,34 @@ func (c *Client) doRequest(ctx context.Context, serverURL, method, endpoint stri
 		}
 	}
 	return resp, err
+}
+
+// CreateRoom creates a new private hosted cloud room via POST /api/rooms.
+func (c *Client) CreateRoom(ctx context.Context, serverURL string, payload map[string]any) (*CreateRoomResponse, error) {
+	base := protocol.NormalizeServerURL(serverURL)
+	bodyBytes, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	endpoint := fmt.Sprintf("%s/api/rooms", base)
+	resp, err := c.doRequest(ctx, base, http.MethodPost, endpoint, bodyBytes, "")
+	if err != nil {
+		return nil, fmt.Errorf("连接云端服务器失败: %w", err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
+		return nil, &HTTPError{StatusCode: resp.StatusCode, Message: extractErrText(raw)}
+	}
+	var out CreateRoomResponse
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, fmt.Errorf("解析开房响应失败: %w", err)
+	}
+	if !protocol.IsValidRoomCode(out.RoomCode) {
+		return nil, fmt.Errorf("云端返回了无效的房号: %q", out.RoomCode)
+	}
+	out.RoomCode = protocol.NormalizeRoomCode(out.RoomCode)
+	return &out, nil
 }
 
 // VerifyRoom checks that the room exists (and verifies PIN if provided).

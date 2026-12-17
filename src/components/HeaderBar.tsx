@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import {
   AlertTriangle,
   Download,
@@ -7,14 +7,10 @@ import {
   Radio,
   Scale,
   Settings,
+  Share2,
   Swords,
 } from 'lucide-react';
-import {
-  DEFAULT_UNIT_PRESETS,
-  DisplayCurrencyMode,
-  HouseRuleProfile,
-  Room,
-} from '../engine/types';
+import { Room } from '../engine/types';
 import { resolveDesktopDownloadHref } from '../sync/releaseUtils';
 import {
   DesktopReleaseInfo,
@@ -29,7 +25,6 @@ export type AppTabKey =
   | 'ledger'
   | 'settings'
   | 'history'
-  | 'toolkit'
   | 'rules';
 
 interface HeaderBarProps {
@@ -38,14 +33,12 @@ interface HeaderBarProps {
   rooms: Room[];
   activeRoom: Room;
   onSelectRoom: (id: string) => void;
-  onCreateRoom: (name: string, presetId: string) => void;
-  houseRuleProfiles?: HouseRuleProfile[];
-  defaultHouseRuleProfileId?: string;
-  onCreateRoomFromProfile?: (name: string, profileId: string) => void;
-  displayMode: DisplayCurrencyMode;
-  onDisplayModeChange: (mode: DisplayCurrencyMode) => void;
+  /** Opens the lobby's 「开一桌」 form: the one place where tables are created. */
+  onNewTable?: () => void;
   zeroSumOk: boolean;
   roundCount: number;
+  /** Number of unconsumed post-game matches pushed from the desktop assistant. */
+  pendingIngestCount?: number;
   liveSyncStatus?: SyncConnectionStatus;
   liveRoomCode?: string;
   liveOnlineCount?: number;
@@ -71,14 +64,10 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   rooms,
   activeRoom,
   onSelectRoom,
-  onCreateRoom,
-  houseRuleProfiles,
-  defaultHouseRuleProfileId,
-  onCreateRoomFromProfile,
-  displayMode,
-  onDisplayModeChange,
+  onNewTable,
   zeroSumOk,
   roundCount,
+  pendingIngestCount = 0,
   liveSyncStatus = 'offline',
   liveRoomCode,
   liveOnlineCount = 0,
@@ -103,125 +92,48 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   const desktopExeSizeMb = desktopSizeBytes > 0
     ? `${(desktopSizeBytes / (1024 * 1024)).toFixed(1)}MB`
     : null;
-  const [showNewRoom, setShowNewRoom] = useState(false);
-  const [newRoomName, setNewRoomName] = useState('');
-  const [selectedTemplateKey, setSelectedTemplateKey] = useState<string>('');
-
-  const defaultTemplateKey =
-    houseRuleProfiles && houseRuleProfiles.length > 0 && onCreateRoomFromProfile
-      ? `profile:${defaultHouseRuleProfileId || houseRuleProfiles[0].id}`
-      : 'unit:friends_dec';
-
-  const isSelectedValid =
-    selectedTemplateKey.startsWith('unit:') ||
-    (selectedTemplateKey.startsWith('profile:') &&
-      Boolean(
-        houseRuleProfiles?.some((p) => p.id === selectedTemplateKey.slice(8))
-      ));
-
-  const effectiveTemplateKey = isSelectedValid
-    ? selectedTemplateKey
-    : defaultTemplateKey;
-
-  useEffect(() => {
-    if (!showNewRoom) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setShowNewRoom(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [showNewRoom]);
-
-  const handleCreate = (e: React.FormEvent) => {
-    e.preventDefault();
-    const finalName = newRoomName.trim() || `海斗桌 #${rooms.length + 1}`;
-    if (
-      effectiveTemplateKey.startsWith('profile:') &&
-      onCreateRoomFromProfile
-    ) {
-      onCreateRoomFromProfile(finalName, effectiveTemplateKey.slice(8));
-    } else {
-      const unitId = effectiveTemplateKey.startsWith('unit:')
-        ? effectiveTemplateKey.slice(5)
-        : 'friends_dec';
-      onCreateRoom(finalName, unitId);
-    }
-    setNewRoomName('');
-    setSelectedTemplateKey('');
-    setShowNewRoom(false);
-  };
 
   const normalizedTab: AppTabKey =
     activeTab === 'history'
       ? 'ledger'
-      : activeTab === 'toolkit' || activeTab === 'rules'
+      : activeTab === 'rules'
       ? 'settings'
       : activeTab;
 
   return (
     <header className="sticky top-0 z-30 border-b border-white/[0.08] bg-[#0a0c10]/95 backdrop-blur-md">
-      <div className="max-w-5xl mx-auto px-3.5 sm:px-5 pt-2.5 pb-2 space-y-2">
-        {/* Top Row: Brand + Essential Controls */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center justify-between w-full sm:w-auto gap-2 min-w-0">
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="w-7 h-7 rounded-lg bg-[#171b26] border border-[#d8b56c]/35 flex items-center justify-center shrink-0">
-                <svg
-                  className="w-4 h-4"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  aria-hidden="true"
-                >
-                  <path
-                    d="M12 3L20 12L12 21L4 12L12 3Z"
-                    stroke="#e5c886"
-                    strokeWidth="1.8"
-                    strokeLinejoin="round"
-                  />
-                  <path d="M12 8L16 12L12 16L8 12L12 8Z" fill="#d8b56c" />
-                </svg>
-              </div>
-              <h1 className="text-sm sm:text-[15px] font-semibold tracking-tight text-[#f5efe0] truncate">
-                海克斯牧场算分
-              </h1>
-              {!zeroSumOk && (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-rose-500/15 text-rose-300 border border-rose-400/35">
-                  <AlertTriangle className="w-3 h-3" aria-hidden="true" />
-                  积分需核对
-                </span>
-              )}
+      <div className="max-w-5xl mx-auto px-3.5 sm:px-5 py-2 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2">
+        {/* Top Row (on desktop lg+: left brand, right actions with nav centered in between) */}
+        <div className="flex flex-wrap items-center justify-between gap-2 lg:contents">
+          <div className="flex items-center gap-2 min-w-0 lg:order-1 lg:shrink-0">
+            <div className="w-7 h-7 rounded-lg bg-[#171b26] border border-[#d8b56c]/35 flex items-center justify-center shrink-0">
+              <svg
+                className="w-4 h-4"
+                viewBox="0 0 24 24"
+                fill="none"
+                aria-hidden="true"
+              >
+                <path
+                  d="M12 3L20 12L12 21L4 12L12 3Z"
+                  stroke="#e5c886"
+                  strokeWidth="1.8"
+                  strokeLinejoin="round"
+                />
+                <path d="M12 8L16 12L12 16L8 12L12 8Z" fill="#d8b56c" />
+              </svg>
             </div>
-
-            {/* Mobile currency display toggle sits cleanly on Row 1 right */}
-            <div
-              className="sm:hidden inline-flex rounded-lg bg-[#12151d] p-0.5 border border-white/[0.08] text-[11px] shrink-0"
-              role="group"
-              aria-label="单位显示模式"
-            >
-              {(
-                [
-                  { key: 'ranch', label: '牧场' },
-                  { key: 'numeric', label: '积分' },
-                  { key: 'both', label: '双显' },
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.key}
-                  type="button"
-                  onClick={() => onDisplayModeChange(opt.key)}
-                  className={`px-2 min-h-[26px] rounded-md font-medium transition-colors cursor-pointer ${
-                    displayMode === opt.key
-                      ? 'bg-[#d8b56c]/20 text-[#f3dfb1]'
-                      : 'text-zinc-400 hover:text-zinc-200'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
+            <h1 className="text-sm sm:text-[15px] font-semibold tracking-tight text-[#f5efe0] truncate">
+              海克斯牧场算分
+            </h1>
+            {!zeroSumOk && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-rose-500/15 text-rose-300 border border-rose-400/35">
+                <AlertTriangle className="w-3 h-3" aria-hidden="true" />
+                积分需核对
+              </span>
+            )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto justify-between sm:justify-end">
+          <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto justify-between sm:justify-end lg:order-3 lg:shrink-0">
             <a
               href={desktopExeHref}
               download={desktopExe?.filename || 'HexAramAssistant.exe'}
@@ -235,11 +147,11 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
               <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               <span>Windows 桌面版</span>
               {desktopVersion ? (
-                <span className="hidden md:inline text-[11px] opacity-90 tabular-nums">
+                <span className="hidden md:inline lg:hidden xl:inline text-[11px] opacity-90 tabular-nums">
                   v{desktopVersion}
                 </span>
               ) : desktopExeSizeMb ? (
-                <span className="hidden md:inline text-[11px] opacity-85 tabular-nums">
+                <span className="hidden md:inline lg:hidden xl:inline text-[11px] opacity-85 tabular-nums">
                   {desktopExeSizeMb}
                 </span>
               ) : null}
@@ -260,11 +172,11 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                     ? 'bg-[#d8b56c]/15 border-[#d8b56c]/40 text-[#f2dfb0]'
                     : 'btn-ghost text-zinc-200'
                 }`}
-                title="管理多人联机与二维码"
+                title="分享这桌：链接 / 二维码"
               >
-                <Radio className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                 {liveRoomCode ? (
                   <>
+                    <Radio className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                     <span className="font-mono tracking-wider font-semibold" translate="no">
                       {liveRoomCode}
                     </span>
@@ -280,7 +192,10 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                     </span>
                   </>
                 ) : (
-                  <span>云端联机</span>
+                  <>
+                    <Share2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>分享</span>
+                  </>
                 )}
               </button>
             )}
@@ -290,7 +205,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                 aria-label="切换房间"
                 value={activeRoom.id}
                 onChange={(e) => onSelectRoom(e.target.value)}
-                className="bg-transparent text-xs text-zinc-100 font-medium focus:outline-none max-w-[110px] sm:max-w-[160px] truncate cursor-pointer py-1"
+                className="bg-transparent text-xs text-zinc-100 font-medium focus:outline-none max-w-[130px] sm:max-w-[160px] lg:max-w-[120px] xl:max-w-[155px] truncate cursor-pointer py-1"
               >
                 {rooms.map((r) => (
                   <option key={r.id} value={r.id} className="bg-[#12151d] text-zinc-100">
@@ -298,136 +213,59 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                   </option>
                 ))}
               </select>
-              <button
-                type="button"
-                aria-label="新建本地房间"
-                onClick={() => setShowNewRoom((v) => !v)}
-                className="w-7 h-7 flex items-center justify-center rounded-md hover:bg-white/[0.08] text-[#e5c886] transition-colors cursor-pointer shrink-0"
-                title="新建本地空白房间"
-              >
-                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-              </button>
+              {onNewTable && (
+                <button
+                  type="button"
+                  aria-label="开一桌"
+                  onClick={onNewTable}
+                  className="w-7 h-7 flex items-center justify-center rounded-md hover:bg-white/[0.08] text-[#e5c886] transition-colors cursor-pointer shrink-0"
+                  title="开一桌（去大厅）"
+                >
+                  <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              )}
             </div>
           </div>
         </div>
 
-        {/* Inline new room creation drawer */}
-        {showNewRoom && (
-          <form
-            onSubmit={handleCreate}
-            className="p-3 rounded-xl surface-card border-[#d8b56c]/30 flex flex-wrap items-center gap-2"
-          >
-            <input
-              type="text"
-              name="newRoomName"
-              autoComplete="off"
-              value={newRoomName}
-              onChange={(e) => setNewRoomName(e.target.value)}
-              placeholder="输入新开黑桌名称（如：周五晚5黑）…"
-              className="flex-1 min-w-[170px] px-3 py-1.5 rounded-lg input-luxe text-xs focus:outline-none"
-            />
-            <select
-              value={effectiveTemplateKey}
-              onChange={(e) => setSelectedTemplateKey(e.target.value)}
-              aria-label="选择玩法模板或单位档位"
-              className="px-2.5 py-1.5 rounded-lg input-luxe text-xs max-w-[220px]"
-            >
-              {houseRuleProfiles &&
-                houseRuleProfiles.length > 0 &&
-                onCreateRoomFromProfile && (
-                  <optgroup label="车队家规预设">
-                    {houseRuleProfiles.map((prof) => (
-                      <option key={prof.id} value={`profile:${prof.id}`}>
-                        {prof.id === defaultHouseRuleProfileId ? '★ ' : ''}
-                        {prof.name}
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-              <optgroup label="基础单位档位">
-                {DEFAULT_UNIT_PRESETS.map((p) => (
-                  <option key={p.id} value={`unit:${p.id}`}>
-                    {p.name}
-                  </option>
-                ))}
-              </optgroup>
-            </select>
-            <button
-              type="submit"
-              className="px-3 py-1.5 rounded-lg btn-gold text-xs font-semibold cursor-pointer"
-            >
-              创建
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowNewRoom(false)}
-              className="px-2.5 py-1.5 rounded-lg btn-ghost text-xs text-zinc-300 cursor-pointer"
-            >
-              取消
-            </button>
-          </form>
-        )}
-
-        {/* Second Row: 4 Core Navigation Tabs (always 100% visible on mobile!) + Desktop Currency Switch */}
-        <div className="flex items-center justify-between gap-2">
-          <nav
-            aria-label="主导航"
-            className="grid grid-cols-4 sm:flex items-center gap-1 w-full sm:w-auto"
-          >
-            {CORE_TABS.map((t) => {
-              const isActive = normalizedTab === t.key;
-              return (
-                <button
-                  key={t.key}
-                  type="button"
-                  aria-current={isActive ? 'page' : undefined}
-                  onClick={() => onTabChange(t.key)}
-                  className={`flex items-center justify-center sm:justify-start gap-1.5 px-2 sm:px-3.5 min-h-[34px] rounded-lg text-xs sm:text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
-                    isActive
-                      ? 'bg-[#d8b56c]/18 text-[#f5e3b3] border border-[#d8b56c]/35'
-                      : 'text-zinc-300 hover:text-white hover:bg-white/[0.05] border border-transparent'
-                  }`}
-                >
-                  {t.icon}
-                  <span>{t.label}</span>
-                  {t.key === 'ledger' && roundCount > 0 && (
-                    <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-white/[0.1] text-zinc-200 tabular-nums">
-                      {roundCount}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
-
-          {/* Desktop currency display toggle */}
-          <div
-            className="hidden sm:inline-flex rounded-lg bg-[#12151d] p-0.5 border border-white/[0.08] text-[11px] shrink-0"
-            role="group"
-            aria-label="单位显示模式"
-          >
-            {(
-              [
-                { key: 'ranch', label: '牧场' },
-                { key: 'numeric', label: '积分' },
-                { key: 'both', label: '双显' },
-              ] as const
-            ).map((opt) => (
+        {/* 4 Core Navigation Tabs (single row on lg+, full-width grid on mobile) */}
+        <nav
+          aria-label="主导航"
+          className="grid grid-cols-4 sm:flex items-center gap-1 w-full sm:w-auto lg:order-2"
+        >
+          {CORE_TABS.map((t) => {
+            const isActive = normalizedTab === t.key;
+            return (
               <button
-                key={opt.key}
+                key={t.key}
                 type="button"
-                onClick={() => onDisplayModeChange(opt.key)}
-                className={`px-2 min-h-[26px] rounded-md font-medium transition-colors cursor-pointer ${
-                  displayMode === opt.key
-                    ? 'bg-[#d8b56c]/20 text-[#f3dfb1]'
-                    : 'text-zinc-400 hover:text-zinc-200'
+                aria-current={isActive ? 'page' : undefined}
+                onClick={() => onTabChange(t.key)}
+                className={`flex items-center justify-center sm:justify-start gap-1.5 px-2 sm:px-3 min-h-[34px] rounded-lg text-xs sm:text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                  isActive
+                    ? 'bg-[#d8b56c]/18 text-[#f5e3b3] border border-[#d8b56c]/35'
+                    : 'text-zinc-300 hover:text-white hover:bg-white/[0.05] border border-transparent'
                 }`}
               >
-                {opt.label}
+                {t.icon}
+                <span>{t.label}</span>
+                {t.key === 'record' && pendingIngestCount > 0 && (
+                  <span
+                    className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-emerald-400 text-[#0b0d12] tabular-nums"
+                    title={`收到 ${pendingIngestCount} 局桌面助手推送战绩待填入`}
+                  >
+                    {pendingIngestCount}
+                  </span>
+                )}
+                {t.key === 'ledger' && roundCount > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-white/[0.1] text-zinc-200 tabular-nums">
+                    {roundCount}
+                  </span>
+                )}
               </button>
-            ))}
-          </div>
-        </div>
+            );
+          })}
+        </nav>
       </div>
     </header>
   );

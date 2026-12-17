@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { createDemoRoom, createInitialAppState } from '../demoData';
+import {
+  createDemoAppState,
+  createDemoRoom,
+  createInitialAppState,
+} from '../demoData';
 import { exportAppStateJson, parseAndValidateImportJson } from '../export';
 import {
   DEFAULT_HOUSE_RULE_PROFILES,
@@ -195,7 +199,7 @@ describe('Squad house-rule default profiles', () => {
   });
 
   it('round-trips houseRuleProfiles through JSON export/import and remains backward-compatible with legacy v1 backups', () => {
-    const state = createInitialAppState();
+    const state = createDemoAppState();
     const custom = buildHouseRuleProfileFromRoom(state.rooms[0], {
       name: '我的自定义车队家规',
     });
@@ -326,5 +330,22 @@ describe('Squad house-rule default profiles', () => {
     );
     expect(plan.transfers).toHaveLength(2);
     expect(plan.transfers.every((t) => t.amountCents === 2 * chicken)).toBe(true);
+  });
+});
+
+describe('first-visit state', () => {
+  it('starts with one empty table from the default house rules instead of the example table', () => {
+    const state = createInitialAppState();
+    expect(state.rooms).toHaveLength(1);
+    const room = state.rooms[0];
+    expect(state.activeRoomId).toBe(room.id);
+    expect(room.rounds).toHaveLength(0);
+    expect(room.name).toBe('我的海斗桌');
+    expect(state.defaultHouseRuleProfileId).toBe(DEFAULT_HOUSE_RULE_PROFILES[0].id);
+    expect(room.players.some((p) => p.name === '炫神')).toBe(false);
+
+    // The example table is still available on demand (「看一桌示例」).
+    const demo = createDemoAppState();
+    expect(demo.rooms[0].rounds.length).toBeGreaterThan(0);
   });
 });
