@@ -7,6 +7,7 @@ import {
   matchRowsToRoomPlayers,
 } from '../../ocr/scoreboardParser';
 import {
+  adjustBaseStakeForModeSwitch,
   alignStatsWithAssistantSetup,
   assistantMetric,
   assistantModeToMainMode,
@@ -277,5 +278,17 @@ describe('desktop assistant ↔ web mode / group correspondence', () => {
       '炫神',
       '酱油瓶',
     ]);
+  });
+
+  it('scales baseStakeCents between mode_212 (per team = 2x per member) and per-player modes without altering total-pool modes', () => {
+    expect(adjustBaseStakeForModeSwitch(2000, 'mode_212', 'grab_1', 'per_winner')).toBe(1000);
+    expect(adjustBaseStakeForModeSwitch(1000, 'grab_1', 'mode_212', 'per_winner')).toBe(2000);
+    expect(adjustBaseStakeForModeSwitch(2000, 'mode_212', 'custom_10p')).toBe(1000);
+    expect(adjustBaseStakeForModeSwitch(1000, 'grab_2', 'mode_212')).toBe(2000);
+    expect(adjustBaseStakeForModeSwitch(4000, 'grab_1', 'mode_212', 'pool_lucky')).toBe(4000);
+    expect(adjustBaseStakeForModeSwitch(2000, 'mode_212', 'grab_1', 'pool_equal')).toBe(2000);
+    expect(adjustBaseStakeForModeSwitch(2000, 'mode_212', 'mode_212')).toBe(2000);
+    expect(adjustBaseStakeForModeSwitch(0, 'mode_212', 'grab_1', 'per_winner')).toBe(0);
+    expect(adjustBaseStakeForModeSwitch(1, 'mode_212', 'grab_1', 'per_winner')).toBe(1);
   });
 });

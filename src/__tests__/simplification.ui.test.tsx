@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { AssistantSetupStrip } from '../components/AssistantSetupStrip';
 import { HeaderBar } from '../components/HeaderBar';
 import { LiveSyncModal } from '../components/LiveSyncModal';
 import { LobbyTab } from '../components/LobbyTab';
@@ -490,5 +491,30 @@ describe('Simplified UI & button-reliability regression suite', () => {
       />
     );
     expect(recordHtml).toContain('×1.25');
+
+    // v2.5.5 regression checks: solo setup spans full width, header icons keep shrink-0, mobile modal hides right-side hint
+    const soloStripHtml = renderToStaticMarkup(
+      <AssistantSetupStrip
+        setup={{
+          active: true,
+          mode: 'solo',
+          modeLabel: '各自为战',
+          formula: '',
+          groupsLocked: false,
+          rosterSource: 'manual',
+          rev: 1,
+          senderName: '',
+          updatedAt: '2026-12-17T00:00:00Z',
+          players: [{ name: '甲', multiplier: 1, factorPct: 100, isHost: true, excluded: false }],
+          hooks: [],
+        }}
+        webMode="grab_1"
+        canAlign
+      />
+    );
+    expect(soloStripHtml).toContain('grid gap-1.5 grid-cols-1"');
+    expect(soloStripHtml).not.toContain('sm:grid-cols-2');
+    expect(headerHtml).toContain('w-3.5 h-3.5 shrink-0');
+    expect(modalWithExeLink).toContain('hidden sm:inline">点右侧一键拉起');
   });
 });

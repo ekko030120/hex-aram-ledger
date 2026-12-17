@@ -573,3 +573,87 @@ func TestCreateAndBindCloudRoomMapsRosterModeAndUnit(t *testing.T) {
 		t.Fatal("expected assistant-setup push after CreateAndBindCloudRoom")
 	}
 }
+
+func TestDisconnectNotificationAndCustom10GroupMapping(t *testing.T) {
+	discCh := make(chan string, 4)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/rooms/OLD111":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"roomCode":"OLD111","hasPin":false,"room":{"name":"旧桌"}}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/rooms":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"roomCode":"NEW222","hostToken":"tok","hasPin":false,"room":{"name":"新桌"}}`))
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/assistant-setup"):
+			var p cloud.AssistantSetupPayload
+			_ = json.NewDecoder(r.Body).Decode(&p)
+			if p.Disconnect {
+				parts := strings.Split(r.URL.Path, "/")
+				if len(parts) >= 4 {
+					discCh <- parts[3]
+				}
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	eng := New(Options{ConfigDir: t.TempDir(), DisableAutoUpdate: true})
+	ctx := context.Background()
+	if err := eng.BindRoom(ctx, srv.URL, "OLD111", "", nil); err != nil {
+		t.Fatalf("BindRoom OLD111 failed: %v", err)
+	}
+	if _, err := eng.CreateAndBindCloudRoom(ctx, srv.URL, "新桌", ""); err != nil {
+		t.Fatalf("CreateAndBindCloudRoom failed: %v", err)
+	}
+	select {
+	case code := <-discCh:
+		if code != "OLD111" {
+			t.Fatalf("expected disconnect for OLD111, got %q", code)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected disconnect notification for OLD111 when creating NEW222")
+	}
+	if err := eng.BindRoom(ctx, "", "", "", nil); err != nil {
+		t.Fatalf("unbind failed: %v", err)
+	}
+	select {
+	case code := <-discCh:
+		if code != "NEW222" {
+			t.Fatalf("expected disconnect for NEW222, got %q", code)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected disconnect notification for NEW222 on unbind")
+	}
+
+	// custom10 preserves explicit BLUE/RED groups even when interleaved in Players slice
+	ds := damage.StateSnapshot{
+		Mode:          damage.ModeCustom10,
+		EffectiveMode: damage.ModeCustom10,
+		Players: []damage.Player{
+			{ID: "p1", Name: "红一"},
+			{ID: "p2", Name: "蓝一"},
+			{ID: "p3", Name: "红二"},
+			{ID: "p4", Name: "蓝二"},
+		},
+		Groups: []damage.Group{
+			{ID: "RED", PlayerIDs: []string{"p1", "p3"}},
+			{ID: "BLUE", PlayerIDs: []string{"p2", "p4"}},
+		},
+	}
+	room, maxSeats := buildCloudRoomPayload(ds, "十人内战", "", time.Now())
+	if maxSeats != 10 {
+		t.Fatalf("expected maxSeats=10, got %d", maxSeats)
+	}
+	players := room["players"].([]map[string]any)
+	want := []string{"red", "blue", "red", "blue"}
+	for i, w := range want {
+		if players[i]["team10p"] != w {
+			t.Fatalf("player %d (%v) expected team10p=%s, got %v", i, players[i]["name"], w, players[i]["team10p"])
+		}
+	}
+}

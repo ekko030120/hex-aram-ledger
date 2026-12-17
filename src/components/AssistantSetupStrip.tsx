@@ -78,7 +78,9 @@ export function AssistantSetupStrip({
 
       <div
         className={`grid gap-1.5 ${
-          sections.length <= 2
+          sections.length <= 1
+            ? 'grid-cols-1'
+            : sections.length === 2
             ? 'grid-cols-1 sm:grid-cols-2'
             : sections.length === 3
             ? 'grid-cols-1 sm:grid-cols-3'

@@ -52,10 +52,10 @@ interface HeaderBarProps {
 }
 
 const CORE_TABS: Array<{ key: AppTabKey; label: string; icon: React.ReactNode }> = [
-  { key: 'lobby', label: '大厅', icon: <Globe className="w-3.5 h-3.5" aria-hidden="true" /> },
-  { key: 'record', label: '记一局', icon: <Swords className="w-3.5 h-3.5" aria-hidden="true" /> },
-  { key: 'ledger', label: '结算', icon: <Scale className="w-3.5 h-3.5" aria-hidden="true" /> },
-  { key: 'settings', label: '设置', icon: <Settings className="w-3.5 h-3.5" aria-hidden="true" /> },
+  { key: 'lobby', label: '大厅', icon: <Globe className="w-3.5 h-3.5 shrink-0" aria-hidden="true" /> },
+  { key: 'record', label: '记一局', icon: <Swords className="w-3.5 h-3.5 shrink-0" aria-hidden="true" /> },
+  { key: 'ledger', label: '结算', icon: <Scale className="w-3.5 h-3.5 shrink-0" aria-hidden="true" /> },
+  { key: 'settings', label: '设置', icon: <Settings className="w-3.5 h-3.5 shrink-0" aria-hidden="true" /> },
 ];
 
 export const HeaderBar: React.FC<HeaderBarProps> = ({
@@ -241,7 +241,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                 type="button"
                 aria-current={isActive ? 'page' : undefined}
                 onClick={() => onTabChange(t.key)}
-                className={`flex items-center justify-center sm:justify-start gap-1.5 px-2 sm:px-3 min-h-[34px] rounded-lg text-xs sm:text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                className={`flex items-center justify-center sm:justify-start gap-1 sm:gap-1.5 px-1 sm:px-3 min-h-[34px] rounded-lg text-xs sm:text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
                   isActive
                     ? 'bg-[#d8b56c]/18 text-[#f5e3b3] border border-[#d8b56c]/35'
                     : 'text-zinc-300 hover:text-white hover:bg-white/[0.05] border border-transparent'
@@ -251,14 +251,14 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                 <span>{t.label}</span>
                 {t.key === 'record' && pendingIngestCount > 0 && (
                   <span
-                    className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-emerald-400 text-[#0b0d12] tabular-nums"
+                    className="px-1 sm:px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-emerald-400 text-[#0b0d12] tabular-nums shrink-0"
                     title={`收到 ${pendingIngestCount} 局桌面助手推送战绩待填入`}
                   >
                     {pendingIngestCount}
                   </span>
                 )}
                 {t.key === 'ledger' && roundCount > 0 && (
-                  <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-white/[0.1] text-zinc-200 tabular-nums">
+                  <span className="px-1 sm:px-1.5 py-0.2 rounded-full text-[10px] bg-white/[0.1] text-zinc-200 tabular-nums shrink-0">
                     {roundCount}
                   </span>
                 )}

@@ -459,6 +459,23 @@ func (e *Engine) resetSetupSyncForRebind() {
 	e.setup.mu.Unlock()
 }
 
+// notifyAssistantDisconnected tells a previously bound cloud room that this desktop assistant
+// unbound from it so web viewers clear the live connected badge right away instead of waiting for TTL.
+func (e *Engine) notifyAssistantDisconnected(serverURL, roomCode, pin string) {
+	if !protocol.IsValidRoomCode(roomCode) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_ = e.cloudClient.PushAssistantSetup(ctx, serverURL, roomCode, pin, cloud.AssistantSetupPayload{
+		Active:     false,
+		Disconnect: true,
+		Mode:       string(damage.ModeSolo),
+		Players:    []cloud.AssistantSetupPlayer{},
+		UpdatedAt:  time.Now().UTC().Format(time.RFC3339),
+	})
+}
+
 // annotateIngestWithRound stamps the cloud ingest with the assistant's grouping, nicknames, personal
 // factors and verdict for this round, so the web ledger records exactly the same match setup.
 func annotateIngestWithRound(payload *cloud.MatchIngestPayload, rr *damage.RoundResult) {
@@ -756,6 +773,12 @@ func buildCloudRoomPayload(ds damage.StateSnapshot, roomName, hostName string, n
 		realPlayers = realPlayers[:10]
 	}
 
+	groupByPlayerID := make(map[string]string, len(ds.Players))
+	for _, g := range ds.Groups {
+		for _, pid := range g.PlayerIDs {
+			groupByPlayerID[pid] = strings.ToUpper(strings.TrimSpace(g.ID))
+		}
+	}
 	players := make([]map[string]any, 0, 5)
 	usedNames := make(map[string]bool)
 	for i, p := range realPlayers {
@@ -789,10 +812,17 @@ func buildCloudRoomPayload(ds damage.StateSnapshot, roomName, hostName string, n
 			"handicapBonus":      0,
 		}
 		if webMode == "custom_10p" {
-			if i < 5 {
+			switch groupByPlayerID[p.ID] {
+			case "BLUE":
 				entry["team10p"] = "blue"
-			} else {
+			case "RED":
 				entry["team10p"] = "red"
+			default:
+				if i < 5 {
+					entry["team10p"] = "blue"
+				} else {
+					entry["team10p"] = "red"
+				}
 			}
 		}
 		players = append(players, entry)
@@ -964,8 +994,19 @@ func (e *Engine) CreateAndBindCloudRoom(ctx context.Context, serverURL, roomName
 	}
 
 	e.mu.Lock()
+	prevSrv := e.cfg.ServerURL
+	prevCode := e.cfg.RoomCode
+	prevPin := e.cfg.Pin
+	prevConnected := e.cloudStatus == "connected" && protocol.IsValidRoomCode(prevCode)
+	var cancelPrevChamp context.CancelFunc
 	stillSame := e.activeAccountID == targetAccountID || (e.activeAccountID == "" && targetAccountID == ManualAccountID)
 	if stillSame {
+		if prevCode != "" && prevCode != created.RoomCode {
+			e.cloudTelemetryActive = false
+			e.liveTelemetrySeq++
+			cancelPrevChamp = e.cancelChampPush
+			e.cancelChampPush = nil
+		}
 		e.cfg.ServerURL = srv
 		e.cfg.RoomCode = created.RoomCode
 		e.cfg.Pin = trimmedPin
@@ -978,6 +1019,13 @@ func (e *Engine) CreateAndBindCloudRoom(ctx context.Context, serverURL, roomName
 		e.saveConfigLocked()
 	}
 	e.mu.Unlock()
+
+	if cancelPrevChamp != nil {
+		cancelPrevChamp()
+	}
+	if stillSame && prevConnected && prevCode != created.RoomCode {
+		go e.notifyAssistantDisconnected(prevSrv, prevCode, prevPin)
+	}
 
 	e.saveAccountCloudBinding(targetAccountID, AccountCloudBinding{
 		ServerURL: srv,

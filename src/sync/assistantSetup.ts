@@ -1,4 +1,5 @@
 import {
+  Grab1PayoutStyle,
   MainMode,
   MetricConfig,
   Player,
@@ -47,6 +48,34 @@ export function assistantModeToMainMode(
     default:
       return current;
   }
+}
+
+/**
+ * Keeps the per-member stake consistent when the desktop assistant switches between
+ * `mode_212` (where web `baseStakeCents` is per team = 2× per duo member) and a
+ * per-player mode (`grab_1` per_winner, `grab_2`, `custom_10p`, `vote_culprit`).
+ */
+export function adjustBaseStakeForModeSwitch(
+  baseStakeCents: number,
+  prevMode: MainMode,
+  nextMode: MainMode,
+  grab1PayoutStyle?: Grab1PayoutStyle
+): number {
+  if (prevMode === nextMode || !Number.isFinite(baseStakeCents) || baseStakeCents <= 0) {
+    return baseStakeCents;
+  }
+  const isPerPlayerMode = (m: MainMode) =>
+    m === 'grab_2' ||
+    m === 'custom_10p' ||
+    m === 'vote_culprit' ||
+    (m === 'grab_1' && (!grab1PayoutStyle || grab1PayoutStyle === 'per_winner'));
+  if (prevMode === 'mode_212' && isPerPlayerMode(nextMode)) {
+    return Math.max(1, Math.round(baseStakeCents / 2));
+  }
+  if (isPerPlayerMode(prevMode) && nextMode === 'mode_212') {
+    return Math.round(baseStakeCents * 2);
+  }
+  return baseStakeCents;
 }
 
 /** The assistant always scores "对英雄伤害 × 个人系数"; mirror that on the web. */

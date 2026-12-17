@@ -15,7 +15,7 @@ import (
 	"hex-aram-assistant/internal/protocol"
 )
 
-const defaultUserAgent = "HexAramAssistant/2.5.4 (OfficialReadOnly)"
+const defaultUserAgent = "HexAramAssistant/2.5.5 (OfficialReadOnly)"
 
 // HTTPError represents a non-2xx response from the cloud sync server.
 type HTTPError struct {
@@ -114,6 +114,7 @@ type AssistantSetupHook struct {
 // the mode, draws/swaps groups, renames, excludes or votes, so web viewers see the same setup instantly.
 type AssistantSetupPayload struct {
 	Active           bool                   `json:"active"`
+	Disconnect       bool                   `json:"disconnect,omitempty"`
 	Mode             string                 `json:"mode"`
 	ModeLabel        string                 `json:"modeLabel"`
 	Formula          string                 `json:"formula,omitempty"`

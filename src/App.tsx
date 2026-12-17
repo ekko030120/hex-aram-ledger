@@ -645,14 +645,17 @@ export function App() {
   );
 
   const isViewingSyncedRoom = !liveSync.session || liveSync.isActiveRoomSynced;
+  const isSessionAssistantConnected = Boolean(
+    liveSync.session &&
+      (liveSync.assistantClient ||
+        liveSync.assistantSetup?.active ||
+        liveSync.liveTelemetry?.active)
+  );
   const activeAssistantClient = liveSync.isActiveRoomSynced
     ? liveSync.assistantClient
     : null;
   const isAssistantConnected = Boolean(
-    liveSync.isActiveRoomSynced &&
-      (liveSync.assistantClient ||
-        liveSync.assistantSetup?.active ||
-        liveSync.liveTelemetry?.active)
+    liveSync.isActiveRoomSynced && isSessionAssistantConnected
   );
   const activeConnectUri = useMemo(() => {
     if (!liveSync.session || !liveSync.isActiveRoomSynced) return '';
@@ -665,6 +668,7 @@ export function App() {
         typeof window !== 'undefined' && window.location.port
           ? window.location.port
           : undefined,
+      serverPort: liveSync.networkInfo?.port,
     });
     return buildHexAramConnectUri({
       serverUrl: srv,
@@ -673,6 +677,7 @@ export function App() {
     });
   }, [
     liveSync.isActiveRoomSynced,
+    liveSync.networkInfo?.port,
     liveSync.networkInfo?.publicOrigin,
     liveSync.serverBaseUrl,
     liveSync.session,
@@ -739,7 +744,7 @@ export function App() {
           onNotify={(msg) => showToast(msg)}
           hideGeneralDesktopRelease={
             activeTab === 'lobby' ||
-            Boolean(activeAssistantClient && !activeAssistantClient.outdated)
+            Boolean(liveSync.assistantClient && !liveSync.assistantClient.outdated)
           }
         />
         {liveSync.isActiveRoomSynced &&
@@ -1061,6 +1066,7 @@ export function App() {
             downloadArtifacts={liveSync.downloadArtifacts}
             desktopRelease={liveSync.releaseInfo?.desktop ?? null}
             assistantClient={liveSync.assistantClient}
+            assistantConnected={isSessionAssistantConnected}
             serverBaseUrl={liveSync.serverBaseUrl}
             onOpenReleaseNotes={() => setReleaseNotesOpen(true)}
           />
@@ -1087,10 +1093,10 @@ export function App() {
             }}
             isReadOnlyView={liveSync.isEffectiveReadOnly}
             needsPinUnlock={liveSync.needsPinVerification}
-            liveRoomCode={liveSync.session?.roomCode}
+            liveRoomCode={liveSync.isActiveRoomSynced ? liveSync.session?.roomCode : undefined}
             syncServerBaseUrl={liveSync.serverBaseUrl}
             publicOrigin={liveSync.networkInfo?.publicOrigin}
-            livePin={liveSync.session?.pin}
+            livePin={liveSync.isActiveRoomSynced ? liveSync.session?.pin : undefined}
             shareUrl={liveSync.isActiveRoomSynced ? activeShareUrl : undefined}
             inviteCopied={inviteCopied}
             onCopyInvite={
@@ -1124,12 +1130,16 @@ export function App() {
             onAddHook={store.addPersistentHook}
             onUpdateHook={store.updatePersistentHook}
             onDeleteHook={store.deletePersistentHook}
-            pendingIngests={liveSync.pendingIngests}
+            pendingIngests={liveSync.isActiveRoomSynced ? liveSync.pendingIngests : []}
             liveTelemetry={liveSync.isActiveRoomSynced ? liveSync.liveTelemetry : null}
             assistantSetup={liveSync.isActiveRoomSynced ? liveSync.assistantSetup : null}
             assistantConnected={isAssistantConnected}
             downloadArtifacts={liveSync.downloadArtifacts}
-            onDismissIngest={(id) => void liveSync.dismissPendingIngest(id)}
+            onDismissIngest={
+              liveSync.isActiveRoomSynced
+                ? (id) => void liveSync.dismissPendingIngest(id)
+                : undefined
+            }
             onSaveRulesAsRoomDefault={handleSaveRulesAsRoomDefault}
           />
         )}
@@ -1313,6 +1323,7 @@ export function App() {
         lastSyncedAt={liveSync.lastSyncedAt}
         isViewingSyncedRoom={isViewingSyncedRoom}
         assistantClient={liveSync.assistantClient}
+        assistantConnected={isSessionAssistantConnected}
         onSwitchToSyncedRoom={() => {
           if (liveSync.session) {
             setEditingRoundId(null);
@@ -1355,7 +1366,7 @@ export function App() {
         <div
           role={globalToast.tone === 'error' ? 'alert' : 'status'}
           aria-live="polite"
-          className={`pointer-events-none fixed bottom-5 left-1/2 -translate-x-1/2 z-40 max-w-[calc(100vw-2rem)] px-4 py-2.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-2 shadow-2xl backdrop-blur-md ${
+          className={`pointer-events-none fixed bottom-5 left-1/2 -translate-x-1/2 z-40 w-max max-w-[calc(100vw-2rem)] px-4 py-2.5 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-2 shadow-2xl backdrop-blur-md ${
             globalToast.tone === 'error'
               ? 'bg-[#2a1218]/95 border-rose-400/45 text-rose-100'
               : 'bg-[#0f221b]/95 border-emerald-400/45 text-emerald-100'
@@ -1366,7 +1377,7 @@ export function App() {
           ) : (
             <Check className="w-4 h-4 shrink-0 text-emerald-300" aria-hidden="true" />
           )}
-          <span className="truncate">{globalToast.text}</span>
+          <span className="line-clamp-2 break-words">{globalToast.text}</span>
         </div>
       )}
 

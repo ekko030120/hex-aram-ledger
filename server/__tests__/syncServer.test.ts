@@ -1869,4 +1869,108 @@ describe('Multi-device real-time sync server (HTTP + SSE + persistence + PIN + i
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('records assistantClient on POST /api/rooms from desktop assistant, clears all presence on disconnect, and preserves custom loopback serverPort', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hex-sync-presence-'));
+    const inst = createSyncServer({ dataDir: tmpDir, rateLimits: { disabled: true } });
+    await new Promise<void>((resolve) => inst.server.listen(0, '127.0.0.1', resolve));
+    const addr = inst.server.address() as { port: number };
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+    try {
+      // 1. Browser POST /api/rooms does NOT populate assistantClient
+      const webCreate = await fetch(`${baseUrl}/api/rooms`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'User-Agent': 'Mozilla/5.0' },
+        body: JSON.stringify({ room: createDemoRoom() }),
+      });
+      const webSnap = (await webCreate.json()) as { roomCode: string; assistantClient: unknown };
+      expect(webCreate.status).toBe(201);
+      expect(webSnap.assistantClient).toBeNull();
+
+      // 2. Desktop assistant POST /api/rooms records assistantClient immediately
+      const exeCreate = await fetch(`${baseUrl}/api/rooms`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent': 'HexAramAssistant/2.5.5 (OfficialReadOnly)',
+          'X-Assistant-Version': '2.5.5',
+        },
+        body: JSON.stringify({ room: createDemoRoom(), pin: '2468', hostNickname: '桌长' }),
+      });
+      const exeSnap = (await exeCreate.json()) as {
+        roomCode: string;
+        assistantClient: { version: string; senderName: string } | null;
+      };
+      expect(exeCreate.status).toBe(201);
+      expect(exeSnap.assistantClient?.version).toBe('2.5.5');
+      expect(exeSnap.assistantClient?.senderName).toBe('桌长');
+
+      // 3. Disconnect requires valid PIN when room has PIN, and clears client/setup/telemetry
+      const badDisc = await fetch(`${baseUrl}/api/rooms/${exeSnap.roomCode}/assistant-setup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Room-Pin': '0000' },
+        body: JSON.stringify({ active: false, disconnect: true, mode: 'solo', players: [] }),
+      });
+      expect(badDisc.status).toBe(403);
+
+      await fetch(`${baseUrl}/api/rooms/${exeSnap.roomCode}/assistant-setup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Room-Pin': '2468', 'X-Assistant-Version': '2.5.5' },
+        body: JSON.stringify({
+          active: true,
+          mode: 'solo',
+          modeLabel: '各自为战',
+          players: [{ name: '甲', multiplier: 1, factorPct: 100 }],
+          hooks: [],
+        }),
+      });
+      await fetch(`${baseUrl}/api/rooms/${exeSnap.roomCode}/live-telemetry`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Room-Pin': '2468', 'X-Assistant-Version': '2.5.5' },
+        body: JSON.stringify({ active: true, phase: 'InProgress', players: [{ summonerName: '甲' }] }),
+      });
+
+      const okDisc = await fetch(`${baseUrl}/api/rooms/${exeSnap.roomCode}/assistant-setup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Room-Pin': '2468' },
+        body: JSON.stringify({ active: false, disconnect: true, mode: 'solo', players: [] }),
+      });
+      expect(okDisc.status).toBe(200);
+
+      const afterRes = await fetch(`${baseUrl}/api/rooms/${exeSnap.roomCode}`);
+      const afterSnap = (await afterRes.json()) as {
+        assistantClient: unknown;
+        assistantSetup: unknown;
+        liveTelemetry: unknown;
+      };
+      expect(afterSnap.assistantClient).toBeNull();
+      expect(afterSnap.assistantSetup).toBeNull();
+      expect(afterSnap.liveTelemetry).toBeNull();
+
+      // 4. resolveLcuServerUrl preserves non-8787 loopback ports and falls back from Vite dev ports
+      expect(
+        resolveLcuServerUrl({
+          windowOrigin: 'http://127.0.0.1:18787',
+          windowPort: '18787',
+          serverPort: 18787,
+        })
+      ).toBe('http://127.0.0.1:18787');
+      expect(
+        resolveLcuServerUrl({
+          windowOrigin: 'http://localhost:5173',
+          windowPort: '5173',
+        })
+      ).toBe('http://127.0.0.1:8787');
+      expect(
+        resolveLcuServerUrl({
+          windowOrigin: 'http://localhost:5173',
+          windowPort: '5173',
+          serverPort: 18787,
+        })
+      ).toBe('http://127.0.0.1:18787');
+    } finally {
+      await inst.closeAll();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

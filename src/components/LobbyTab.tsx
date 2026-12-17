@@ -92,6 +92,7 @@ interface LobbyTabProps {
   downloadArtifacts?: DownloadArtifactInfo[];
   desktopRelease?: DesktopReleaseInfo | null;
   assistantClient?: AssistantClientInfo | null;
+  assistantConnected?: boolean;
   serverBaseUrl?: string;
   onOpenReleaseNotes?: () => void;
 }
@@ -130,6 +131,7 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
   downloadArtifacts = [],
   desktopRelease = null,
   assistantClient = null,
+  assistantConnected,
   serverBaseUrl = '',
   onOpenReleaseNotes,
 }) => {
@@ -201,6 +203,7 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
     });
   }, [primaryShareOrigin, session]);
 
+  const isAssistantOnline = assistantConnected ?? Boolean(assistantClient);
   const currentConnectUri = useMemo(() => {
     if (!session || session.role !== 'editor') return '';
     const srv = resolveLcuServerUrl({
@@ -208,13 +211,14 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
       publicOrigin: networkInfo?.publicOrigin,
       windowOrigin: currentOrigin,
       windowPort: currentPort,
+      serverPort: networkInfo?.port,
     });
     return buildHexAramConnectUri({
       serverUrl: srv,
       roomCode: session.roomCode,
       pin: session.pin,
     });
-  }, [currentOrigin, currentPort, networkInfo?.publicOrigin, serverBaseUrl, session]);
+  }, [currentOrigin, currentPort, networkInfo?.port, networkInfo?.publicOrigin, serverBaseUrl, session]);
 
   const copyText = async (key: string, value: string) => {
     const ok = await copyTextToClipboard(value);
@@ -459,10 +463,10 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
                 {participantsCount}台在线 · {bannerRoom.rounds.length}局
                 {session.status === 'settled' ? ' · 已归档' : ''}
               </span>
-              {assistantClient && (
+              {isAssistantOnline && (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] bg-emerald-500/15 border border-emerald-400/35 text-emerald-200">
                   <Monitor className="w-3 h-3" aria-hidden="true" />
-                  助手已连{assistantClient.version && !assistantClient.isLegacy ? ` v${assistantClient.version}` : ''}
+                  助手已连{assistantClient?.version && !assistantClient.isLegacy ? ` v${assistantClient.version}` : ''}
                 </span>
               )}
               {serverOnline === false && statusPill}
@@ -476,7 +480,7 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5 text-xs shrink-0">
-            {currentConnectUri && !assistantClient && session.status !== 'settled' && (
+            {currentConnectUri && !isAssistantOnline && session.status !== 'settled' && (
               <a
                 href={currentConnectUri}
                 className="hidden sm:inline-flex px-2.5 py-1.5 rounded-lg btn-ghost text-emerald-200 border-emerald-400/35 font-medium items-center gap-1"

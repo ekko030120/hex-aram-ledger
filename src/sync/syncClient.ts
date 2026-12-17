@@ -127,19 +127,30 @@ export function resolveLcuServerUrl(options: {
   publicOrigin?: string | null;
   windowOrigin?: string;
   windowPort?: string;
+  serverPort?: number | string | null;
 }): string {
   const explicit = normalizeBaseUrl(options.syncServerBaseUrl);
   if (explicit) return explicit;
   const pub = normalizeBaseUrl(options.publicOrigin || '');
   if (pub && !isLoopbackOrigin(pub)) return pub;
+  const expectedPort =
+    options.serverPort !== undefined &&
+    options.serverPort !== null &&
+    String(options.serverPort).trim() !== ''
+      ? String(options.serverPort).trim()
+      : '8787';
   const winOrigin = normalizeBaseUrl(options.windowOrigin);
-  if (
-    winOrigin &&
-    (!isLoopbackOrigin(winOrigin) || options.windowPort === '8787')
-  ) {
-    return winOrigin;
+  if (winOrigin) {
+    if (!isLoopbackOrigin(winOrigin)) {
+      return winOrigin;
+    }
+    const wp = (options.windowPort || '').trim();
+    if (wp === expectedPort || wp === '8787' || (wp !== '' && wp !== '5173' && wp !== '4173')) {
+      return winOrigin;
+    }
   }
-  return 'http://127.0.0.1:8787';
+  if (pub) return pub;
+  return `http://127.0.0.1:${expectedPort}`;
 }
 
 export function buildHexAramConnectUri(options: {

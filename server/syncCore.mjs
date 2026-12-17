@@ -2070,6 +2070,7 @@ export function createSyncServer(options = {}) {
           rooms.set(roomCode, record);
           persistRoom(record);
           metrics.roomsCreated += 1;
+          recordAssistantClientActivity(roomCode, req, body, record.hostNickname);
 
           sendJson(res, 201, { ...buildPublicSnapshot(record), hostToken });
         } catch (err) {
@@ -2730,6 +2731,22 @@ export function createSyncServer(options = {}) {
                 message:
                   check.status === 429 ? check.message : '推送口令错误或缺失。',
               });
+              return;
+            }
+            if (body && body.disconnect === true) {
+              const hadClient = assistantClientByRoom.delete(roomCode);
+              const hadSetup = assistantSetupByRoom.delete(roomCode);
+              const hadTelemetry = liveTelemetryByRoom.delete(roomCode);
+              if (hadClient) {
+                broadcast(roomCode, 'assistant_client', { roomCode, client: null });
+              }
+              if (hadSetup) {
+                broadcast(roomCode, 'assistant_setup', { roomCode, setup: null });
+              }
+              if (hadTelemetry) {
+                broadcast(roomCode, 'live_telemetry', { roomCode, telemetry: null });
+              }
+              sendJson(res, 200, { ok: true, disconnected: true });
               return;
             }
             if (record.status === 'settled') {

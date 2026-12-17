@@ -88,6 +88,8 @@ interface LiveSyncModalProps {
   onSwitchToSyncedRoom?: () => void;
   /** Live desktop assistant connection metadata for this cloud room, if recently seen. */
   assistantClient?: AssistantClientInfo | null;
+  /** Whether a desktop assistant (or live setup/telemetry) is active on this cloud room. */
+  assistantConnected?: boolean;
   /** Joining a friend's table lives in the lobby; this dialog only shares the current table. */
   onGoToLobby?: () => void;
 }
@@ -128,6 +130,7 @@ export const LiveSyncModal: React.FC<LiveSyncModalProps> = ({
   isViewingSyncedRoom = true,
   onSwitchToSyncedRoom,
   assistantClient = null,
+  assistantConnected,
   onGoToLobby,
 }) => {
   const [confirmDeleteArm, setConfirmDeleteArm] = useState(false);
@@ -229,6 +232,7 @@ export const LiveSyncModal: React.FC<LiveSyncModalProps> = ({
     });
   }, [effectiveShareOrigin, session]);
 
+  const isAssistantOnline = assistantConnected ?? Boolean(assistantClient);
   const hexAramConnectUri = useMemo(() => {
     if (!session) return '';
     const srv = resolveLcuServerUrl({
@@ -236,13 +240,14 @@ export const LiveSyncModal: React.FC<LiveSyncModalProps> = ({
       publicOrigin: networkInfo?.publicOrigin,
       windowOrigin: currentOrigin,
       windowPort: currentPort,
+      serverPort: networkInfo?.port,
     });
     return buildHexAramConnectUri({
       serverUrl: srv,
       roomCode: session.roomCode,
       pin: session.pin,
     });
-  }, [currentOrigin, currentPort, networkInfo?.publicOrigin, serverBaseUrl, session]);
+  }, [currentOrigin, currentPort, networkInfo?.port, networkInfo?.publicOrigin, serverBaseUrl, session]);
 
   useEffect(() => {
     if (!open || !editShareUrl || !viewShareUrl) return;
@@ -557,18 +562,25 @@ export const LiveSyncModal: React.FC<LiveSyncModalProps> = ({
                 {session.role === 'editor' && (
                   <div className="pt-2.5 border-t border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-zinc-300">
                     <p className="flex items-start gap-1.5 min-w-0">
-                      {assistantClient ? (
+                      {isAssistantOnline ? (
                         <Monitor className="w-3.5 h-3.5 mt-0.5 shrink-0 text-emerald-400" aria-hidden="true" />
                       ) : (
                         <Download className="w-3.5 h-3.5 mt-0.5 shrink-0 text-[#e5c886]" aria-hidden="true" />
                       )}
                       <span>
-                        {assistantClient
-                          ? `桌面助手已连本桌${assistantClient.version && !assistantClient.isLegacy ? `（v${assistantClient.version}）` : ''}，每局战绩会自动推过来。`
-                          : '用桌面助手的话：点右侧一键拉起，或在助手「管理 → 云端多设备同步」填这个房号，每局战绩会自动推到这桌。'}
+                        {isAssistantOnline ? (
+                          `桌面助手已连本桌${assistantClient?.version && !assistantClient.isLegacy ? `（v${assistantClient.version}）` : ''}，每局战绩会自动推过来。`
+                        ) : (
+                          <>
+                            用桌面助手的话：
+                            <span className="hidden sm:inline">点右侧一键拉起，或在</span>
+                            <span className="sm:hidden">在电脑端</span>
+                            助手右上「☁ 手机同看」（管理 → 云端多设备同步）填这个房号，每局战绩会自动推到这桌。
+                          </>
+                        )}
                       </span>
                     </p>
-                    {hexAramConnectUri && !assistantClient && (
+                    {hexAramConnectUri && !isAssistantOnline && (
                       <a
                         href={hexAramConnectUri}
                         className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg btn-ghost border-[#d8b56c]/35 text-[#f2dfb0] font-medium shrink-0"

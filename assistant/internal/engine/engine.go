@@ -24,7 +24,7 @@ import (
 )
 
 // AppVersion is the semantic version of this binary (overridable via -ldflags -X).
-var AppVersion = "2.5.4"
+var AppVersion = "2.5.5"
 
 // SavedConfig persists non-sensitive assistant settings under %LOCALAPPDATA%\HexAramAssistant.
 type SavedConfig struct {
@@ -813,7 +813,11 @@ func (e *Engine) BindRoom(ctx context.Context, serverURL, roomInput, pin string,
 	}
 
 	e.mu.Lock()
+	prevSrv := e.cfg.ServerURL
 	prevCode := e.cfg.RoomCode
+	prevPin := e.cfg.Pin
+	prevConnected := e.cloudStatus == "connected" && protocol.IsValidRoomCode(prevCode)
+	var cancelPrevChamp context.CancelFunc
 	if srv != "" {
 		e.cfg.ServerURL = protocol.NormalizeServerURL(srv)
 	}
@@ -821,6 +825,12 @@ func (e *Engine) BindRoom(ctx context.Context, serverURL, roomInput, pin string,
 		e.cfg.RoomCode = code
 	} else if strings.TrimSpace(roomInput) == "" {
 		e.cfg.RoomCode = ""
+	}
+	if prevCode != "" && e.cfg.RoomCode != prevCode {
+		e.cloudTelemetryActive = false
+		e.liveTelemetrySeq++
+		cancelPrevChamp = e.cancelChampPush
+		e.cancelChampPush = nil
 	}
 	trimmedPin := strings.TrimSpace(pin)
 	if trimmedPin != "" {
@@ -843,6 +853,14 @@ func (e *Engine) BindRoom(ctx context.Context, serverURL, roomInput, pin string,
 	}
 	e.saveConfigLocked()
 	e.mu.Unlock()
+
+	if cancelPrevChamp != nil {
+		cancelPrevChamp()
+	}
+	if prevConnected && prevCode != curCode {
+		e.resetSetupSyncForRebind()
+		go e.notifyAssistantDisconnected(prevSrv, prevCode, prevPin)
+	}
 
 	e.saveAccountCloudBinding(targetAccountID, AccountCloudBinding{
 		ServerURL: curSrv,

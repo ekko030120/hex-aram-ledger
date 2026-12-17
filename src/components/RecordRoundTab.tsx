@@ -76,6 +76,7 @@ import {
 } from '../sync/types';
 import {
   ASSISTANT_MODE_LABELS,
+  adjustBaseStakeForModeSwitch,
   alignStatsWithAssistantSetup,
   assistantMetric,
   assistantModeToMainMode,
@@ -221,14 +222,21 @@ function applyAssistantSetupToRoundInput(
   roomPlayers: Room['players'],
   bindings: Record<string, string>
 ): { draft: RoundInput; matchedCount: number; unmatchedNames: string[] } {
-  const nextMode = assistantModeToMainMode(setup.mode, prev.ruleSnapshot.main.mode);
+  const prevMode = prev.ruleSnapshot.main.mode;
+  const nextMode = assistantModeToMainMode(setup.mode, prevMode);
+  const nextBaseStake = adjustBaseStakeForModeSwitch(
+    prev.ruleSnapshot.main.baseStakeCents,
+    prevMode,
+    nextMode,
+    prev.ruleSnapshot.main.grab1PayoutStyle
+  );
   const hasFactors = setup.players.some(
     (p) => !p.excluded && p.factorPct > 0 && p.factorPct !== 100
   );
   const aligned = alignStatsWithAssistantSetup(prev.playerStats, setup, roomPlayers, bindings);
   const nextRules: RuleSnapshot = {
     ...prev.ruleSnapshot,
-    main: { ...prev.ruleSnapshot.main, mode: nextMode },
+    main: { ...prev.ruleSnapshot.main, mode: nextMode, baseStakeCents: nextBaseStake },
     metric: assistantMetric(prev.ruleSnapshot.metric, hasFactors),
   };
   let nextStats = aligned.playerStats;
@@ -551,7 +559,12 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
     let syncedPersistHooks = 0;
     let syncedSingleRoundHooks = 0;
     const nextAdhocHooks = [...res.draft.adhocHooks];
-    const baseStake = Math.max(1, res.draft.ruleSnapshot.main.baseStakeCents || 10000);
+    const rawStake = Math.max(1, res.draft.ruleSnapshot.main.baseStakeCents || 10000);
+    // In web 212 mode, baseStakeCents is per team (= 2x per member); 1v1 hooks are per member.
+    const baseStake =
+      res.draft.ruleSnapshot.main.mode === 'mode_212'
+        ? Math.max(1, Math.round(rawStake / 2))
+        : rawStake;
     for (const mh of matchedHooks) {
       if (mh.singleRound) {
         const exists = nextAdhocHooks.some(
@@ -1263,9 +1276,15 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
       let nextRules = prev.ruleSnapshot;
       let nextStats = applied.playerStats;
       if (assistantMode) {
+        const nextBaseStake = adjustBaseStakeForModeSwitch(
+          prev.ruleSnapshot.main.baseStakeCents,
+          prev.ruleSnapshot.main.mode,
+          targetMode,
+          prev.ruleSnapshot.main.grab1PayoutStyle
+        );
         nextRules = {
           ...prev.ruleSnapshot,
-          main: { ...prev.ruleSnapshot.main, mode: targetMode },
+          main: { ...prev.ruleSnapshot.main, mode: targetMode, baseStakeCents: nextBaseStake },
           metric: assistantMetric(prev.ruleSnapshot.metric, hasAssistantFactors),
         };
         if (targetMode === 'custom_10p' && nextRules.main.custom10pVariant === 'escort_prince') {

@@ -2592,13 +2592,16 @@
         </div>
         <div class="cloud-bound-card" id="cloudBoundCard">
           <div class="cloud-bound-head">
-            <span>已连房间 <span class="cloud-bound-code" id="cloudBoundCode">-</span></span>
-            <span class="sub-tag" id="cloudBoundRoomName" style="max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span>
+            <span>已连房间 <span class="cloud-bound-code" id="cloudBoundCode">-</span><span class="sub-tag" id="cloudBoundPinTag" style="display:none;margin-left:6px;">已设口令</span></span>
+            <span class="sub-tag" id="cloudBoundRoomName" style="max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span>
           </div>
           <div class="btn-row">
             <button type="button" class="btn btn-primary btn-sm" onclick="copyBoundWebLink('view')">复制看分链接</button>
             <button type="button" class="btn btn-sm" onclick="openBoundWebRoom()">打开网页版</button>
             <button type="button" class="btn btn-sm" onclick="copyBoundWebLink('edit')">复制协作链接</button>
+          </div>
+          <div style="font-size:11px;color:var(--text-sec);">
+            后续对局结束会自动推到网页；如需补发上一局可点下方「补推最近战绩」。
           </div>
         </div>
         <button type="button" class="btn btn-primary btn-sm" id="cloudCreateBtn" onclick="createAndBindCloudRoom()" style="width:100%;">✨ 一键开云端房（给朋友手机看）</button>
@@ -2625,7 +2628,7 @@
           <span class="sub-tag" id="sideUpdateStatusTag">检测中</span>
         </div>
         <div style="font-size:12px;color:var(--text-sec);" id="sideUpdateSummary">
-          当前版本 v2.5.4 · 支持内置校验与一键热更新
+          当前版本 v2.5.5 · 支持内置校验与一键热更新
         </div>
         <div class="btn-row">
           <button type="button" class="btn btn-sm" id="sideCheckUpdateBtn" onclick="checkForUpdates(true)">检查更新</button>
@@ -2645,7 +2648,7 @@
       <div class="side-sec">
         <div class="side-sec-title">
           <span>客户端连接诊断</span>
-          <span class="sub-tag" id="verTag">v2.5.4</span>
+          <span class="sub-tag" id="verTag">v2.5.5</span>
         </div>
         <div class="diag-row"><span>本机客户端 (LCU)</span><strong id="diagLcu">检测中</strong></div>
         <div class="diag-row"><span>WebSocket 实时流</span><strong id="diagWs">待机</strong></div>
@@ -3546,7 +3549,7 @@
       const topCloudBtn = document.getElementById('topCloudBtn');
       const topCloudTxt = document.getElementById('topCloudBtnText');
       if (topCloudBtn && topCloudTxt) {
-        const isBound = sys?.cloudStatus === 'connected' && Boolean(sys?.roomCode);
+        const isBound = !isReadOnlyCheckout() && sys?.cloudStatus === 'connected' && Boolean(sys?.roomCode);
         topCloudBtn.classList.toggle('cloud-ok', isBound);
         topCloudTxt.textContent = isBound ? `● ${sys.roomCode}` : '☁ 手机同看';
         topCloudBtn.title = isBound
@@ -5134,7 +5137,7 @@
     function renderSideDiagnostics() {
       const sys = state.sys;
       if (!sys) return;
-      document.getElementById('verTag').textContent = 'v' + (sys.version || '2.5.4');
+      document.getElementById('verTag').textContent = 'v' + (sys.version || '2.5.5');
       const autoSoloChk = document.getElementById('autoRecordSoloChk');
       if (autoSoloChk) autoSoloChk.checked = Boolean(sys.autoRecordSolo);
       const sepLedgersChk = document.getElementById('separateLedgersChk');
@@ -5177,10 +5180,12 @@
       const unbindBtn = document.getElementById('unbindCloudBtn');
       const boundCard = document.getElementById('cloudBoundCard');
       const boundCodeEl = document.getElementById('cloudBoundCode');
+      const boundPinTag = document.getElementById('cloudBoundPinTag');
       const boundNameEl = document.getElementById('cloudBoundRoomName');
       const isConnectedRoom = !readOnly && sys.cloudStatus === 'connected' && Boolean(sys.roomCode);
       if (boundCard) boundCard.classList.toggle('show', isConnectedRoom);
       if (boundCodeEl) boundCodeEl.textContent = isConnectedRoom ? sys.roomCode : '-';
+      if (boundPinTag) boundPinTag.style.display = isConnectedRoom && sys.hasPin ? 'inline-flex' : 'none';
       if (boundNameEl) boundNameEl.textContent = isConnectedRoom ? (sys.roomName || '') : '';
       if (cloudCreateBtn) cloudCreateBtn.style.display = isConnectedRoom ? 'none' : 'inline-flex';
       const hasCloudBinding = !readOnly && Boolean(sys.roomCode || sys.cloudStatus === 'connected' || sys.cloudStatus === 'error');
@@ -6627,13 +6632,13 @@
       } catch (e) { showToast(e.message); }
     }
 
-    async function copyTextSafe(txt, okMsg) {
-      if (!txt) return;
+    async function copyTextSafe(txt, okMsg, opts) {
+      if (!txt) return false;
       try {
         if (navigator.clipboard && navigator.clipboard.writeText) {
           await navigator.clipboard.writeText(txt);
-          showToast(okMsg);
-          return;
+          if (okMsg) showToast(okMsg);
+          return true;
         }
       } catch {}
       let ta = null;
@@ -6653,9 +6658,13 @@
         ta.setSelectionRange(0, txt.length);
         const ok = document.execCommand('copy');
         if (!ok) throw new Error('execCommand copy returned false');
-        showToast(okMsg);
+        if (okMsg) showToast(okMsg);
+        return true;
       } catch {
-        showToast('复制失败，请检查系统剪贴板权限');
+        if (!opts || !opts.silentFail) {
+          showToast('复制失败，请检查系统剪贴板权限');
+        }
+        return false;
       } finally {
         if (ta) ta.remove();
       }
@@ -6699,9 +6708,10 @@
       const url = getBoundWebUrl(mode);
       const code = (state.sys?.roomCode || '').trim().toUpperCase();
       if (!url) return;
+      const pinHint = state.sys?.hasPin ? '（队友需输入编辑口令）' : '';
       const label = mode === 'view'
         ? `已复制房间 ${code} 看分链接（只读），发到开黑群即可扫码/点开看总分`
-        : `已复制房间 ${code} 协作链接，队友点开可一起记分`;
+        : `已复制房间 ${code} 协作链接${pinHint}，队友点开可一起记分`;
       await copyTextSafe(url, label);
     }
 
@@ -6723,9 +6733,16 @@
       if (btn) { btn.disabled = true; btn.textContent = '正在创建云端房间…'; }
       try {
         const res = await postJSON('/api/cloud/create-room', { serverUrl, pin });
+        const roomInput = document.getElementById('cloudRoomInput');
+        if (roomInput && res.roomCode) roomInput.value = res.roomCode;
+        const srvInput = document.getElementById('cloudServerInput');
+        if (srvInput && res.serverUrl) srvInput.value = res.serverUrl;
         await refreshData();
         if (res.viewUrl) {
-          await copyTextSafe(res.viewUrl, `已开房 ${res.roomCode} 并复制看分链接，直接发到开黑群即可！`);
+          const copied = await copyTextSafe(res.viewUrl, `已开房 ${res.roomCode} 并复制看分链接，直接发到开黑群即可！`, { silentFail: true });
+          if (!copied) {
+            showToast(`已创建并绑定云端房间 ${res.roomCode}，请点「复制看分链接」`);
+          }
         } else {
           showToast(`已创建并绑定云端房间 ${res.roomCode}`);
         }
@@ -6745,6 +6762,8 @@
       const pin = document.getElementById('cloudPinInput').value.trim();
       try {
         const res = await postJSON('/api/bind', { serverUrl, roomInput, pin });
+        const roomEl = document.getElementById('cloudRoomInput');
+        if (roomEl && res.roomCode) roomEl.value = res.roomCode;
         await refreshData();
         showToast(res.roomCode ? `已连接云端同步房间 ${res.roomCode}` : '已断开云端房间绑定');
       } catch (e) { showToast(e.message); }
@@ -7074,7 +7093,7 @@
         }
       }
       if (sideSum) {
-        const curV = u.currentVersion || sys.version || '2.5.4';
+        const curV = u.currentVersion || sys.version || '2.5.5';
         const checked = u.checkedAt ? ` · 上次检查 ${u.checkedAt}` : '';
         if (u.updateAvailable && u.latestVersion) {
           sideSum.textContent = `当前 v${curV} → 最新 v${u.latestVersion}${u.downloadSize ? ' (' + fmtMB(u.downloadSize) + ')' : ''}${checked}`;
@@ -7214,7 +7233,7 @@
         } else if (res.phase === 'error') {
           showToast('检查更新失败：' + (res.error || '网络异常'));
         } else {
-          showToast(`当前 v${res.currentVersion || state.sys?.version || '2.5.4'} 已是最新版本`);
+          showToast(`当前 v${res.currentVersion || state.sys?.version || '2.5.5'} 已是最新版本`);
         }
       } catch (e) {
         showToast('检查更新失败：' + e.message);

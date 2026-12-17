@@ -414,9 +414,11 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
       <section className="rounded-2xl surface-card p-4 sm:p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-semibold text-[#f5efe0]">全员战绩排行</h2>
-          <span className="text-[11px] text-zinc-500">
-            有人先走？点他那行的「提前清分」
-          </span>
+          {!isReadOnlyView && (
+            <span className="text-[11px] text-zinc-500">
+              有人先走？点他那行的「提前清分」
+            </span>
+          )}
         </div>
 
         {/* Mobile cards */}
