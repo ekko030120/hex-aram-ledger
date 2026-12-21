@@ -785,6 +785,12 @@ func TestV250_OfflineCheckoutReadOnlyGuardsAllMutatingEndpoints(t *testing.T) {
 	}{
 		{"/api/damage/mode", `{"mode":"2+2"}`},
 		{"/api/damage/shuffle", `{}`},
+		{"/api/damage/lock", `{}`},
+		{"/api/damage/group/assign", `{"playerId":"puuid-ro-test","groupId":"B"}`},
+		{"/api/damage/round/assign-group", fmt.Sprintf(`{"roundId":%q,"playerId":"puuid-ro-test","groupId":"B"}`, r2.ID)},
+		{"/api/damage/round/swap", fmt.Sprintf(`{"roundId":%q,"playerA":"puuid-ro-test","playerB":"puuid-mate"}`, r2.ID)},
+		{"/api/damage/round/reset-floors", fmt.Sprintf(`{"roundId":%q}`, r2.ID)},
+		{"/api/damage/round/confirm-groups", fmt.Sprintf(`{"roundId":%q}`, r2.ID)},
 		{"/api/damage/overnight/continue", `{}`},
 		{"/api/damage/table-switch/continue", `{}`},
 		{"/api/damage/ledger-rule", `{"unit":"鸡","mainStake":100,"hookStake":100}`},
@@ -872,5 +878,157 @@ func TestV254_OpenExternalURLRejectsUnsafeSchemesAndCreateRoomEndpoint(t *testin
 	}
 	if resp["roomCode"] != "EXE254" || !strings.Contains(fmt.Sprint(resp["viewUrl"]), "join=EXE254&mode=view") {
 		t.Fatalf("unexpected create-room response: %+v", resp)
+	}
+}
+
+func TestV256_ManualTeamSelectionAndRoundTeamHTTPAPI(t *testing.T) {
+	eng := engine.New(engine.Options{ConfigDir: t.TempDir(), DisableAutoUpdate: true})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	handler := buildHandler(ctx, eng, 24682, cancel)
+
+	doReq := func(method, path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, "http://127.0.0.1:24682"+path, strings.NewReader(body))
+		req.Host = "127.0.0.1:24682"
+		req.Header.Set("Origin", "http://127.0.0.1:24682")
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Seed 5p demo (includes an active settled round)
+	rec := doReq(http.MethodPost, "/api/damage/demo", `{"preset":"5p","openVote":false}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("demo init failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var snap damage.StateSnapshot
+	if err := json.Unmarshal(rec.Body.Bytes(), &snap); err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Players) != 5 || snap.ActiveRound == nil {
+		t.Fatalf("expected 5 demo players and active round, got players=%d round=%v", len(snap.Players), snap.ActiveRound != nil)
+	}
+	p0 := snap.Players[0].ID
+	p4 := snap.Players[4].ID
+	roundID := snap.ActiveRound.ID
+
+	// 1. GET on new POST-only endpoints must return 405
+	for _, ep := range []string{
+		"/api/damage/lock",
+		"/api/damage/group/assign",
+		"/api/damage/round/assign-group",
+		"/api/damage/round/swap",
+		"/api/damage/round/reset-floors",
+		"/api/damage/round/confirm-groups",
+	} {
+		if r := doReq(http.MethodGet, ep, ""); r.Code != http.StatusMethodNotAllowed {
+			t.Errorf("expected 405 for GET %s, got %d", ep, r.Code)
+		}
+	}
+
+	// Malformed JSON on reset-floors / confirm-groups must return 400
+	if r := doReq(http.MethodPost, "/api/damage/round/reset-floors", `{bad`); r.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for malformed reset-floors body, got %d", r.Code)
+	}
+	if r := doReq(http.MethodPost, "/api/damage/round/confirm-groups", `{bad`); r.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for malformed confirm-groups body, got %d", r.Code)
+	}
+
+	// 2. POST /api/damage/lock locks Tab 0
+	recLock := doReq(http.MethodPost, "/api/damage/lock", `{}`)
+	if recLock.Code != http.StatusOK {
+		t.Fatalf("POST /api/damage/lock failed: %d %s", recLock.Code, recLock.Body.String())
+	}
+	var lockedSnap damage.StateSnapshot
+	_ = json.Unmarshal(recLock.Body.Bytes(), &lockedSnap)
+	if !lockedSnap.GroupsLocked {
+		t.Fatalf("expected GroupsLocked=true after /api/damage/lock")
+	}
+
+	// 3. POST /api/damage/group/assign moves p0 into B (smart swap) and keeps locked
+	recAssign := doReq(http.MethodPost, "/api/damage/group/assign", fmt.Sprintf(`{"playerId":%q,"groupId":"B"}`, p0))
+	if recAssign.Code != http.StatusOK {
+		t.Fatalf("POST /api/damage/group/assign failed: %d %s", recAssign.Code, recAssign.Body.String())
+	}
+	var assignedSnap damage.StateSnapshot
+	_ = json.Unmarshal(recAssign.Body.Bytes(), &assignedSnap)
+	if !assignedSnap.GroupsLocked {
+		t.Fatalf("expected GroupsLocked=true after /api/damage/group/assign")
+	}
+	foundB := false
+	for _, g := range assignedSnap.Groups {
+		if g.ID == "B" && len(g.PlayerIDs) == 1 && g.PlayerIDs[0] == p0 {
+			foundB = true
+		}
+	}
+	if !foundB {
+		t.Fatalf("expected %s assigned to B solo, got %+v", p0, assignedSnap.Groups)
+	}
+
+	// 4. POST /api/damage/swap with lock:true works EVEN while already locked
+	recSwap := doReq(http.MethodPost, "/api/damage/swap", fmt.Sprintf(`{"playerA":%q,"playerB":%q,"lock":true}`, p0, p4))
+	if recSwap.Code != http.StatusOK {
+		t.Fatalf("POST /api/damage/swap (lock=true) failed: %d %s", recSwap.Code, recSwap.Body.String())
+	}
+
+	// 5. POST /api/damage/round/assign-group edits Tab 1 settled round directly
+	recRA := doReq(http.MethodPost, "/api/damage/round/assign-group", fmt.Sprintf(`{"roundId":%q,"playerId":%q,"groupId":"B"}`, roundID, p4))
+	if recRA.Code != http.StatusOK {
+		t.Fatalf("POST /api/damage/round/assign-group failed: %d %s", recRA.Code, recRA.Body.String())
+	}
+	var roundSnap damage.StateSnapshot
+	_ = json.Unmarshal(recRA.Body.Bytes(), &roundSnap)
+	if roundSnap.ActiveRound == nil || !roundSnap.ActiveRound.GroupsCustomized {
+		t.Fatalf("expected ActiveRound.GroupsCustomized=true after /api/damage/round/assign-group")
+	}
+
+	// 6. POST /api/damage/round/swap swaps two settled players
+	recRS := doReq(http.MethodPost, "/api/damage/round/swap", fmt.Sprintf(`{"roundId":%q,"playerA":%q,"playerB":%q}`, roundID, p0, p4))
+	if recRS.Code != http.StatusOK {
+		t.Fatalf("POST /api/damage/round/swap failed: %d %s", recRS.Code, recRS.Body.String())
+	}
+
+	// 7. POST /api/damage/round/reset-floors succeeds on the floored 5p demo round and restores 3F dp5 to B
+	recReset := doReq(http.MethodPost, "/api/damage/round/reset-floors", fmt.Sprintf(`{"roundId":%q}`, roundID))
+	if recReset.Code != http.StatusOK {
+		t.Fatalf("expected 200 for /api/damage/round/reset-floors on floored demo round, got %d %s", recReset.Code, recReset.Body.String())
+	}
+	var resetSnap damage.StateSnapshot
+	_ = json.Unmarshal(recReset.Body.Bytes(), &resetSnap)
+	if resetSnap.ActiveRound == nil || resetSnap.ActiveRound.GroupsCustomized || !resetSnap.ActiveRound.FloorsKnown {
+		t.Fatalf("expected FloorsKnown=true GroupsCustomized=false after reset-floors, got %+v", resetSnap.ActiveRound)
+	}
+
+	// 8. On a real floorless imported round: reset-floors returns 400 cleanly, confirm-groups returns 200 and sets GroupsCustomized=true
+	eng.Damage().ExitDemo()
+	floorless, err := eng.Damage().ApplyMatchIngestWithOptions(cloud.MatchIngestPayload{
+		GameID:       "api-floorless-confirm",
+		QueueName:    "极地大乱斗",
+		MatchOutcome: "win",
+		Players: []cloud.MatchIngestPlayer{
+			{PUUID: "af1", SummonerName: "甲", Damage: 15000},
+			{PUUID: "af2", SummonerName: "乙", Damage: 16000},
+			{PUUID: "af3", SummonerName: "丙", Damage: 24000},
+			{PUUID: "af4", SummonerName: "丁", Damage: 14000},
+			{PUUID: "af5", SummonerName: "戊", Damage: 13000},
+		},
+	}, damage.IngestOptions{Historical: true, KeepLiveRoster: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recBadReset := doReq(http.MethodPost, "/api/damage/round/reset-floors", fmt.Sprintf(`{"roundId":%q}`, floorless.ID)); recBadReset.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for /api/damage/round/reset-floors on floorless round, got %d %s", recBadReset.Code, recBadReset.Body.String())
+	}
+	recConfirm := doReq(http.MethodPost, "/api/damage/round/confirm-groups", fmt.Sprintf(`{"roundId":%q}`, floorless.ID))
+	if recConfirm.Code != http.StatusOK {
+		t.Fatalf("expected 200 for /api/damage/round/confirm-groups, got %d %s", recConfirm.Code, recConfirm.Body.String())
+	}
+	var confirmSnap damage.StateSnapshot
+	_ = json.Unmarshal(recConfirm.Body.Bytes(), &confirmSnap)
+	if confirmSnap.ActiveRound == nil || !confirmSnap.ActiveRound.GroupsCustomized {
+		t.Fatalf("expected GroupsCustomized=true after /api/damage/round/confirm-groups, got %+v", confirmSnap.ActiveRound)
 	}
 }

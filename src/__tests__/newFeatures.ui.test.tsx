@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { AssistantSetupStrip } from '../components/AssistantSetupStrip';
 import { AutoEntryModal } from '../components/AutoEntryModal';
 import { HeaderBar } from '../components/HeaderBar';
 import { HistoryTab } from '../components/HistoryTab';
@@ -15,7 +16,11 @@ import {
 } from '../components/UpdateNoticeBanner';
 import { createDemoRoom, createDemoAppState } from '../engine/demoData';
 import { createDefaultHouseRuleProfiles } from '../engine/houseRules';
-import { DesktopReleaseInfo, MatchIngestPayload } from '../sync/types';
+import {
+  AssistantSetupPayload,
+  DesktopReleaseInfo,
+  MatchIngestPayload,
+} from '../sync/types';
 
 describe('New features UI render checks (House Rules, Live Sync + QR, OCR & LCU Auto Entry)', () => {
   const state = createDemoAppState();
@@ -758,5 +763,42 @@ describe('New features UI render checks (House Rules, Live Sync + QR, OCR & LCU 
       />
     );
     expect(expiredInfoModalHtml).not.toContain('旧公告');
+  });
+
+  it('renders AssistantSetupStrip manual lock and waiting labels cleanly', () => {
+    const baseSetup: AssistantSetupPayload = {
+      active: true,
+      mode: '2+2+1',
+      modeLabel: '212',
+      formula: '212',
+      groupsLocked: true,
+      floorOrdered: false,
+      rosterSource: 'lcu',
+      rev: 5,
+      senderName: '房主甲',
+      players: [
+        { name: '玩家甲', group: 'A', multiplier: 1, factorPct: 100, isHost: true, excluded: false },
+        { name: '玩家乙', group: 'A', multiplier: 1, factorPct: 100, isHost: false, excluded: false },
+        { name: '玩家丙', group: 'B', multiplier: 2, factorPct: 100, isHost: false, excluded: false },
+        { name: '玩家丁', group: 'C', multiplier: 1, factorPct: 100, isHost: false, excluded: false },
+        { name: '玩家戊', group: 'C', multiplier: 1, factorPct: 100, isHost: false, excluded: false },
+      ],
+      hooks: [],
+      updatedAt: '2026-04-20T12:00:00.000Z',
+    };
+    const lockedHtml = renderToStaticMarkup(
+      <AssistantSetupStrip setup={baseSetup} webMode="mode_212" canAlign={false} />
+    );
+    expect(lockedHtml).toContain('已锁定分队');
+    expect(lockedHtml).not.toContain('已抽签锁定');
+
+    const unlockedHtml = renderToStaticMarkup(
+      <AssistantSetupStrip
+        setup={{ ...baseSetup, groupsLocked: false, floorOrdered: false }}
+        webMode="mode_212"
+        canAlign={false}
+      />
+    );
+    expect(unlockedHtml).toContain('待选队 / 抽签');
   });
 });

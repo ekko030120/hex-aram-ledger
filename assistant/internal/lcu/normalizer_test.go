@@ -422,3 +422,58 @@ func TestExtractSessionTeamFloorsFallback(t *testing.T) {
 		t.Fatalf("expected championId backfilled from playerChampionSelections, got %+v", floors.Entries)
 	}
 }
+
+func TestNormalizeMatchDetailSortsByParticipantIDAndRejectsDuplicateFloors(t *testing.T) {
+	champs := NewChampionLookup()
+	detailRaw := `{
+		"gameId": 778899,
+		"queueId": 2400,
+		"gameMode": "KIWI",
+		"gameDuration": 960,
+		"participantIdentities": [
+			{"participantId": 1, "player": {"puuid": "p1", "summonerId": 1, "gameName": "一号"}},
+			{"participantId": 2, "player": {"puuid": "p2", "summonerId": 2, "gameName": "二号"}},
+			{"participantId": 3, "player": {"puuid": "p3", "summonerId": 3, "gameName": "三号"}},
+			{"participantId": 4, "player": {"puuid": "p4", "summonerId": 4, "gameName": "四号"}},
+			{"participantId": 5, "player": {"puuid": "p5", "summonerId": 5, "gameName": "五号"}}
+		],
+		"participants": [
+			{"participantId": 5, "teamId": 100, "championId": 126, "stats": {"win": true, "totalDamageDealtToChampions": 50000}},
+			{"participantId": 2, "teamId": 100, "championId": 145, "stats": {"win": true, "totalDamageDealtToChampions": 20000}},
+			{"participantId": 4, "teamId": 100, "championId": 99,  "stats": {"win": true, "totalDamageDealtToChampions": 40000}},
+			{"participantId": 1, "teamId": 100, "championId": 103, "stats": {"win": true, "totalDamageDealtToChampions": 10000}},
+			{"participantId": 3, "teamId": 100, "championId": 222, "stats": {"win": true, "totalDamageDealtToChampions": 30000}}
+		]
+	}`
+	var detail map[string]any
+	if err := json.Unmarshal([]byte(detailRaw), &detail); err != nil {
+		t.Fatal(err)
+	}
+	res := NormalizeMatchDetail(detail, "p1", 1, nil, champs, false)
+	if len(res.Players) != 5 {
+		t.Fatalf("expected 5 players, got %d", len(res.Players))
+	}
+	wantOrder := []string{"一号", "二号", "三号", "四号", "五号"}
+	for i, want := range wantOrder {
+		if res.Players[i].SummonerName != want || res.Players[i].Floor != 0 {
+			t.Fatalf("index %d: want %s (floor=0), got %+v", i, want, res.Players[i])
+		}
+	}
+
+	// Duplicate floors must not trigger floor re-sorting
+	dupFloors := &FloorSnapshot{
+		byPUUID: map[string]int{
+			"p5": 1,
+			"p4": 1,
+			"p3": 2,
+			"p2": 3,
+			"p1": 4,
+		},
+	}
+	resDup := NormalizeMatchDetail(detail, "p1", 1, dupFloors, champs, false)
+	for i, want := range wantOrder {
+		if resDup.Players[i].SummonerName != want {
+			t.Fatalf("duplicate floors unexpectedly reordered player %d: want %s, got %+v", i, want, resDup.Players[i])
+		}
+	}
+}

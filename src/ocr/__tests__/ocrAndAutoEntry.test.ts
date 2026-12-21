@@ -462,4 +462,33 @@ describe('Screenshot OCR scoreboard parser & LCU JSON importer', () => {
     expect(applied.playerStats.find((s) => s.playerId === 'demo_p5')?.team212).toBe('OUT');
     expect(applied.playerStats.find((s) => s.playerId === 'demo_p5')?.damage).toBe(61000);
   });
+
+  it('sorts raw Riot LCU match history participants by participantId ascending in Format B', () => {
+    const rawJson = JSON.stringify({
+      participantIdentities: [
+        { participantId: 1, player: { gameName: '一号位' } },
+        { participantId: 2, player: { gameName: '二号位' } },
+        { participantId: 3, player: { gameName: '三号位' } },
+        { participantId: 4, player: { gameName: '四号位' } },
+        { participantId: 5, player: { gameName: '五号位' } },
+      ],
+      participants: [
+        { participantId: 5, teamId: 100, stats: { win: true, totalDamageDealtToChampions: 50000 } },
+        { participantId: 2, teamId: 100, stats: { win: true, totalDamageDealtToChampions: 20000 } },
+        { participantId: 4, teamId: 100, stats: { win: true, totalDamageDealtToChampions: 40000 } },
+        { participantId: 1, teamId: 100, stats: { win: true, totalDamageDealtToChampions: 10000 } },
+        { participantId: 3, teamId: 100, stats: { win: true, totalDamageDealtToChampions: 30000 } },
+      ],
+    });
+    const res = parseLcuJsonText(rawJson);
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.parsed.rows.map((r) => r.rawName)).toEqual([
+      '一号位',
+      '二号位',
+      '三号位',
+      '四号位',
+      '五号位',
+    ]);
+  });
 });

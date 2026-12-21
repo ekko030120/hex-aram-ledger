@@ -171,6 +171,7 @@ func (e *Engine) champSelectSkipped(ctx context.Context, client *lcu.Client, ses
 	label := e.sessionSkipLabel
 	if label != "" {
 		e.floors = nil
+		e.floorsGameID = ""
 	}
 	e.mu.Unlock()
 	return label != ""

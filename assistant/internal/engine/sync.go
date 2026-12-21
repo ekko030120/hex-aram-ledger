@@ -147,11 +147,11 @@ func hudSetupLines(ds damage.StateSnapshot) (string, string) {
 		return title + fmt.Sprintf(" · %d 人各自排名", len(names)), strings.Join(names, " / ")
 	}
 	if ds.GroupsLocked {
-		title += " · 已抽签锁定"
+		title += " · 已锁定分队"
 	} else if ds.FloorOrdered {
 		title += " · 按选人楼层"
 	} else {
-		title += " · 尚未抽签"
+		title += " · 待选队 / 抽签"
 	}
 	parts := make([]string, 0, len(ds.Groups))
 	for _, g := range ds.Groups {

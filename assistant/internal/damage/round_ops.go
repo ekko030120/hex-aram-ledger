@@ -54,6 +54,9 @@ type IngestOptions struct {
 	CrewSource  string
 	// ModeOverride optionally overrides the settlement mode for this round only.
 	ModeOverride Mode
+	// UseLiveGroupsIfMatching honors Tab 0's locked/manual teams when pulling the just-finished match
+	// whose active players match Tab 0, even while keeping Tab 0 untouched (KeepLiveRoster=true).
+	UseLiveGroupsIfMatching bool
 }
 
 func (e *Engine) now() time.Time {
@@ -801,6 +804,8 @@ func (e *Engine) RestorePlayerToRound(roundID, playerID string) (*RoundResult, e
 	rebuilt.SessionDate = orig.SessionDate
 	rebuilt.CrewSummary = orig.CrewSummary
 	rebuilt.CrewSource = orig.CrewSource
+	rebuilt.FloorsKnown = completeFloors(roundPlayers)
+	rebuilt.GroupsCustomized = orig.GroupsCustomized
 	rebuilt.ExcludedPlayers = remainingExPlayers
 	rebuilt.LayoutsBeforeExclude = cloneLayouts(orig.LayoutsBeforeExclude)
 	delete(rebuilt.LayoutsBeforeExclude, restoredSP.PlayerID)

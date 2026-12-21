@@ -1205,8 +1205,10 @@
     .row-actions {
       display: inline-flex;
       align-items: center;
+      flex-wrap: wrap;
       gap: 5px;
       flex-shrink: 0;
+      max-width: 100%;
       margin-left: auto;
     }
     .mini-icon-btn {
@@ -1707,10 +1709,11 @@
     .sp-pill {
       display: inline-flex;
       align-items: center;
-      gap: 8px;
+      flex-wrap: wrap;
+      gap: 6px 8px;
       max-width: 100%;
       min-width: 0;
-      padding: 4px 10px;
+      padding: 5px 10px;
       border-radius: 10px;
       background: var(--bg-recess);
       border: 1px solid var(--border);
@@ -1718,6 +1721,65 @@
       font-variant-numeric: tabular-nums;
     }
     .sp-pill > div { min-width: 0; overflow-wrap: anywhere; }
+    .sp-pill-actions {
+      display: inline-flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 5px;
+      flex-shrink: 0;
+      max-width: 100%;
+      margin-left: auto;
+    }
+    .sp-pill.round-swap-selected {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+      box-shadow: 0 0 0 1px var(--accent-border);
+    }
+    .team-picker {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 2px;
+      border-radius: 7px;
+      background: var(--bg-solid);
+      border: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .team-pick-btn {
+      height: 21px;
+      min-width: 24px;
+      padding: 0 5px;
+      border: 0;
+      border-radius: 5px;
+      background: transparent;
+      color: var(--text-muted);
+      font-size: 10.5px;
+      font-weight: 700;
+      font-family: inherit;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.14s ease, color 0.14s ease;
+    }
+    .team-pick-btn:hover { background: var(--bg-recess); color: var(--text); }
+    .team-pick-btn.active { background: var(--accent); color: #fff; }
+    .team-notice-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px 12px;
+      padding: 9px 13px;
+      border-radius: 11px;
+      margin-bottom: 10px;
+      background: var(--warn-soft);
+      border: 1px solid var(--warn-border);
+      font-size: 12px;
+      color: var(--text);
+    }
+    .team-notice-bar.info {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+    }
     .ban-tag {
       display: inline-flex;
       align-items: center;
@@ -2296,7 +2358,7 @@
             <button type="button" class="btn btn-sm" id="jumpHooksBtn" onclick="jumpToHookCreator()" title="新增持续把挂或单局单挑">⚔️ 把挂 / 单挑</button>
             <button type="button" class="btn btn-sm" id="matchRecentBtn" onclick="openRecentMatchesModal()" style="display:none;" title="从当前登录账号的近期大乱斗战绩中选择导入">导入近期战绩</button>
             <div class="btn-row" id="groupActionBtns">
-              <button type="button" class="btn" id="unlockBtn" onclick="unlockGroups()">解除锁定</button>
+              <button type="button" class="btn" id="unlockBtn" onclick="toggleGroupLock()">锁定分队</button>
               <button type="button" class="btn btn-primary" id="shuffleBtn" onclick="shuffleGroups()">重新抽签</button>
             </div>
           </div>
@@ -2310,13 +2372,14 @@
         <div class="steps-bar" id="stepsBar">
           <div class="step-chip" data-step="1"><span class="step-num">1</span><span>大厅自动同步</span></div>
           <div class="step-chip" data-step="2"><span class="step-num">2</span><span>昵称 / 系数</span></div>
-          <div class="step-chip" data-step="3"><span class="step-num">3</span><span id="step3Label">抽签定组</span></div>
+          <div class="step-chip" data-step="3"><span class="step-num">3</span><span id="step3Label">手动选队 / 抽签</span></div>
           <div class="step-chip" data-step="4"><span class="step-num">4</span><span>赛后自动结算</span></div>
         </div>
 
         <div id="swapHint" style="display:none;font-size:12px;color:var(--accent);padding:0 2px;">
-          分组已解锁：点任意两位召唤师即可互换分组（含场外把挂位），或点右上角「重新抽签」随机分组。212 进选人后会自动按楼层分组（1-2楼 / 3楼 / 4-5楼），抽签锁定后点「解除锁定」就回到按楼层分组。
+          支持手动选队：直接点玩家行内组别按钮选队（自动锁定，不被选人楼层覆盖），或点两位召唤师互换位置，也可点右上角「重新抽签」。
         </div>
+        <div id="groupBalanceHint"></div>
 
         <section class="quick-start" id="quickStart" aria-label="三步开始">
           <div class="qs-head">
@@ -2399,6 +2462,7 @@
           </div>
         </div>
 
+        <div id="unverifiedRoundsNotice"></div>
         <div class="kpi-grid" id="kpiGrid"></div>
 
         <div class="panel" id="nightLedgerPanel">
@@ -2628,7 +2692,7 @@
           <span class="sub-tag" id="sideUpdateStatusTag">检测中</span>
         </div>
         <div style="font-size:12px;color:var(--text-sec);" id="sideUpdateSummary">
-          当前版本 v2.5.5 · 支持内置校验与一键热更新
+          当前版本 v2.5.6 · 支持内置校验与一键热更新
         </div>
         <div class="btn-row">
           <button type="button" class="btn btn-sm" id="sideCheckUpdateBtn" onclick="checkForUpdates(true)">检查更新</button>
@@ -2648,7 +2712,7 @@
       <div class="side-sec">
         <div class="side-sec-title">
           <span>客户端连接诊断</span>
-          <span class="sub-tag" id="verTag">v2.5.5</span>
+          <span class="sub-tag" id="verTag">v2.5.6</span>
         </div>
         <div class="diag-row"><span>本机客户端 (LCU)</span><strong id="diagLcu">检测中</strong></div>
         <div class="diag-row"><span>WebSocket 实时流</span><strong id="diagWs">待机</strong></div>
@@ -2793,6 +2857,7 @@
       damage: null,
       sys: null,
       swapSourceId: null,
+      roundSwapPick: null,
       editingPlayerId: null,
       draftFactor: 100,
       voteDrawerCollapsed: false,
@@ -3022,6 +3087,7 @@
         state.archiveLoadedAt = 0;
         state.archiveView = null;
         state.swapSourceId = null;
+        state.roundSwapPick = null;
         state.editingPlayerId = null;
         state.renamingPlayerId = null;
         state.pendingSelectRoundId = '';
@@ -3707,13 +3773,13 @@
         stageTitle.textContent = isSoloMode
           ? '各自为战 · 参战名单与系数'
           : playMode === '2+2'
-          ? '2+2 分组与独立把挂'
+          ? (dmg.groupsLocked ? '2+2 · 已锁定分队' : '2+2 分组与独立把挂')
           : playMode === '2+2+1'
-          ? (dmg.floorOrdered ? '212 · 按选人楼层分组' : '212 · 分组与系数')
-          : '本局分组与系数';
+          ? (dmg.groupsLocked ? '212 · 已锁定分队' : (dmg.floorOrdered ? '212 · 按选人楼层分组' : '212 · 手动选队 / 抽签'))
+          : (dmg.groupsLocked ? '十人自定义 · 已锁定分队' : '本局分组与系数');
       }
       const step3Lbl = document.getElementById('step3Label');
-      if (step3Lbl) step3Lbl.textContent = isSoloMode ? '独立参战就绪' : '抽签定组';
+      if (step3Lbl) step3Lbl.textContent = isSoloMode ? '独立参战就绪' : '手动选队 / 抽签';
 
       const formulaTextEl = document.getElementById('modeFormulaText');
       if (formulaTextEl) {
@@ -3739,10 +3805,50 @@
         jumpHooksBtn.textContent = activeHooksCount > 0 ? `⚔️ 把挂 / 单挑 (${activeHooksCount})` : '⚔️ 把挂 / 单挑';
       }
 
+      const hasCompleteFloors = activePlayers.length > 0 &&
+        new Set(activePlayers.map(p => Number(p.floor)).filter(f => f > 0)).size === activePlayers.length;
+      const canRestoreFloors = hasCompleteFloors && (playMode === '2+2+1' || playMode === '2+2');
       const unlockBtn = document.getElementById('unlockBtn');
-      unlockBtn.textContent = dmg.groupsLocked ? '解除锁定' : '已解锁分组';
-      unlockBtn.disabled = !dmg.groupsLocked;
-      document.getElementById('swapHint').style.display = (!isSoloMode && activePlayers.length >= 2 && !dmg.groupsLocked) ? 'block' : 'none';
+      if (unlockBtn) {
+        unlockBtn.textContent = dmg.groupsLocked
+          ? (canRestoreFloors ? '恢复按楼层' : '解除锁定')
+          : '锁定分队';
+        unlockBtn.disabled = readOnly;
+      }
+      const shuffleBtn = document.getElementById('shuffleBtn');
+      if (shuffleBtn) shuffleBtn.disabled = readOnly;
+
+      const swapHintEl = document.getElementById('swapHint');
+      if (swapHintEl) {
+        const showSwapHint = !isSoloMode && activePlayers.length >= 2 && !readOnly;
+        swapHintEl.style.display = showSwapHint ? 'block' : 'none';
+        if (showSwapHint) {
+          const pickerDesc = playMode === '2+2+1' ? 'A / B×2 / C' : playMode === '2+2' ? 'A / B / 外' : '蓝 / 红';
+          const unlockHint = canRestoreFloors
+            ? '点右上「恢复按楼层」可恢复按选人楼层自动分组。'
+            : '点右上「解除锁定」后，进选人将自动按 1-5 楼分组。';
+          swapHintEl.textContent = dmg.groupsLocked
+            ? `已锁定当前分队（选人与赛后结算均按此队计算）：点玩家行内 [${pickerDesc}] 按钮或点两位玩家可随时微调；${unlockHint}`
+            : `支持手动选队：直接点玩家行内 [${pickerDesc}] 按钮选队（点后自动锁定，不被选人楼层覆盖），或点两位召唤师互换位置，也可点右上角「重新抽签」。`;
+        }
+      }
+
+      const balHintEl = document.getElementById('groupBalanceHint');
+      if (balHintEl) {
+        let balHtml = '';
+        if (!readOnly && !isSoloMode && activePlayers.length >= 2) {
+          const gCount = {};
+          (dmg.groups || []).forEach(g => { gCount[g.id] = (g.playerIds || []).length; });
+          if (playMode === '2+2+1' && activePlayers.length === 5 && ((gCount.A || 0) !== 2 || (gCount.B || 0) !== 1 || (gCount.C || 0) !== 2)) {
+            balHtml = `<div class="team-notice-bar" style="margin-bottom:0;"><span>⚠️ 当前人数为 <strong>A(${gCount.A || 0}) · B×2(${gCount.B || 0}) · C(${gCount.C || 0})</strong>，标准 212 为 2-1-2；再点另一位玩家的组别按钮即可凑齐 2-1-2。</span></div>`;
+          } else if (playMode === '2+2' && activePlayers.length >= 4 && ((gCount.A || 0) !== 2 || (gCount.B || 0) !== 2)) {
+            balHtml = `<div class="team-notice-bar" style="margin-bottom:0;"><span>⚠️ 当前人数为 <strong>A(${gCount.A || 0}) · B(${gCount.B || 0})${gCount.OUT ? ` · 场外(${gCount.OUT})` : ''}</strong>，标准 2+2 主局为 A/B 各 2 人。</span></div>`;
+          } else if (playMode === 'custom10' && ((gCount.BLUE || 0) === 0 || (gCount.RED || 0) === 0)) {
+            balHtml = `<div class="team-notice-bar" style="margin-bottom:0;"><span>⚠️ 当前阵营为 <strong>蓝队(${gCount.BLUE || 0}) · 红队(${gCount.RED || 0})</strong>，双方至少各有 1 人才能比拼。</span></div>`;
+          }
+        }
+        setHTML(balHintEl, balHtml);
+      }
 
       const step = dmg.currentStep || 1;
       document.querySelectorAll('#stepsBar .step-chip').forEach(el => {
@@ -3756,16 +3862,18 @@
       }
       const pMap = {};
       allPlayers.forEach(p => { pMap[p.id] = p; });
+      const liveTeamBtns = teamPickerButtonsForMode(playMode);
 
       // Skip rebuilding groupsContainer during background 2s poll while user is typing a custom nickname
       if (!(isPoll && state.renamingPlayerId)) {
-        const renderPlayerRowHtml = (p, isSoloDouble, allowSwap) => {
+        const renderPlayerRowHtml = (p, isSoloDouble, allowSwap, currentGroupId = '') => {
           const isBoosted = (p.factor || 100) > 100 || isSoloDouble;
           const factorLabel = `系数 ${fmtFactor(p.factor)}×`;
           const normKey = String(p.name || '').split('#')[0].trim().toLowerCase();
           const liveChamp = liveChampByNorm[normKey] || p.championName || '';
           const isRenaming = state.renamingPlayerId === p.id;
-          const swapCls = (allowSwap && !dmg.groupsLocked && !isRenaming)
+          const canInteractiveSwap = Boolean(allowSwap && !readOnly && !isRenaming);
+          const swapCls = canInteractiveSwap
             ? ('swap-ready' + (state.swapSourceId === p.id ? ' swap-selected' : ''))
             : '';
 
@@ -3787,8 +3895,13 @@
             ? `原ID：${p.gameName}`
             : '';
           const canExclude = activePlayers.length > 2;
+          const pickerHtml = (canInteractiveSwap && liveTeamBtns.length > 0)
+            ? `<span class="team-picker" role="group" aria-label="手动选队">${liveTeamBtns.map(b =>
+                `<button type="button" class="team-pick-btn ${currentGroupId === b.id ? 'active' : ''}" data-action="assign-live-group" data-pid="${esc(p.id)}" data-gid="${esc(b.id)}" title="${esc(b.title)}">${esc(b.label)}</button>`
+              ).join('')}</span>`
+            : '';
           return `
-            <div class="player-row ${swapCls}" ${allowSwap ? `data-action="player-row" data-pid="${esc(p.id)}"` : ''}>
+            <div class="player-row ${swapCls}" ${canInteractiveSwap ? `data-action="player-row" data-pid="${esc(p.id)}"` : ''}>
               <div class="player-left">
                 ${renderAvatar(p)}
                 <div class="p-meta">
@@ -3805,6 +3918,7 @@
                 </div>
               </div>
               <div class="row-actions">
+                ${pickerHtml}
                 <button type="button" class="mini-icon-btn" data-action="rename-start" data-pid="${esc(p.id)}" title="自定义主播/好友昵称">✏️</button>
                 <button type="button" class="mini-icon-btn" data-action="open-factor" data-pid="${esc(p.id)}" title="调整个人系数">调系数</button>
                 ${activePlayers.length >= 2 ? `<button type="button" class="mini-icon-btn" data-action="quick-hook" data-pid="${esc(p.id)}" title="为 ${esc(p.name)} 新增把挂或单局单挑">挂</button>` : ''}
@@ -3913,7 +4027,7 @@
             const isSoloDouble = g.multiplier > 1;
             const isOutside = Boolean(g.outsideMain);
             const players = (g.playerIds || []).map(id => pMap[id]).filter(Boolean);
-            const rowsHtml = players.map(p => renderPlayerRowHtml(p, isSoloDouble, true)).join('');
+            const rowsHtml = players.map(p => renderPlayerRowHtml(p, isSoloDouble, true, g.id)).join('');
 
             const perkBox = isSoloDouble && players.length === 1
               ? `<div class="solo-perk-box">
@@ -4670,6 +4784,76 @@
         </div>
       ` : '';
 
+      const roundTeamBtns = teamPickerButtonsForMode(r.mode);
+      const canEditRoundTeams = !readOnly && roundTeamBtns.length > 0;
+      const gSizeMap = {};
+      (r.groups || []).forEach(g => { gSizeMap[g.id] = (g.players || []).length; });
+      if (r.outsidePlayers && r.outsidePlayers.length) gSizeMap.OUT = r.outsidePlayers.length;
+
+      const nextUnverified = (dmg.history || []).find(item =>
+        item.id !== r.id && !item.isRemake && (item.mode === '2+2+1' || item.mode === '2+2') && !item.floorsKnown && !item.groupsCustomized
+      );
+
+      let teamNoticeHtml = '';
+      if ((r.mode === '2+2+1' || r.mode === '2+2') && !r.floorsKnown && !r.groupsCustomized) {
+        const pickerLbl = r.mode === '2+2+1' ? 'A / B×2 / C' : 'A / B / 外';
+        teamNoticeHtml += `
+          <div class="team-notice-bar">
+            <div>
+              <strong>⚠️ 历史战绩不含选人楼层，当前为默认顺序分队</strong>
+              <span style="color:var(--text-sec);margin-left:6px;">${readOnly ? '结束离线只读后可调整分队。' : `点下方每位玩家右侧的 <strong>${pickerLbl}</strong> 或 <strong>⇄</strong> 互换即可手动选队，胜负、总榜与今晚算分将实时重算。`}</span>
+            </div>
+            ${!readOnly ? `<button type="button" class="btn btn-sm" data-action="confirm-round-groups" data-rid="${esc(r.id)}" title="若当前默认分队恰好与实际一致，点此确认即可">✓ 分队无误</button>` : ''}
+          </div>
+        `;
+      } else if (r.groupsCustomized) {
+        const noticeActions = [
+          (!readOnly && r.floorsKnown) ? `<button type="button" class="btn btn-sm" data-action="reset-round-floors" data-rid="${esc(r.id)}">↺ 按选人楼层复位</button>` : '',
+          (!readOnly && nextUnverified) ? `<button type="button" class="btn btn-primary btn-sm" data-action="inspect-round" data-rid="${esc(nextUnverified.id)}">核对第 ${nextUnverified.roundNumber} 局 →</button>` : ''
+        ].filter(Boolean).join('');
+        teamNoticeHtml += `
+          <div class="team-notice-bar info">
+            <div>
+              <strong>✓ 已确认 / 手动调整本局分队</strong>
+              <span style="color:var(--text-sec);margin-left:6px;">本局胜负、总榜与今晚算分已实时重算（不影响「对局」实时大厅）。</span>
+            </div>
+            ${noticeActions ? `<div class="btn-row">${noticeActions}</div>` : ''}
+          </div>
+        `;
+      }
+      if (r.mode === '2+2+1' && roundCount === 5 && ((gSizeMap.A || 0) !== 2 || (gSizeMap.B || 0) !== 1 || (gSizeMap.C || 0) !== 2)) {
+        teamNoticeHtml += `
+          <div class="team-notice-bar">
+            <span>⚠️ 本局人数分布为 <strong>A(${gSizeMap.A || 0}) · B×2(${gSizeMap.B || 0}) · C(${gSizeMap.C || 0})</strong>，标准 212 为 2-1-2；继续点另一位玩家的组别按钮即可凑齐 2-1-2。</span>
+          </div>
+        `;
+      } else if (r.mode === '2+2' && roundCount >= 4 && ((gSizeMap.A || 0) !== 2 || (gSizeMap.B || 0) !== 2)) {
+        teamNoticeHtml += `
+          <div class="team-notice-bar">
+            <span>⚠️ 本局人数分布为 <strong>A(${gSizeMap.A || 0}) · B(${gSizeMap.B || 0})${gSizeMap.OUT ? ` · 场外(${gSizeMap.OUT})` : ''}</strong>，标准 2+2 主局为 A/B 各 2 人。</span>
+          </div>
+        `;
+      } else if (r.mode === 'custom10' && ((gSizeMap.BLUE || 0) === 0 || (gSizeMap.RED || 0) === 0)) {
+        teamNoticeHtml += `
+          <div class="team-notice-bar">
+            <span>⚠️ 本局阵营分布为 <strong>蓝队(${gSizeMap.BLUE || 0}) · 红队(${gSizeMap.RED || 0})</strong>，双方至少各有 1 人才能比拼。</span>
+          </div>
+        `;
+      }
+
+      const renderRoundTeamControls = (playerId, currentGroupId) => {
+        if (!canEditRoundTeams) return '';
+        const isSwapSrc = state.roundSwapPick && state.roundSwapPick.roundId === r.id && state.roundSwapPick.playerId === playerId;
+        return `
+          <span class="team-picker" role="group" aria-label="调整本局分队">
+            ${roundTeamBtns.map(b =>
+              `<button type="button" class="team-pick-btn ${currentGroupId === b.id ? 'active' : ''}" data-action="assign-round-group" data-rid="${esc(r.id)}" data-pid="${esc(playerId)}" data-gid="${esc(b.id)}" title="${esc(b.title)}">${esc(b.label)}</button>`
+            ).join('')}
+          </span>
+          <button type="button" class="mini-icon-btn" style="height:22px;min-width:22px;padding:0 5px;font-size:11px;${isSwapSrc ? 'border-color:var(--accent);color:var(--accent);background:var(--accent-soft);' : ''}" data-action="round-swap-pick" data-rid="${esc(r.id)}" data-pid="${esc(playerId)}" title="${isSwapSrc ? '取消选中，或点另一位玩家完成互换' : '点此再点另一位玩家，直接互换两人所在队伍'}">⇄</button>
+        `;
+      };
+
       const legendHtml = `
         <div class="bar-legend" style="margin:8px 0;">
           <div class="legend-items">
@@ -4691,15 +4875,23 @@
           const banHtml = (p.bannedAugments || []).map(b =>
             `<span class="ban-tag">禁选海克斯：${esc(b.cnName)}</span>`
           ).join('');
+          const isSwapSrc = state.roundSwapPick && state.roundSwapPick.roundId === r.id && state.roundSwapPick.playerId === p.playerId;
+          const teamCtrlHtml = renderRoundTeamControls(p.playerId, g.id);
+          const kickBtnHtml = canKickTeamStranger
+            ? `<button type="button" class="mini-icon-btn danger-soft" style="height:22px;padding:0 5px;font-size:10.5px;" data-action="exclude-round-player" data-rid="${esc(r.id)}" data-pid="${esc(p.playerId)}" title="将该玩家标为路人并重算本局">×路人</button>`
+            : '';
+          const actionsWrapHtml = (teamCtrlHtml || kickBtnHtml)
+            ? `<span class="sp-pill-actions">${teamCtrlHtml}${kickBtnHtml}</span>`
+            : '';
           return `
-            <div class="sp-pill">
+            <div class="sp-pill ${isSwapSrc ? 'round-swap-selected' : ''}">
               ${renderAvatar(p, 'avatar-sm', '', state.sys?.lcuStatus === 'connected' ? p.championId : 0)}
               <div>
                 <div style="font-weight:700;"><span title="${esc(p.gameName && p.gameName !== p.name ? '游戏ID：' + p.gameName : '')}">${esc(p.name)}</span>${remarkBtnHtml(p)} <span class="sub-tag">${p.floor ? p.floor + '楼 · ' : ''}${esc(p.championName || '')} ${p.kills}/${p.deaths}/${p.assists}</span></div>
                 <div style="font-size:11px;color:var(--text-sec);">原始 ${fmtNum(p.rawDamage)} × ${multStr} = <strong style="color:var(--text);">${fmtNum(p.scoredDamage)}</strong></div>
               </div>
               ${banHtml}
-              ${canKickTeamStranger ? `<button type="button" class="mini-icon-btn danger-soft" style="height:22px;padding:0 5px;font-size:10.5px;" data-action="exclude-round-player" data-rid="${esc(r.id)}" data-pid="${esc(p.playerId)}" title="将该玩家标为路人并重算本局">×路人</button>` : ''}
+              ${actionsWrapHtml}
             </div>
           `;
         }).join('');
@@ -4741,13 +4933,15 @@
       const outsideHtml = (r.outsidePlayers && r.outsidePlayers.length) ? `
         <div class="outside-strip" style="margin-top:10px;">
           <strong style="color:var(--text);">场外把挂位（不计主局）：</strong>
-          ${r.outsidePlayers.map(op =>
-            `<span class="sp-pill" style="padding:3px 9px;">${esc(op.name)}${op.championName ? ` (${esc(op.championName)})` : ''} · 原始 <strong>${fmtNum(op.rawDamage)}</strong></span>`
-          ).join('')}
+          ${r.outsidePlayers.map(op => {
+            const isSwapSrc = state.roundSwapPick && state.roundSwapPick.roundId === r.id && state.roundSwapPick.playerId === op.playerId;
+            const outCtrlHtml = renderRoundTeamControls(op.playerId, 'OUT');
+            return `<span class="sp-pill ${isSwapSrc ? 'round-swap-selected' : ''}" style="padding:3px 9px;"><span>${esc(op.name)}${op.championName ? ` (${esc(op.championName)})` : ''} · 原始 <strong>${fmtNum(op.rawDamage)}</strong></span>${outCtrlHtml ? `<span class="sp-pill-actions">${outCtrlHtml}</span>` : ''}</span>`;
+          }).join('')}
         </div>
       ` : '';
 
-      setHTML(body, infoMetaHtml + heroHtml + legendHtml + `<div class="settle-stack">${cardsHtml}</div>` + outsideHtml + renderRoundLedgerHtml(r, dmg) + hooksHtml);
+      setHTML(body, infoMetaHtml + teamNoticeHtml + heroHtml + legendHtml + `<div class="settle-stack">${cardsHtml}</div>` + outsideHtml + renderRoundLedgerHtml(r, dmg) + hooksHtml);
     }
 
     // 本局算分: what this game adds to tonight's tally. Cleared at end of night.
@@ -4792,6 +4986,27 @@
         rtBtn.textContent = readOnly ? '归档并退出离线清分' : '结束今晚 · 存档';
       }
       const lb = dmg.leaderboard || { validRounds: 0, remakeRounds: 0, entries: [] };
+
+      const unverifiedWrap = document.getElementById('unverifiedRoundsNotice');
+      if (unverifiedWrap) {
+        const unverified = (dmg.history || []).filter(r =>
+          !r.isRemake && (r.mode === '2+2+1' || r.mode === '2+2') && !r.floorsKnown && !r.groupsCustomized
+        );
+        if (unverified.length > 0 && !readOnly) {
+          const numTxt = unverified.map(r => `第 ${r.roundNumber} 局`).join('、');
+          setHTML(unverifiedWrap, `
+            <div class="team-notice-bar">
+              <div>
+                <strong>⚠️ 有 ${unverified.length} 局导入的历史战绩不含选人楼层（${esc(numTxt)}）</strong>
+                <span style="color:var(--text-sec);margin-left:6px;">建议进入结算页核对并手动选队后再清分。</span>
+              </div>
+              <button type="button" class="btn btn-primary btn-sm" data-action="inspect-round" data-rid="${esc(unverified[0].id)}">去第 ${unverified[0].roundNumber} 局核对分队</button>
+            </div>
+          `);
+        } else {
+          setHTML(unverifiedWrap, '');
+        }
+      }
 
       const remakeNote = lb.remakeRounds > 0 ? `（另含 ${lb.remakeRounds} 局重开已剔除）` : '全部有效对局已实时统计';
       const topWinnerSub = lb.topWinnerName
@@ -4917,12 +5132,18 @@
             : (r.groups?.[0]?.scoredDamage || 0);
           const modeTxt = modeDisplayLabel(r.mode);
           const hkCount = (r.hookResults || []).length;
+          const teamTagHtml = (r.mode === '2+2+1' || r.mode === '2+2')
+            ? (!r.floorsKnown && !r.groupsCustomized
+              ? '<span class="factor-chip" style="background:var(--warn-soft);color:var(--warn);" title="历史战绩不含选人楼层，点此进入结算页手动核对分队">待核对分队</span>'
+              : (r.groupsCustomized ? '<span class="factor-chip" title="已手动调整本局分队">已手选分队</span>' : ''))
+            : '';
           return `
             <div class="history-item" data-action="inspect-round" data-rid="${esc(r.id)}">
               <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
                 <strong>第 ${r.roundNumber} 局</strong>
                 <span class="sub-tag">${esc(r.createdAt || '')} · ${modeTxt}</span>
                 <span class="factor-chip boosted">🏆 ${r.mode === 'solo' ? '#1 ' : ''}${esc((r.winnerLabels || []).join(' / '))}</span>
+                ${teamTagHtml}
                 ${hkCount > 0 ? `<span class="ratio-badge">把挂/单挑×${hkCount}</span>` : ''}
               </div>
               <div style="font-variant-numeric:tabular-nums;font-weight:700;">${fmtNum(topScore)} <span class="sub-tag">→</span></div>
@@ -5137,7 +5358,7 @@
     function renderSideDiagnostics() {
       const sys = state.sys;
       if (!sys) return;
-      document.getElementById('verTag').textContent = 'v' + (sys.version || '2.5.5');
+      document.getElementById('verTag').textContent = 'v' + (sys.version || '2.5.6');
       const autoSoloChk = document.getElementById('autoRecordSoloChk');
       if (autoSoloChk) autoSoloChk.checked = Boolean(sys.autoRecordSolo);
       const sepLedgersChk = document.getElementById('separateLedgersChk');
@@ -5265,6 +5486,30 @@
       }
     }
 
+    function teamPickerButtonsForMode(mode) {
+      if (mode === '2+2+1') {
+        return [
+          { id: 'A', label: 'A', title: '分到 A 组' },
+          { id: 'B', label: 'B×2', title: '设为 B 组单人双倍（原 B 组人员将自动互换到你的原组）' },
+          { id: 'C', label: 'C', title: '分到 C 组' }
+        ];
+      }
+      if (mode === '2+2') {
+        return [
+          { id: 'A', label: 'A', title: '分到 A 组' },
+          { id: 'B', label: 'B', title: '分到 B 组' },
+          { id: 'OUT', label: '外', title: '移到场外把挂位（不计主局）' }
+        ];
+      }
+      if (mode === 'custom10') {
+        return [
+          { id: 'BLUE', label: '蓝', title: '分到蓝队' },
+          { id: 'RED', label: '红', title: '分到红队' }
+        ];
+      }
+      return [];
+    }
+
     async function shuffleGroups() {
       try {
         state.swapSourceId = null;
@@ -5274,17 +5519,50 @@
       } catch (e) { showToast(e.message); }
     }
 
+    async function toggleGroupLock() {
+      if (state.damage?.groupsLocked) {
+        await unlockGroups();
+      } else {
+        await lockGroups();
+      }
+    }
+
+    async function lockGroups() {
+      try {
+        state.swapSourceId = null;
+        state.damage = await postJSON('/api/damage/lock', {});
+        renderAll();
+        showToast('已锁定当前分队，选人与赛后结算均按此队计算');
+      } catch (e) { showToast(e.message); }
+    }
+
     async function unlockGroups() {
       try {
         state.swapSourceId = null;
         state.damage = await postJSON('/api/damage/unlock', {});
         renderAll();
-        showToast('已解除锁定，可互换位置或重新抽签');
+        showToast(state.damage?.floorOrdered ? '已恢复按选人楼层自动分组' : '已解除锁定，可手动选队或重新抽签');
+      } catch (e) { showToast(e.message); }
+    }
+
+    async function assignLiveGroup(playerId, groupId) {
+      if (!playerId || !groupId) return;
+      try {
+        state.swapSourceId = null;
+        state.damage = await postJSON('/api/damage/group/assign', { playerId, groupId });
+        renderAll();
+        const label = groupId === 'B' && (state.damage?.effectiveMode || state.damage?.mode) === '2+2+1'
+          ? 'B 组 (×2)'
+          : groupId === 'OUT' ? '场外位'
+          : groupId === 'BLUE' ? '蓝队'
+          : groupId === 'RED' ? '红队'
+          : `${groupId} 组`;
+        showToast(`已手动分到 ${label} 并锁定分队`);
       } catch (e) { showToast(e.message); }
     }
 
     async function onPlayerRowClick(playerId) {
-      if (!state.damage || state.damage.groupsLocked) return;
+      if (!state.damage || isReadOnlyCheckout()) return;
       if (!state.swapSourceId) {
         state.swapSourceId = playerId;
         renderTabMatch();
@@ -5298,9 +5576,68 @@
       try {
         const a = state.swapSourceId;
         state.swapSourceId = null;
-        state.damage = await postJSON('/api/damage/swap', { playerA: a, playerB: playerId });
+        state.damage = await postJSON('/api/damage/swap', { playerA: a, playerB: playerId, lock: true });
         renderAll();
-        showToast('已互换两位召唤师的分组');
+        showToast('已互换两位召唤师的分组并锁定分队');
+      } catch (e) { showToast(e.message); }
+    }
+
+    async function assignRoundGroup(roundId, playerId, groupId) {
+      if (!roundId || !playerId || !groupId) return;
+      try {
+        state.roundSwapPick = null;
+        state.damage = await postJSON('/api/damage/round/assign-group', { roundId, playerId, groupId });
+        syncKnownRoundFromDamage(state.damage);
+        renderAll();
+        showToast('已调整本局分队，胜负、总榜与今晚算分已重算');
+      } catch (e) { showToast(e.message); }
+    }
+
+    async function onRoundSwapPick(roundId, playerId) {
+      if (!roundId || !playerId || isReadOnlyCheckout()) return;
+      const cur = state.roundSwapPick;
+      if (!cur || cur.roundId !== roundId) {
+        state.roundSwapPick = { roundId, playerId };
+        renderTabSettlement();
+        return;
+      }
+      if (cur.playerId === playerId) {
+        state.roundSwapPick = null;
+        renderTabSettlement();
+        return;
+      }
+      const firstId = cur.playerId;
+      state.roundSwapPick = null;
+      try {
+        state.damage = await postJSON('/api/damage/round/swap', { roundId, playerA: firstId, playerB: playerId });
+        syncKnownRoundFromDamage(state.damage);
+        renderAll();
+        showToast('已互换两位召唤师的本局分队并实时重算');
+      } catch (e) {
+        renderTabSettlement();
+        showToast(e.message);
+      }
+    }
+
+    async function resetRoundFloors(roundId) {
+      if (!roundId) return;
+      try {
+        state.roundSwapPick = null;
+        state.damage = await postJSON('/api/damage/round/reset-floors', { roundId });
+        syncKnownRoundFromDamage(state.damage);
+        renderAll();
+        showToast('已按选人楼层复位本局分队并重算');
+      } catch (e) { showToast(e.message); }
+    }
+
+    async function confirmRoundGroups(roundId) {
+      if (!roundId) return;
+      try {
+        state.roundSwapPick = null;
+        state.damage = await postJSON('/api/damage/round/confirm-groups', { roundId });
+        syncKnownRoundFromDamage(state.damage);
+        renderAll();
+        showToast('已确认本局分队无误');
       } catch (e) { showToast(e.message); }
     }
 
@@ -6125,6 +6462,7 @@
 
     async function recomputeActiveRound(roundId, mode, syncCurrentHooks = false) {
       try {
+        state.roundSwapPick = null;
         const dmg = state.damage;
         const activeLiveCount = (dmg && !dmg.placeholder && !dmg.isDemo)
           ? (dmg.players || []).filter(p => !p.excluded).length
@@ -6475,6 +6813,7 @@
 
     async function selectSettlementRound(roundId, switchToSettle = false) {
       if (!roundId) return;
+      state.roundSwapPick = null;
       resetDeleteRoundArmed();
       closeRoundHookForm();
       state.pendingSelectRoundId = roundId;
@@ -7093,7 +7432,7 @@
         }
       }
       if (sideSum) {
-        const curV = u.currentVersion || sys.version || '2.5.5';
+        const curV = u.currentVersion || sys.version || '2.5.6';
         const checked = u.checkedAt ? ` · 上次检查 ${u.checkedAt}` : '';
         if (u.updateAvailable && u.latestVersion) {
           sideSum.textContent = `当前 v${curV} → 最新 v${u.latestVersion}${u.downloadSize ? ' (' + fmtMB(u.downloadSize) + ')' : ''}${checked}`;
@@ -7233,7 +7572,7 @@
         } else if (res.phase === 'error') {
           showToast('检查更新失败：' + (res.error || '网络异常'));
         } else {
-          showToast(`当前 v${res.currentVersion || state.sys?.version || '2.5.5'} 已是最新版本`);
+          showToast(`当前 v${res.currentVersion || state.sys?.version || '2.5.6'} 已是最新版本`);
         }
       } catch (e) {
         showToast('检查更新失败：' + e.message);
@@ -7453,6 +7792,21 @@
       } else if (act === 'hook-delete') {
         ev.stopPropagation();
         deleteHook(el.dataset.hid);
+      } else if (act === 'assign-live-group') {
+        ev.stopPropagation();
+        assignLiveGroup(el.dataset.pid, el.dataset.gid);
+      } else if (act === 'assign-round-group') {
+        ev.stopPropagation();
+        assignRoundGroup(el.dataset.rid, el.dataset.pid, el.dataset.gid);
+      } else if (act === 'round-swap-pick') {
+        ev.stopPropagation();
+        onRoundSwapPick(el.dataset.rid, el.dataset.pid);
+      } else if (act === 'reset-round-floors') {
+        ev.stopPropagation();
+        resetRoundFloors(el.dataset.rid);
+      } else if (act === 'confirm-round-groups') {
+        ev.stopPropagation();
+        confirmRoundGroups(el.dataset.rid);
       } else if (act === 'player-row') {
         onPlayerRowClick(el.dataset.pid);
       } else if (act === 'cast-vote') {

@@ -1085,7 +1085,17 @@ func NormalizeMatchDetail(
 	}
 
 	localPUUID = CleanPUUID(localPUUID)
-	participants := asSlice(game["participants"])
+	rawParticipants := asSlice(game["participants"])
+	participants := make([]any, len(rawParticipants))
+	copy(participants, rawParticipants)
+	sort.SliceStable(participants, func(i, j int) bool {
+		pi := safeInt(asMap(participants[i])["participantId"])
+		pj := safeInt(asMap(participants[j])["participantId"])
+		if pi == 0 || pj == 0 || pi == pj {
+			return false
+		}
+		return pi < pj
+	})
 	localTeamID := 0
 	for _, rawP := range participants {
 		p := asMap(rawP)
@@ -1243,10 +1253,12 @@ func sortPlayersByFloorIfComplete(players []cloud.MatchIngestPlayer) {
 	if len(players) < 2 || len(players) > 5 {
 		return
 	}
+	seen := make(map[int]bool, len(players))
 	for _, p := range players {
-		if p.Floor <= 0 {
+		if p.Floor <= 0 || seen[p.Floor] {
 			return
 		}
+		seen[p.Floor] = true
 	}
 	sort.SliceStable(players, func(i, j int) bool {
 		return players[i].Floor < players[j].Floor

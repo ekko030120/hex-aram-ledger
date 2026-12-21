@@ -24,7 +24,7 @@ import (
 )
 
 // AppVersion is the semantic version of this binary (overridable via -ldflags -X).
-var AppVersion = "2.5.5"
+var AppVersion = "2.5.6"
 
 // SavedConfig persists non-sensitive assistant settings under %LOCALAPPDATA%\HexAramAssistant.
 type SavedConfig struct {
@@ -206,6 +206,8 @@ type Engine struct {
 	cancelChampPush       context.CancelFunc
 	protoRegistered       bool
 	floors                *lcu.FloorSnapshot
+	floorsGameID          string
+	floorHistory          map[string]floorHistoryEntry
 	lastChampSelectSig    string
 	lastChampSelectPush   time.Time
 	lastLobbyPoll         time.Time
@@ -368,6 +370,7 @@ func New(opts Options) *Engine {
 		inFlightEog:          make(map[string]bool),
 		summonerProfileCache: make(map[string]cachedProfile),
 		assetCache:           make(map[string]cachedAsset),
+		floorHistory:         make(map[string]floorHistoryEntry),
 		logs:                 make([]LogEntry, 0, 48),
 		negCacheTTL:          10 * time.Second,
 		eogRetryDelay:        1 * time.Second,
@@ -378,6 +381,7 @@ func New(opts Options) *Engine {
 		coplayTailDelay:      80 * time.Millisecond,
 	}
 	startMergeLog := e.prepareLegacyStorageOnStart(legacySrv, legacyRoom, legacyPin)
+	e.loadFloorHistory()
 	e.damage = damage.NewEngineWithOptions(damage.EngineOptions{
 		StoragePath:     e.accountSessionPath(ManualAccountID),
 		RemarksPath:     e.remarksFilePath(),
@@ -1310,10 +1314,19 @@ func (e *Engine) pullMatchByIDWithMode(ctx context.Context, gameID string, modeO
 	e.mu.RLock()
 	puuid := e.localPUUID
 	sid := e.localSummonerID
-	floors := e.floors
-	// Restrict live in-game telemetry strictly to friendly team unless in 10p custom mode.
-	includeAll := e.damage.Mode() == damage.ModeCustom10 || modeOverride == damage.ModeCustom10
+	curPhase := e.phase
+	lastGID := e.lastActiveGameID
 	e.mu.RUnlock()
+	// Only restore floors captured for THIS exact gameId (or unbound live floors if this is the
+	// just-finished active match and we haven't entered a new ChampSelect), never contaminating a
+	// historical match with another game's live e.floors; never pull 5 random enemies just because
+	// Tab 0 is in custom10 (real custom matches are auto-detected via isCustom inside NormalizeMatchDetail).
+	isJustFinished := curPhase != "ChampSelect" && lastGID != "" && gid == lastGID
+	floors := e.floorsForGame(gid, isJustFinished)
+	if floors != nil {
+		e.recordGameFloors(gid, floors)
+	}
+	includeAll := modeOverride == damage.ModeCustom10
 
 	dCtx, dCancel := context.WithTimeout(ctx, 5*time.Second)
 	var detail map[string]any
@@ -1340,7 +1353,8 @@ func (e *Engine) pullMatchByIDWithMode(ctx context.Context, gameID string, modeO
 		return nil, fmt.Errorf("这局已经存进「按日期」里 %s 那晚，不会重复计算", date)
 	}
 	e.addLog("info", fmt.Sprintf("手动导入历史战绩（仅写入本地算分板）：%s (gameId=%s · %d人)", p.QueueName, p.GameID, len(p.Players)))
-	if err := e.deliverMatchIngestFullWithOptions(ctx, client, p, true, lcu.ExtractGameCreationMs(detail), modeOverride, false); err != nil {
+	useLiveGroups := isJustFinished && modeOverride == ""
+	if err := e.deliverMatchIngestFullWithLiveGroups(ctx, client, p, true, lcu.ExtractGameCreationMs(detail), modeOverride, false, useLiveGroups); err != nil {
 		return nil, err
 	}
 	cp := p
@@ -1367,13 +1381,15 @@ func (e *Engine) PullLatestMatch(ctx context.Context) (*cloud.MatchIngestPayload
 	e.mu.RLock()
 	puuid := e.localPUUID
 	sid := e.localSummonerID
-	floors := e.floors
-	// Restrict live in-game telemetry strictly to friendly team unless in 10p custom mode.
-	includeAll := e.damage.Mode() == damage.ModeCustom10
+	curPhase := e.phase
+	lastGID := e.lastActiveGameID
+	// Restrict live EOG telemetry strictly to friendly team unless in 10p custom mode.
+	includeAllEog := e.damage.Mode() == damage.ModeCustom10
 	e.mu.RUnlock()
 
 	var payload *cloud.MatchIngestPayload
 	var createdAtMs int64
+	fromLiveMatch := false
 
 	// 1. Check live EOG endpoints first (if user is currently on the post-game screen)
 	for _, ep := range []string{"/lol-end-of-game/v1/eog-stats-block", "/lol-end-of-game/v1/gameclient-eog-stats-block"} {
@@ -1388,7 +1404,13 @@ func (e *Engine) PullLatestMatch(ctx context.Context) (*cloud.MatchIngestPayload
 		if len(unwrapped) == 0 || !lcu.IsAramOrHextechGame(unwrapped) {
 			continue
 		}
-		p := lcu.NormalizeEogStatsBlockWithLocal(unwrapped, puuid, sid, floors, e.champs, includeAll)
+		eogGID := lcu.AsIDString(unwrapped["gameId"])
+		isLiveMatchEog := curPhase != "ChampSelect" && (eogGID == "" || lastGID == "" || eogGID == lastGID)
+		floors := e.floorsForGame(eogGID, isLiveMatchEog)
+		if eogGID != "" && eogGID != "0" && floors != nil {
+			e.recordGameFloors(eogGID, floors)
+		}
+		p := lcu.NormalizeEogStatsBlockWithLocal(unwrapped, puuid, sid, floors, e.champs, includeAllEog)
 		if len(p.Players) == 0 && p.MatchOutcome != "remake" {
 			continue
 		}
@@ -1397,6 +1419,7 @@ func (e *Engine) PullLatestMatch(ctx context.Context) (*cloud.MatchIngestPayload
 		}
 		payload = &p
 		createdAtMs = time.Now().UnixMilli()
+		fromLiveMatch = isLiveMatchEog
 		break
 	}
 
@@ -1425,7 +1448,12 @@ func (e *Engine) PullLatestMatch(ctx context.Context) (*cloud.MatchIngestPayload
 			if dErr != nil || len(detail) == 0 {
 				continue
 			}
-			p := lcu.NormalizeMatchDetail(detail, puuid, sid, floors, e.champs, includeAll)
+			isJustFinished := curPhase != "ChampSelect" && lastGID != "" && gid == lastGID
+			floors := e.floorsForGame(gid, isJustFinished)
+			if floors != nil {
+				e.recordGameFloors(gid, floors)
+			}
+			p := lcu.NormalizeMatchDetail(detail, puuid, sid, floors, e.champs, false)
 			if len(p.Players) == 0 && p.MatchOutcome != "remake" {
 				continue
 			}
@@ -1438,6 +1466,7 @@ func (e *Engine) PullLatestMatch(ctx context.Context) (*cloud.MatchIngestPayload
 			}
 			createdAtMs = lcu.ExtractGameCreationMs(detail)
 			payload = &p
+			fromLiveMatch = isJustFinished
 			break
 		}
 	}
@@ -1450,7 +1479,7 @@ func (e *Engine) PullLatestMatch(ctx context.Context) (*cloud.MatchIngestPayload
 		return nil, fmt.Errorf("最近这局已经存进「按日期」里 %s 那晚（结束今晚时存的），不会重复计算", date)
 	}
 	e.addLog("info", fmt.Sprintf("手动拉取客户端最近战绩：%s (gameId=%s · %d人)", payload.QueueName, payload.GameID, len(payload.Players)))
-	if err := e.deliverMatchIngestFullWithOptions(ctx, client, *payload, true, createdAtMs, "", true); err != nil {
+	if err := e.deliverMatchIngestFullWithLiveGroups(ctx, client, *payload, true, createdAtMs, "", true, fromLiveMatch); err != nil {
 		return nil, err
 	}
 	cp := *payload
@@ -1802,6 +1831,7 @@ func (e *Engine) resetLCUSessionState() {
 	e.summonerProfileCache = make(map[string]cachedProfile)
 	e.assetCache = make(map[string]cachedAsset)
 	e.floors = nil
+	e.floorsGameID = ""
 	e.phase = "None"
 	e.lastChampSelectSig = ""
 	e.liveTelemetry = nil
@@ -2464,6 +2494,7 @@ func (e *Engine) onPhaseTransition(ctx context.Context, client *lcu.Client, phas
 		e.gameIDQueriedForMatch = false
 		e.postGameSettled = false
 		e.floors = nil
+		e.floorsGameID = ""
 		e.lastChampSelectSig = ""
 		if phase == "None" {
 			e.lobbySkipLabel = ""
@@ -2567,13 +2598,21 @@ func (e *Engine) captureGameIDFromSessionWithClient(ctx context.Context, client 
 	gid := lcu.AsIDString(gd["gameId"])
 	if gid != "" && gid != "0" {
 		e.bindHandoffGameID(gid)
+		var floorsToSave *lcu.FloorSnapshot
 		e.mu.Lock()
 		e.lastActiveGameID = gid
 		if !e.seenGameIDs[gid] && !e.capturedGameIDs[gid] {
 			e.gameIDQueriedForMatch = true
 			e.postGameSettled = false
 		}
+		if e.floors != nil && (e.floorsGameID == "" || e.floorsGameID == gid) {
+			e.floorsGameID = gid
+			floorsToSave = e.floors
+		}
 		e.mu.Unlock()
+		if floorsToSave != nil {
+			e.recordGameFloors(gid, floorsToSave)
+		}
 	}
 
 	// Fallback floor recovery when assistant starts mid-game (GameStart / InProgress / Reconnect / post-game)
@@ -2620,10 +2659,16 @@ func (e *Engine) captureGameIDFromSessionWithClient(ctx context.Context, client 
 				e.mu.Lock()
 				if e.floors == nil || len(e.floors.Entries) == 0 {
 					e.floors = fb
+					if gid != "" && gid != "0" {
+						e.floorsGameID = gid
+					}
 					installed = true
 				}
 				e.mu.Unlock()
 				if installed {
+					if gid != "" && gid != "0" {
+						e.recordGameFloors(gid, fb)
+					}
 					e.addLog("ok", fmt.Sprintf("已从对局会话恢复楼层顺序（共 %d 楼，用于 212 分组与结算匹配）", len(fb.Entries)))
 					e.applyCurrentFloorsToDamage()
 				}
@@ -2636,10 +2681,22 @@ func (e *Engine) captureActiveGameID(ctx context.Context, client *lcu.Client) {
 	if client == nil {
 		return
 	}
-	e.mu.RLock()
+	var bindGID string
+	var bindFloors *lcu.FloorSnapshot
+	e.mu.Lock()
 	hasFloors := e.floors != nil && len(e.floors.Entries) >= 2
-	alreadyFresh := e.gameIDQueriedForMatch && e.lastActiveGameID != "" && !e.seenGameIDs[e.lastActiveGameID] && !e.capturedGameIDs[e.lastActiveGameID] && hasFloors
-	e.mu.RUnlock()
+	freshGID := e.lastActiveGameID != "" && !e.seenGameIDs[e.lastActiveGameID] && !e.capturedGameIDs[e.lastActiveGameID]
+	if hasFloors && freshGID && e.floorsGameID == "" {
+		e.floorsGameID = e.lastActiveGameID
+		bindGID = e.lastActiveGameID
+		bindFloors = e.floors
+	}
+	floorsBound := !hasFloors || (e.floorsGameID != "" && e.floorsGameID == e.lastActiveGameID)
+	alreadyFresh := e.gameIDQueriedForMatch && freshGID && hasFloors && floorsBound
+	e.mu.Unlock()
+	if bindGID != "" && bindFloors != nil {
+		e.recordGameFloors(bindGID, bindFloors)
+	}
 	if alreadyFresh {
 		return
 	}
@@ -2705,12 +2762,26 @@ func (e *Engine) captureChampSelect(ctx context.Context, client *lcu.Client, ses
 	}
 	sig := sigBuilder.String()
 
+	csGID := lcu.AsIDString(session["gameId"])
+	if csGID == "0" {
+		csGID = ""
+	}
 	e.mu.Lock()
 	prevCount := 0
 	if e.floors != nil {
 		prevCount = len(e.floors.Entries)
 	}
 	e.floors = snap
+	effectiveGID := csGID
+	if effectiveGID == "" && e.sessionModeKnown && e.sessionModeGID != "" && !e.seenGameIDs[e.sessionModeGID] && !e.capturedGameIDs[e.sessionModeGID] {
+		effectiveGID = e.sessionModeGID
+	}
+	if effectiveGID != "" {
+		e.floorsGameID = effectiveGID
+	} else if e.floorsGameID != "" {
+		// New ChampSelect without gameId yet: never keep a previous game's ID attached to fresh floors.
+		e.floorsGameID = ""
+	}
 	srv := e.cfg.ServerURL
 	code := e.cfg.RoomCode
 	pin := e.cfg.Pin
@@ -2722,6 +2793,9 @@ func (e *Engine) captureChampSelect(ctx context.Context, client *lcu.Client, ses
 		e.lastChampSelectPush = time.Now()
 	}
 	e.mu.Unlock()
+	if effectiveGID != "" {
+		e.recordGameFloors(effectiveGID, snap)
+	}
 
 	if prevCount == 0 {
 		e.addLog("ok", fmt.Sprintf("已捕获选人楼层顺序（共 %d 楼，用于分组与楼层精准匹配）", len(snap.Entries)))
@@ -3304,13 +3378,17 @@ func (e *Engine) deliverNormalizedMatchDetail(ctx context.Context, client *lcu.C
 		hCancel()
 	}
 
+	detailGID := lcu.AsIDString(detail["gameId"])
 	e.mu.RLock()
 	puuid := e.localPUUID
 	sid := e.localSummonerID
-	floors := e.floors
 	// Restrict live in-game telemetry strictly to friendly team unless in 10p custom mode.
 	includeAll := e.damage.Mode() == damage.ModeCustom10
 	e.mu.RUnlock()
+	floors := e.floorsForGame(detailGID, true)
+	if detailGID != "" && detailGID != "0" && floors != nil {
+		e.recordGameFloors(detailGID, floors)
+	}
 
 	if rec := lcu.ExtractCoplayFromMatchDetail(detail, puuid, sid); rec != nil {
 		if rec.CreatedAtMs <= 0 {
@@ -3437,10 +3515,13 @@ func (e *Engine) processEogPayload(ctx context.Context, client *lcu.Client, eog 
 	e.mu.RLock()
 	puuid := e.localPUUID
 	sid := e.localSummonerID
-	floors := e.floors
 	// Restrict live in-game telemetry strictly to friendly team unless in 10p custom mode.
 	includeAll := e.damage.Mode() == damage.ModeCustom10
 	e.mu.RUnlock()
+	floors := e.floorsForGame(gid, true)
+	if gid != "" && gid != "0" && floors != nil {
+		e.recordGameFloors(gid, floors)
+	}
 
 	// Extract full coplay record (allies + enemies + remake metadata) directly from EOG teams
 	// with zero extra HTTP requests so live high-ELO enemy negative signals & remake lockstep work.
@@ -3567,14 +3648,18 @@ func (e *Engine) recordCoplayFromIngest(payload cloud.MatchIngestPayload, create
 }
 
 func (e *Engine) deliverMatchIngestFull(ctx context.Context, client *lcu.Client, payload cloud.MatchIngestPayload, allowAlreadySeen bool, createdAtMs int64) {
-	_ = e.deliverMatchIngestFullWithOptions(ctx, client, payload, allowAlreadySeen, createdAtMs, "", true)
+	_ = e.deliverMatchIngestFullWithLiveGroups(ctx, client, payload, allowAlreadySeen, createdAtMs, "", true, false)
 }
 
 func (e *Engine) deliverMatchIngestFullWithMode(ctx context.Context, client *lcu.Client, payload cloud.MatchIngestPayload, allowAlreadySeen bool, createdAtMs int64, modeOverride damage.Mode) {
-	_ = e.deliverMatchIngestFullWithOptions(ctx, client, payload, allowAlreadySeen, createdAtMs, modeOverride, true)
+	_ = e.deliverMatchIngestFullWithLiveGroups(ctx, client, payload, allowAlreadySeen, createdAtMs, modeOverride, true, false)
 }
 
 func (e *Engine) deliverMatchIngestFullWithOptions(ctx context.Context, client *lcu.Client, payload cloud.MatchIngestPayload, allowAlreadySeen bool, createdAtMs int64, modeOverride damage.Mode, pushToCloud bool) error {
+	return e.deliverMatchIngestFullWithLiveGroups(ctx, client, payload, allowAlreadySeen, createdAtMs, modeOverride, pushToCloud, false)
+}
+
+func (e *Engine) deliverMatchIngestFullWithLiveGroups(ctx context.Context, client *lcu.Client, payload cloud.MatchIngestPayload, allowAlreadySeen bool, createdAtMs int64, modeOverride damage.Mode, pushToCloud bool, useLiveGroupsIfMatching bool) error {
 	if len(payload.Players) == 0 && payload.MatchOutcome != "remake" {
 		return fmt.Errorf("战绩中没有玩家数据")
 	}
@@ -3617,6 +3702,7 @@ func (e *Engine) deliverMatchIngestFullWithOptions(ctx context.Context, client *
 	var ingestOpts damage.IngestOptions
 	ingestOpts.PlayedAtMs = createdAtMs
 	ingestOpts.ModeOverride = modeOverride
+	ingestOpts.UseLiveGroupsIfMatching = useLiveGroupsIfMatching
 	isManualImport := allowAlreadySeen
 	if isManualImport {
 		ingestOpts.Historical = true

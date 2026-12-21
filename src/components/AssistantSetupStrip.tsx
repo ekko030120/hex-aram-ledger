@@ -61,10 +61,10 @@ export function AssistantSetupStrip({
               }`}
             >
               {setup.groupsLocked
-                ? '已抽签锁定'
+                ? '已锁定分队'
                 : setup.floorOrdered
                 ? '已按选人楼层自动分组'
-                : '尚未抽签'}
+                : '待选队 / 抽签'}
             </span>
           )}
           {setup.senderName && (

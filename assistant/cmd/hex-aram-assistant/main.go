@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -444,6 +445,21 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 		}
 		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
 	})
+	mux.HandleFunc("/api/damage/lock", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		if rejectIfOfflineReadOnly(w) {
+			return
+		}
+		if err := eng.Damage().LockGroups(); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		eng.RefreshHUD()
+		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
+	})
 	mux.HandleFunc("/api/damage/unlock", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
@@ -453,6 +469,30 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 			return
 		}
 		eng.Damage().UnlockGroups()
+		eng.RefreshHUD()
+		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
+	})
+	mux.HandleFunc("/api/damage/group/assign", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		if rejectIfOfflineReadOnly(w) {
+			return
+		}
+		var body struct {
+			PlayerID string `json:"playerId"`
+			GroupID  string `json:"groupId"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无效的请求体"})
+			return
+		}
+		if err := eng.Damage().AssignPlayerToGroup(body.PlayerID, body.GroupID); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		eng.RefreshHUD()
 		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
 	})
 	mux.HandleFunc("/api/damage/swap", func(w http.ResponseWriter, r *http.Request) {
@@ -466,15 +506,23 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 		var body struct {
 			PlayerA string `json:"playerA"`
 			PlayerB string `json:"playerB"`
+			Lock    bool   `json:"lock"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无效的请求体"})
 			return
 		}
-		if err := eng.Damage().SwapPlayers(body.PlayerA, body.PlayerB); err != nil {
+		var err error
+		if body.Lock {
+			err = eng.Damage().SwapPlayersLocked(body.PlayerA, body.PlayerB)
+		} else {
+			err = eng.Damage().SwapPlayers(body.PlayerA, body.PlayerB)
+		}
+		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 			return
 		}
+		eng.RefreshHUD()
 		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
 	})
 	mux.HandleFunc("/api/damage/roster", func(w http.ResponseWriter, r *http.Request) {
@@ -786,6 +834,102 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 			syncLive = *body.SyncLiveMode
 		}
 		if _, err := eng.Damage().RecomputeRound(body.RoundID, targetMode, syncLive, body.SyncCurrentHooks); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		eng.RefreshHUD()
+		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
+	})
+	mux.HandleFunc("/api/damage/round/assign-group", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		if rejectIfOfflineReadOnly(w) {
+			return
+		}
+		var body struct {
+			RoundID  string `json:"roundId"`
+			PlayerID string `json:"playerId"`
+			GroupID  string `json:"groupId"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无效的请求体"})
+			return
+		}
+		if _, err := eng.Damage().AssignRoundPlayerGroup(body.RoundID, body.PlayerID, body.GroupID); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		eng.RefreshHUD()
+		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
+	})
+	mux.HandleFunc("/api/damage/round/swap", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		if rejectIfOfflineReadOnly(w) {
+			return
+		}
+		var body struct {
+			RoundID string `json:"roundId"`
+			PlayerA string `json:"playerA"`
+			PlayerB string `json:"playerB"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无效的请求体"})
+			return
+		}
+		if _, err := eng.Damage().SwapRoundPlayers(body.RoundID, body.PlayerA, body.PlayerB); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		eng.RefreshHUD()
+		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
+	})
+	mux.HandleFunc("/api/damage/round/reset-floors", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		if rejectIfOfflineReadOnly(w) {
+			return
+		}
+		var body struct {
+			RoundID string `json:"roundId"`
+		}
+		if r.Body != nil {
+			if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无效的请求体"})
+				return
+			}
+		}
+		if _, err := eng.Damage().ResetRoundGroupsToFloors(body.RoundID); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		eng.RefreshHUD()
+		writeJSON(w, http.StatusOK, eng.Damage().Snapshot())
+	})
+	mux.HandleFunc("/api/damage/round/confirm-groups", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
+			return
+		}
+		if rejectIfOfflineReadOnly(w) {
+			return
+		}
+		var body struct {
+			RoundID string `json:"roundId"`
+		}
+		if r.Body != nil {
+			if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无效的请求体"})
+				return
+			}
+		}
+		if _, err := eng.Damage().ConfirmRoundGroups(body.RoundID); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 			return
 		}

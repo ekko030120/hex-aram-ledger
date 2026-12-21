@@ -811,9 +811,20 @@ export function parseLcuJsonText(
       const bannedList: Array<{ summonerName: string; augmentId: number; cnName: string }> = [];
       let firstWin: boolean | null = null;
 
-      const players = obj.participants
+      const sortedParticipants = obj.participants
         .filter((p): p is Record<string, unknown> => Boolean(p && typeof p === 'object'))
-        .map((p, idx) => {
+        .map((p, origIdx) => ({ p, origIdx }))
+        .sort((a, b) => {
+          const idA = Number(a.p.participantId);
+          const idB = Number(b.p.participantId);
+          const validA = Number.isFinite(idA) && idA > 0;
+          const validB = Number.isFinite(idB) && idB > 0;
+          if (validA && validB && idA !== idB) return idA - idB;
+          if (validA !== validB) return validA ? -1 : 1;
+          return a.origIdx - b.origIdx;
+        });
+
+      const players = sortedParticipants.map(({ p }, idx) => {
           const stats = ((p.stats as Record<string, unknown>) ?? p) as Record<string, unknown>;
           const pid = Number(p.participantId ?? idx + 1);
           const summonerName = String(

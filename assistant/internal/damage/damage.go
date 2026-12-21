@@ -247,6 +247,8 @@ type RoundResult struct {
 	Ledger          []LedgerLine                  `json:"ledger,omitempty"`     // who owes whom for this game (recorded, not transferred)
 	LedgerNote      string                        `json:"ledgerNote,omitempty"` // e.g. why the main pot was voided
 	LedgerUnit      string                        `json:"ledgerUnit,omitempty"`
+	FloorsKnown      bool                         `json:"floorsKnown,omitempty"`      // true when all counted players had captured ChampSelect 1F-5F floors
+	GroupsCustomized bool                         `json:"groupsCustomized,omitempty"` // true when host manually picked/adjusted this round's teams
 	// LayoutsBeforeExclude keeps, per excluded player, the groups the game had before that player was
 	// excluded, so restoring them brings back the exact layout (e.g. a hand-swapped 212).
 	LayoutsBeforeExclude map[string][]Group `json:"layoutsBeforeExclude,omitempty"`
@@ -1318,8 +1320,13 @@ func (e *Engine) loadFromDisk() {
 			e.lastRoundAt = e.history[len(e.history)-1].CreatedAt
 		}
 		// Sessions saved by older versions: complete who is who, sync authoritative shared remarks,
-		// then record their payments.
+		// backfill floor provenance, then record their payments.
 		e.backfillSettledIdentityLocked()
+		for i := range e.history {
+			if !e.history[i].FloorsKnown && !e.history[i].IsRemake && roundHasCompleteFloors(e.history[i]) {
+				e.history[i].FloorsKnown = true
+			}
+		}
 		e.syncHistoryRemarksLocked()
 		e.refreshLedgerLocked()
 	}
@@ -1664,6 +1671,23 @@ func (e *Engine) SyncLobbyMembers(snap *lcu.LobbySnapshot) bool {
 	}
 
 	keepFloorsForSameLobby(e.players, nextPlayers)
+
+	// If the LCU lobby itself has not changed (sameLobby) and the host explicitly locked manual
+	// team assignments on Tab 0 (e.g. clicking 蓝/红 in custom10), keep the host's manual TeamIDs
+	// so periodic lobby polling never wipes manual team selection.
+	if sameLobby && e.groupsLocked && samePlayerIDSet(e.players, nextPlayers) {
+		prevTeam := make(map[string]int, len(e.players))
+		for _, p := range e.players {
+			if p.TeamID != 0 {
+				prevTeam[p.ID] = p.TeamID
+			}
+		}
+		for i := range nextPlayers {
+			if tid, ok := prevTeam[nextPlayers[i].ID]; ok {
+				nextPlayers[i].TeamID = tid
+			}
+		}
+	}
 
 	nextMode := e.mode
 	if snap.IsCustom || len(nextPlayers) > 5 {
@@ -2029,6 +2053,11 @@ func (e *Engine) SwapPlayers(idA, idB string) error {
 		return fmt.Errorf("未找到指定的玩家")
 	}
 	e.groups[giA].PlayerIDs[piA], e.groups[giB].PlayerIDs[piB] = e.groups[giB].PlayerIDs[piB], e.groups[giA].PlayerIDs[piA]
+	play := e.playModeLocked()
+	if play == ModeCustom10 {
+		e.syncPlayerTeamIDsFromGroupsLocked()
+	}
+	e.groups = normalizeGroupsForMode(e.groups, play, e.activePlayersLocked(), !e.groupsFollowFloorsLocked())
 	e.persistLocked()
 	return nil
 }
@@ -3322,6 +3351,7 @@ func (e *Engine) ApplyMatchIngestWithOptions(ing cloud.MatchIngestPayload, opts 
 					GameName:        p.GameName,
 					ProfileIconID:   firstPositiveIntLocal(ip.ProfileIconID, p.ProfileIconID),
 					AvatarColor:     p.AvatarColor,
+					Floor:           firstPositiveIntLocal(ip.Floor, p.Floor),
 					ChampionID:      firstPositiveIntLocal(ip.ChampionID, p.ChampionID),
 					ChampionName:    firstNonEmptyLocal(ip.ChampionName, p.ChampionName),
 					RawDamage:       ip.Damage,
@@ -3343,6 +3373,9 @@ func (e *Engine) ApplyMatchIngestWithOptions(ing cloud.MatchIngestPayload, opts 
 	}
 	rr := e.buildSettledRoundLocked(ing.GameID, queueName, ing.GameDurationSec, inputs, bannedByPlayerID, allBanned, excludedNames)
 	e.mode = savedMode
+	if e.groupsLocked && !e.groupsFollowFloorsLocked() && rr.Mode != ModeSolo {
+		rr.GroupsCustomized = true
+	}
 	rr.ExcludedPlayers = excludedPlayers
 	rr.CrewSummary = strings.TrimSpace(opts.CrewSummary)
 	rr.CrewSource = strings.TrimSpace(opts.CrewSource)
@@ -3359,6 +3392,7 @@ func (e *Engine) ApplyMatchIngestWithOptions(ing cloud.MatchIngestPayload, opts 
 		if e.mode == Mode221 && e.groupsLocked {
 			e.groupsLocked = false
 		}
+		e.groups = normalizeGroupsForMode(e.groups, e.playModeLocked(), e.activePlayersLocked(), e.groupsLocked)
 	}
 	wasEmpty := len(e.history) == 0
 	e.history = append(e.history, rr)
@@ -3512,6 +3546,7 @@ func (e *Engine) settleDecoupledIngestLocked(ing cloud.MatchIngestPayload, queue
 			ProfileIconID:   p.ProfileIconID,
 			AvatarColor:     p.AvatarColor,
 			TeamID:          p.TeamID,
+			Floor:           p.Floor,
 			ChampionID:      ip.ChampionID,
 			ChampionName:    ip.ChampionName,
 			RawDamage:       ip.Damage,
@@ -3589,13 +3624,27 @@ func (e *Engine) settleDecoupledIngestLocked(ing cloud.MatchIngestPayload, queue
 	savedPlayers := append([]Player(nil), e.players...)
 	savedGroups := cloneGroupsSlice(e.groups)
 	savedHooks := append([]SideHook(nil), e.hooks...)
+	savedLocked := e.groupsLocked
 
 	e.mode = targetMode
 	e.players = players
 	e.hooks = roundHooks
-	e.buildDefaultGroupsLocked(false)
+	usedLiveManualGroups := false
+	if opts.UseLiveGroupsIfMatching && savedLocked && savedMode == targetMode {
+		playTarget := effectiveMode(targetMode, activeCnt)
+		if projected, ok := projectLiveGroupsToRoundPlayers(savedGroups, savedPlayers, players, playTarget); ok && e.groupsValidForLocked(projected) {
+			e.groups = projected
+			usedLiveManualGroups = true
+		}
+	}
+	if !usedLiveManualGroups {
+		e.buildDefaultGroupsLocked(false)
+	}
 
 	rr := e.buildSettledRoundLocked(ing.GameID, queueName, ing.GameDurationSec, inputs, bannedByPlayerID, allBanned, excludedNames)
+	if usedLiveManualGroups {
+		rr.GroupsCustomized = true
+	}
 	rr.ExcludedPlayers = excludedPlayers
 	rr.CrewSummary = strings.TrimSpace(opts.CrewSummary)
 	rr.CrewSource = strings.TrimSpace(opts.CrewSource)
@@ -3616,6 +3665,7 @@ func (e *Engine) settleDecoupledIngestLocked(ing cloud.MatchIngestPayload, queue
 			if e.mode == Mode221 && e.groupsLocked {
 				e.groupsLocked = false
 			}
+			e.groups = normalizeGroupsForMode(e.groups, e.playModeLocked(), e.activePlayersLocked(), e.groupsLocked)
 		}
 	}
 	wasEmpty := len(e.history) == 0
@@ -3690,6 +3740,7 @@ func buildExcludedSettledPlayerFromIngest(ip cloud.MatchIngestPlayer, idx int) S
 		ProfileIconID:   ip.ProfileIconID,
 		AvatarColor:     avatarPalette[idx%len(avatarPalette)],
 		TeamID:          tid,
+		Floor:           ip.Floor,
 		ChampionID:      ip.ChampionID,
 		ChampionName:    ip.ChampionName,
 		RawDamage:       ip.Damage,
@@ -4035,6 +4086,9 @@ func (e *Engine) SettleManual(in ManualSettleInput) (*RoundResult, error) {
 	}
 
 	rr := e.buildSettledRoundLocked("", queueName, dur, inputs, nil, nil, nil)
+	if e.groupsLocked && !e.groupsFollowFloorsLocked() && rr.Mode != ModeSolo {
+		rr.GroupsCustomized = true
+	}
 	e.completeSingleRoundHooksLocked(rr.HookResults)
 	e.history = append(e.history, rr)
 	e.activeRoundID = rr.ID
@@ -4074,6 +4128,9 @@ func (e *Engine) RecomputeRound(roundID string, mode Mode, syncLiveMode bool, sy
 	}
 
 	orig := e.history[rIdx]
+	origLiveMode := e.mode
+	origLiveGroups := cloneGroupsSlice(e.groups)
+	origLiveLocked := e.groupsLocked
 	if syncLiveMode && e.mode != mode {
 		e.mode = mode
 		e.groupsLocked = false
@@ -4239,13 +4296,29 @@ func (e *Engine) RecomputeRound(roundID string, mode Mode, syncLiveMode bool, sy
 			activeSaved = append(activeSaved, sp)
 		}
 	}
-	useSavedGroups := savedMode == mode && samePlayerIDSet(activeSaved, roundPlayers) && e.groupsValidForLocked(savedGroups)
-	if useSavedGroups {
-		e.groups = cloneGroupsSlice(savedGroups)
-	} else if savedMode == mode && len(savedGroups) > 0 {
-		projected := projectGroupsToPlayers(savedGroups, roundPlayers, effectiveMode(mode, len(roundPlayers)))
-		if len(projected) > 0 && e.groupsValidForLocked(projected) && groupsFitMode(projected, effectiveMode(mode, len(roundPlayers))) {
+	playTarget := effectiveMode(mode, len(roundPlayers))
+	rebuiltCustomized := false
+	hasOwnFloors := completeFloors(roundPlayers)
+	origSameModeLayout := layoutOfRound(orig)
+	if mode == orig.Mode && mode != ModeSolo && len(origSameModeLayout) > 0 && e.groupsValidForLocked(origSameModeLayout) && groupsFitMode(origSameModeLayout, playTarget) {
+		// Staying in the same mode (e.g. reapplying hooks or re-clicking current mode):
+		// always preserve this round's own layout (customized or floor-ordered) instead of
+		// overwriting it with Tab 0's unrelated live lobby groups.
+		e.groups = normalizeGroupsForMode(origSameModeLayout, playTarget, roundPlayers, orig.GroupsCustomized)
+		rebuiltCustomized = orig.GroupsCustomized
+	} else if hasOwnFloors && (playTarget == Mode221 || playTarget == Mode22) {
+		// Switching modes on a round that carries its own captured 1F-5F ChampSelect floors:
+		// seat it faithfully from THIS round's captured floors rather than Tab 0's lobby order.
+		e.buildDefaultGroupsLocked(false)
+		rebuiltCustomized = false
+	} else if origLiveMode == mode && samePlayerIDSet(activeSaved, roundPlayers) && e.groupsValidForLocked(origLiveGroups) && groupsFitMode(origLiveGroups, playTarget) {
+		e.groups = cloneGroupsSlice(origLiveGroups)
+		rebuiltCustomized = origLiveLocked && !groupsFollowFloorsSlice(e.groups, roundPlayers) && mode != ModeSolo
+	} else if origLiveMode == mode && len(origLiveGroups) > 0 {
+		projected := projectGroupsToPlayers(origLiveGroups, roundPlayers, playTarget)
+		if len(projected) > 0 && e.groupsValidForLocked(projected) && groupsFitMode(projected, playTarget) {
 			e.groups = projected
+			rebuiltCustomized = origLiveLocked && !groupsFollowFloorsSlice(e.groups, roundPlayers) && mode != ModeSolo
 		} else {
 			e.buildDefaultGroupsLocked(false)
 		}
@@ -4259,6 +4332,8 @@ func (e *Engine) RecomputeRound(roundID string, mode Mode, syncLiveMode bool, sy
 	rebuilt.CreatedAt = orig.CreatedAt
 	rebuilt.PlayedAtMs = orig.PlayedAtMs
 	rebuilt.SessionDate = orig.SessionDate
+	rebuilt.FloorsKnown = hasOwnFloors
+	rebuilt.GroupsCustomized = rebuiltCustomized
 	rebuilt.ExcludedPlayers = append([]SettledPlayer(nil), orig.ExcludedPlayers...)
 	rebuilt.LayoutsBeforeExclude = cloneLayouts(orig.LayoutsBeforeExclude)
 	rebuilt.CrewSummary = orig.CrewSummary
@@ -4569,6 +4644,8 @@ func (e *Engine) ExcludePlayerFromRound(roundID, playerID string) (*RoundResult,
 	rebuilt.SessionDate = orig.SessionDate
 	rebuilt.CrewSummary = orig.CrewSummary
 	rebuilt.CrewSource = orig.CrewSource
+	rebuilt.FloorsKnown = completeFloors(roundPlayers)
+	rebuilt.GroupsCustomized = orig.GroupsCustomized
 	// Preserve previously excluded players + add the newly excluded player with full stats for lossless restore
 	nextExcludedPlayers := append([]SettledPlayer(nil), orig.ExcludedPlayers...)
 	if foundInOrig != nil {
@@ -5019,6 +5096,7 @@ func (e *Engine) buildSettledRoundLocked(
 		ExcludedNames:  excludedNames,
 		BannedAugments: allBanned,
 		RawInputs:      rawInputsCopy,
+		FloorsKnown:    completeFloors(e.activePlayersLocked()),
 	}
 	e.applyLedgerLocked(&rr)
 	return rr
@@ -5743,6 +5821,16 @@ func (e *Engine) loadDemo5pLocked(mode Mode) {
 	}
 
 	// 212 showcase: 3 earlier realistic rounds + Round 4 dramatic comeback of the lone 3楼 seat (B ×2)!
+	setDemoFloors := func(order []string) {
+		fl := make(map[string]int, len(order))
+		for i, id := range order {
+			fl[id] = i + 1
+		}
+		for i := range e.players {
+			e.players[i].Floor = fl[e.players[i].ID]
+		}
+	}
+	setDemoFloors([]string{"dp1", "dp3", "dp4", "dp2", "dp5"})
 	e.groups = []Group{
 		{ID: "A", Label: "A 组", Subtitle: "1-2楼", Multiplier: 1, PlayerIDs: []string{"dp1", "dp3"}},
 		{ID: "B", Label: "B 组", Subtitle: "3楼 · 单人双倍", Multiplier: 2, Accent: true, PlayerIDs: []string{"dp4"}},
@@ -5758,6 +5846,7 @@ func (e *Engine) loadDemo5pLocked(mode Mode) {
 	r1.CreatedAt = "20:15"
 	e.history = append(e.history, r1)
 
+	setDemoFloors([]string{"dp2", "dp4", "dp3", "dp1", "dp5"})
 	e.groups = []Group{
 		{ID: "A", Label: "A 组", Subtitle: "1-2楼", Multiplier: 1, PlayerIDs: []string{"dp2", "dp4"}},
 		{ID: "B", Label: "B 组", Subtitle: "3楼 · 单人双倍", Multiplier: 2, Accent: true, PlayerIDs: []string{"dp3"}},
@@ -5779,6 +5868,7 @@ func (e *Engine) loadDemo5pLocked(mode Mode) {
 	e.history[len(e.history)-1] = r3
 
 	// Round 4 (Active): A(主播阿乐 1.15x + 老陈 1.00x) vs B(小林 ×2 单人双倍) vs C(阿伟 1.00x + 小胖 1.10x)
+	setDemoFloors([]string{"dp1", "dp2", "dp5", "dp3", "dp4"})
 	e.groups = []Group{
 		{ID: "A", Label: "A 组", Subtitle: "1-2楼", Multiplier: 1, PlayerIDs: []string{"dp1", "dp2"}},
 		{ID: "B", Label: "B 组", Subtitle: "3楼 · 单人双倍", Multiplier: 2, Accent: true, PlayerIDs: []string{"dp5"}},
@@ -5833,6 +5923,7 @@ func (e *Engine) loadDemo22Locked() {
 		"dp5": {PlayerID: "dp5", ChampionID: 115, ChampionName: "吉格斯", RawDamage: 61500, Kills: 16, Deaths: 4, Assists: 20},
 	}, nil, nil, nil)
 	r1.CreatedAt = "20:42"
+	r1.GroupsCustomized = true
 	e.history = append(e.history, r1)
 
 	r2 := e.buildSettledRoundLocked("DEMO_22_2", "海克斯大乱斗", 1090, map[string]ManualSettlePlayer{
@@ -5843,6 +5934,7 @@ func (e *Engine) loadDemo22Locked() {
 		"dp5": {PlayerID: "dp5", ChampionID: 101, ChampionName: "泽拉斯", RawDamage: 59200, Kills: 15, Deaths: 3, Assists: 22},
 	}, nil, nil, nil)
 	r2.CreatedAt = "21:12"
+	r2.GroupsCustomized = true
 	e.history = append(e.history, r2)
 	e.activeRoundID = r2.ID
 }
