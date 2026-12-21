@@ -948,6 +948,19 @@ export function calculateRoundSettlement(
     ? rules.persistentHooksSnapshot
     : persistentHooks;
 
+  // Lazy raw (non-handicap) score cache for hooks that compare raw damage/metric directly
+  let cachedRawScoreMap: Map<string, number> | null = null;
+  const getRawScoreMap = (): Map<string, number> => {
+    if (!rules.metric.applyHandicap) return scoreMap;
+    if (!cachedRawScoreMap) {
+      cachedRawScoreMap = computeMetricScores(stats, playersById, {
+        ...rules.metric,
+        applyHandicap: false,
+      });
+    }
+    return cachedRawScoreMap;
+  };
+
   for (const hook of effectiveHooks) {
     if (!statsPlayerSet.has(hook.playerAId) || !statsPlayerSet.has(hook.playerBId)) {
       continue;
@@ -958,12 +971,18 @@ export function calculateRoundSettlement(
 
     let hookScoreMap = scoreMap;
     let hookDirection = rules.metric.rankDirection;
-    if (hook.metric !== 'inherit' && hook.metric !== rules.metric.metricType) {
+    const needsCustomMetric =
+      hook.metric !== 'inherit' && hook.metric !== rules.metric.metricType;
+    const ignoreHandicap = Boolean(hook.ignoreHandicap);
+    if (needsCustomMetric) {
       hookScoreMap = computeMetricScores(stats, playersById, {
         ...rules.metric,
-        metricType: hook.metric,
+        metricType: hook.metric as Exclude<typeof hook.metric, 'inherit'>,
+        applyHandicap: ignoreHandicap ? false : rules.metric.applyHandicap,
       });
       hookDirection = hook.metric === 'deaths_most' ? 'lower_wins' : 'higher_wins';
+    } else if (ignoreHandicap && rules.metric.applyHandicap) {
+      hookScoreMap = getRawScoreMap();
     }
 
     const scoreA = hookScoreMap.get(hook.playerAId) ?? 0;
@@ -1006,7 +1025,13 @@ export function calculateRoundSettlement(
 
     const hasScoreRatio = scoreRatioA !== 1 || scoreRatioB !== 1;
     const hasPayoutRatio = payoutRatioA !== 1 || payoutRatioB !== 1;
+    const effectiveMetric = needsCustomMetric ? hook.metric : rules.metric.metricType;
+    const rawBasisLabel =
+      effectiveMetric === 'damage' ? '原始伤害直比(不含个人系数)' : '原始指标直比(不含个人系数)';
     const noteParts: string[] = [];
+    if (ignoreHandicap && rules.metric.applyHandicap) {
+      noteParts.push(rawBasisLabel);
+    }
     if (hasScoreRatio) {
       const needRatio =
         scoreRatioB > scoreRatioA
@@ -1064,15 +1089,27 @@ export function calculateRoundSettlement(
   for (const adhoc of input.adhocHooks) {
     const baseStake = Math.max(0, Math.round(adhoc.stakePerOpponentCents));
     if (baseStake <= 0 || !adhoc.challengerId) continue;
-    const challengerScore = scoreMap.get(adhoc.challengerId) ?? 0;
+    const adhocIgnoreHandicap = Boolean(adhoc.ignoreHandicap);
+    const adhocScoreMap =
+      adhocIgnoreHandicap && rules.metric.applyHandicap
+        ? getRawScoreMap()
+        : scoreMap;
+    const challengerScore = adhocScoreMap.get(adhoc.challengerId) ?? 0;
     const srA = normalizeHookRatio(adhoc.scoreRatioA);
     const srB = normalizeHookRatio(adhoc.scoreRatioB);
     const prA = normalizeHookRatio(adhoc.payoutRatioA);
     const prB = normalizeHookRatio(adhoc.payoutRatioB);
-    const ratioNote =
-      srA !== 1 || srB !== 1 || prA !== 1 || prB !== 1
-        ? ` ${srA !== 1 || srB !== 1 ? `伤害${formatHookRatioLabel(srA, srB)}` : ''}${prA !== 1 || prB !== 1 ? ` 系数${formatHookRatioLabel(prA, prB)}` : ''}`.trim()
-        : '';
+    const ratioNoteParts: string[] = [];
+    if (adhocIgnoreHandicap && rules.metric.applyHandicap) {
+      ratioNoteParts.push(rules.metric.metricType === 'damage' ? '原始伤害' : '原始指标');
+    }
+    if (srA !== 1 || srB !== 1) {
+      ratioNoteParts.push(`伤害${formatHookRatioLabel(srA, srB)}`);
+    }
+    if (prA !== 1 || prB !== 1) {
+      ratioNoteParts.push(`系数${formatHookRatioLabel(prA, prB)}`);
+    }
+    const ratioNote = ratioNoteParts.join(' ');
 
     for (const oppId of adhoc.opponentIds) {
       if (!oppId || oppId === adhoc.challengerId) continue;
@@ -1082,7 +1119,7 @@ export function calculateRoundSettlement(
       } else if (adhoc.resolution === 'manual_challenger_lose') {
         outcome = 'challenger_lose';
       } else if (adhoc.resolution === 'metric') {
-        const oppScore = scoreMap.get(oppId) ?? 0;
+        const oppScore = adhocScoreMap.get(oppId) ?? 0;
         const cmp = compareMetricScore(
           challengerScore * Math.round(srA * 100),
           oppScore * Math.round(srB * 100),

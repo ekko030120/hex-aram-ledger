@@ -1500,6 +1500,7 @@ export function createSyncServer(options = {}) {
 
   function persistRoom(record) {
     if (!dataDir) return;
+    if (rooms.get(record.roomCode) !== record) return;
     const target = path.join(dataDir, `${record.roomCode}.json`);
     const tmp = `${target}.${process.pid}.${Date.now()}.${crypto.randomBytes(2).toString('hex')}.tmp`;
     try {
@@ -2089,7 +2090,14 @@ export function createSyncServer(options = {}) {
             pendingIngests: [],
           };
           rooms.set(roomCode, record);
-          persistRoom(record);
+          try {
+            persistRoom(record);
+          } catch (persistErr) {
+            if (rooms.get(roomCode) === record) {
+              rooms.delete(roomCode);
+            }
+            throw persistErr;
+          }
           metrics.roomsCreated += 1;
           recordAssistantClientActivity(roomCode, req, body, record.hostNickname);
 
@@ -2146,6 +2154,10 @@ export function createSyncServer(options = {}) {
         if (method === 'POST' && subPath === 'verify-pin') {
           try {
             const body = await readJsonBody(req, maxBodyBytes);
+            if (rooms.get(roomCode) !== record) {
+              sendJson(res, 404, { ok: false, error: '房间已被解散或不存在。' });
+              return;
+            }
             const pin =
               typeof req.headers['x-room-pin'] === 'string'
                 ? req.headers['x-room-pin']
@@ -2176,6 +2188,10 @@ export function createSyncServer(options = {}) {
           }
           try {
             const body = await readJsonBody(req, maxBodyBytes);
+            if (rooms.get(roomCode) !== record) {
+              sendJson(res, 404, { error: '房间已被解散或不存在。' });
+              return;
+            }
             const pin =
               typeof req.headers['x-room-pin'] === 'string'
                 ? req.headers['x-room-pin']
@@ -2216,6 +2232,11 @@ export function createSyncServer(options = {}) {
                 : '';
 
             const players = record.room.players;
+            const prevPlayersSnapshot = players.map((p) => ({ ...p }));
+            const prevVersion = record.version;
+            const prevUpdatedAt = record.updatedAt;
+            const prevLastActiveAt = record.lastActiveAt;
+            const prevRoomUpdatedAt = record.room.updatedAt;
             let resultPlayer = null;
             let alreadySeated = false;
             let mutated = false;
@@ -2309,7 +2330,16 @@ export function createSyncServer(options = {}) {
               record.version += 1;
               record.updatedAt = now;
               record.room.updatedAt = now;
-              persistRoom(record);
+              try {
+                persistRoom(record);
+              } catch (persistErr) {
+                record.room.players = prevPlayersSnapshot;
+                record.version = prevVersion;
+                record.updatedAt = prevUpdatedAt;
+                record.lastActiveAt = prevLastActiveAt;
+                record.room.updatedAt = prevRoomUpdatedAt;
+                throw persistErr;
+              }
 
               const updatedByClientId =
                 typeof body.clientId === 'string'
@@ -2355,6 +2385,10 @@ export function createSyncServer(options = {}) {
           }
           try {
             const body = await readJsonBody(req, maxBodyBytes);
+            if (rooms.get(roomCode) !== record) {
+              sendJson(res, 404, { error: '房间已被解散或不存在。' });
+              return;
+            }
             const hostToken =
               typeof req.headers['x-host-token'] === 'string'
                 ? req.headers['x-host-token']
@@ -2375,6 +2409,14 @@ export function createSyncServer(options = {}) {
             }
 
             const now = new Date().toISOString();
+            const prevVisibility = record.visibility;
+            const prevStatus = record.status;
+            const prevSettledAt = record.settledAt;
+            const prevMaxSeats = record.maxSeats;
+            const prevHostNickname = record.hostNickname;
+            const prevVersion = record.version;
+            const prevUpdatedAt = record.updatedAt;
+            const prevLastActiveAt = record.lastActiveAt;
             if (body.visibility === 'public' || body.visibility === 'private') {
               record.visibility = body.visibility;
             }
@@ -2392,7 +2434,19 @@ export function createSyncServer(options = {}) {
             record.version += 1;
             record.updatedAt = now;
             record.lastActiveAt = now;
-            persistRoom(record);
+            try {
+              persistRoom(record);
+            } catch (persistErr) {
+              record.visibility = prevVisibility;
+              record.status = prevStatus;
+              record.settledAt = prevSettledAt;
+              record.maxSeats = prevMaxSeats;
+              record.hostNickname = prevHostNickname;
+              record.version = prevVersion;
+              record.updatedAt = prevUpdatedAt;
+              record.lastActiveAt = prevLastActiveAt;
+              throw persistErr;
+            }
 
             broadcast(roomCode, 'meta_updated', {
               roomCode,
@@ -2423,6 +2477,10 @@ export function createSyncServer(options = {}) {
           }
           try {
             const body = await readJsonBody(req, maxBodyBytes);
+            if (rooms.get(roomCode) !== record) {
+              sendJson(res, 404, { error: '房间已被解散或不存在。' });
+              return;
+            }
             const hostToken =
               typeof req.headers['x-host-token'] === 'string'
                 ? req.headers['x-host-token']
@@ -2486,6 +2544,10 @@ export function createSyncServer(options = {}) {
           }
           try {
             const body = await readJsonBody(req, maxBodyBytes);
+            if (rooms.get(roomCode) !== record) {
+              sendJson(res, 404, { error: '房间已被解散或不存在。' });
+              return;
+            }
             const pin =
               typeof req.headers['x-room-pin'] === 'string'
                 ? req.headers['x-room-pin']
@@ -2545,11 +2607,23 @@ export function createSyncServer(options = {}) {
             }
 
             const now = new Date().toISOString();
+            const prevRoom = record.room;
+            const prevVersion = record.version;
+            const prevUpdatedAt = record.updatedAt;
+            const prevLastActiveAt = record.lastActiveAt;
             record.room = body.room;
             record.version += 1;
             record.updatedAt = now;
             record.lastActiveAt = now;
-            persistRoom(record);
+            try {
+              persistRoom(record);
+            } catch (persistErr) {
+              record.room = prevRoom;
+              record.version = prevVersion;
+              record.updatedAt = prevUpdatedAt;
+              record.lastActiveAt = prevLastActiveAt;
+              throw persistErr;
+            }
 
             const updatedByClientId =
               typeof body.clientId === 'string'
@@ -2651,13 +2725,16 @@ export function createSyncServer(options = {}) {
             if (cleaned) return;
             cleaned = true;
             roomClients.delete(entry);
-            if (roomClients.size === 0) {
+            const isCurrentSet = sseByRoom.get(roomCode) === roomClients;
+            if (roomClients.size === 0 && isCurrentSet) {
               sseByRoom.delete(roomCode);
             }
-            broadcast(roomCode, 'presence', {
-              roomCode,
-              participants: getParticipants(roomCode),
-            });
+            if (isCurrentSet && rooms.get(roomCode) === record) {
+              broadcast(roomCode, 'presence', {
+                roomCode,
+                participants: getParticipants(roomCode),
+              });
+            }
           };
           res.on('close', cleanupClient);
           req.on('close', cleanupClient);
@@ -2675,6 +2752,10 @@ export function createSyncServer(options = {}) {
           }
           try {
             const body = await readJsonBody(req, maxBodyBytes);
+            if (rooms.get(roomCode) !== record) {
+              sendJson(res, 404, { error: '房间已被解散或不存在。' });
+              return;
+            }
             const pin =
               typeof req.headers['x-room-pin'] === 'string'
                 ? req.headers['x-room-pin']
@@ -2742,6 +2823,10 @@ export function createSyncServer(options = {}) {
           }
           try {
             const body = await readJsonBody(req, maxBodyBytes);
+            if (rooms.get(roomCode) !== record) {
+              sendJson(res, 404, { error: '房间已被解散或不存在。' });
+              return;
+            }
             const pin =
               typeof req.headers['x-room-pin'] === 'string'
                 ? req.headers['x-room-pin']
@@ -2824,6 +2909,10 @@ export function createSyncServer(options = {}) {
           }
           try {
             const body = await readJsonBody(req, maxBodyBytes);
+            if (rooms.get(roomCode) !== record) {
+              sendJson(res, 404, { error: '房间已被解散或不存在。' });
+              return;
+            }
             const pin =
               typeof req.headers['x-room-pin'] === 'string'
                 ? req.headers['x-room-pin']
@@ -2868,10 +2957,18 @@ export function createSyncServer(options = {}) {
                   sendJson(res, 200, { ingest: existing, duplicate: true });
                   return;
                 }
+                const prevIngest = record.pendingIngests[existingIdx];
+                const prevLastActiveAt = record.lastActiveAt;
                 record.pendingIngests[existingIdx] = validated.ingest;
-                metrics.ingestsReceived += 1;
                 record.lastActiveAt = new Date().toISOString();
-                persistRoom(record);
+                try {
+                  persistRoom(record);
+                } catch (persistErr) {
+                  record.pendingIngests[existingIdx] = prevIngest;
+                  record.lastActiveAt = prevLastActiveAt;
+                  throw persistErr;
+                }
+                metrics.ingestsReceived += 1;
                 if (liveTelemetryByRoom.has(roomCode)) {
                   liveTelemetryByRoom.delete(roomCode);
                   broadcast(roomCode, 'live_telemetry', {
@@ -2892,13 +2989,21 @@ export function createSyncServer(options = {}) {
               }
             }
 
+            const prevIngests = [...record.pendingIngests];
+            const prevLastActiveAt = record.lastActiveAt;
             record.pendingIngests.push(validated.ingest);
-            metrics.ingestsReceived += 1;
             if (record.pendingIngests.length > 20) {
               record.pendingIngests = record.pendingIngests.slice(-20);
             }
             record.lastActiveAt = new Date().toISOString();
-            persistRoom(record);
+            try {
+              persistRoom(record);
+            } catch (persistErr) {
+              record.pendingIngests = prevIngests;
+              record.lastActiveAt = prevLastActiveAt;
+              throw persistErr;
+            }
+            metrics.ingestsReceived += 1;
 
             if (liveTelemetryByRoom.has(roomCode)) {
               liveTelemetryByRoom.delete(roomCode);
@@ -2932,6 +3037,10 @@ export function createSyncServer(options = {}) {
           }
           try {
             const body = await readJsonBody(req, maxBodyBytes);
+            if (rooms.get(roomCode) !== record) {
+              sendJson(res, 404, { error: '房间已被解散或不存在。' });
+              return;
+            }
             const pin =
               typeof req.headers['x-room-pin'] === 'string'
                 ? req.headers['x-room-pin']
@@ -2964,13 +3073,24 @@ export function createSyncServer(options = {}) {
               sendJson(res, 404, { error: '未找到该条推送战绩记录。' });
               return;
             }
+            const prevConsumed = item.consumed;
+            const prevLastActiveAt = record.lastActiveAt;
             item.consumed = true;
             record.lastActiveAt = new Date().toISOString();
-            persistRoom(record);
+            try {
+              persistRoom(record);
+            } catch (persistErr) {
+              item.consumed = prevConsumed;
+              record.lastActiveAt = prevLastActiveAt;
+              throw persistErr;
+            }
             broadcast(roomCode, 'ingest_consumed', { roomCode, ingestId });
             sendJson(res, 200, { ok: true, ingestId });
-          } catch {
-            sendJson(res, 400, { error: '请求失败。' });
+          } catch (err) {
+            const code = err?.statusCode || 500;
+            sendJson(res, code, {
+              error: code === 400 ? '无效的请求体。' : '更新待导入战绩状态失败。',
+            });
           }
           return;
         }

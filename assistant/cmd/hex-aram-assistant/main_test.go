@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -1226,3 +1227,210 @@ func TestV258_BUG1_RelaunchArgsAndRuntimeMetaAndUIHardening(t *testing.T) {
 		t.Fatal("NEW-7: hud.html must prioritize live lobby setup over stale previous round when back in lobby")
 	}
 }
+
+func TestV259_UnreadPostBodyCloseDoesNotResetConnection(t *testing.T) {
+	eng := engine.New(engine.Options{ConfigDir: t.TempDir(), DisableAutoUpdate: true})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// Spin up a real TCP loopback HTTP server so Winsock / net.Conn behavior is exercised for real
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	srv := &http.Server{Handler: buildHandler(ctx, eng, port, cancel)}
+	go func() { _ = srv.Serve(ln) }()
+	defer func() { _ = srv.Close() }()
+
+	// Use DisableKeepAlives: true (forces Connection: close) and send a non-empty JSON body to
+	// endpoints that ignore r.Body (/api/demo and /api/quit). Without body draining in
+	// withLocalSecurityGuard, Windows Winsock sends TCP RST (WinError 10054) and drops the 200 OK.
+	client := &http.Client{
+		Transport: &http.Transport{
+			DisableKeepAlives: true,
+			Proxy:             nil,
+		},
+		Timeout: 3 * time.Second,
+	}
+
+	// 1. /api/crew/dismiss-solo-notice ignores r.Body and returns 200 OK
+	reqDismiss, err := http.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/api/crew/dismiss-solo-notice", port), strings.NewReader(`{"ignored":"payload"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqDismiss.Header.Set("Content-Type", "application/json")
+	respDismiss, err := client.Do(reqDismiss)
+	if err != nil {
+		t.Fatalf("POST /api/crew/dismiss-solo-notice with Connection: close failed (possible TCP RST): %v", err)
+	}
+	var dismissBody map[string]any
+	decodeErr := json.NewDecoder(respDismiss.Body).Decode(&dismissBody)
+	_ = respDismiss.Body.Close()
+	if respDismiss.StatusCode != http.StatusOK || decodeErr != nil {
+		t.Fatalf("expected 200 JSON from /api/crew/dismiss-solo-notice, got status=%d err=%v body=%v", respDismiss.StatusCode, decodeErr, dismissBody)
+	}
+
+	// 2. /api/demo ignores r.Body and returns 400 JSON cleanly when unbound (still zero TCP RST!)
+	reqDemo, err := http.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/api/demo", port), strings.NewReader(`{"ignored":"payload"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqDemo.Header.Set("Content-Type", "application/json")
+	respDemo, err := client.Do(reqDemo)
+	if err != nil {
+		t.Fatalf("POST /api/demo with Connection: close failed (possible TCP RST): %v", err)
+	}
+	var demoBody map[string]any
+	demoDecodeErr := json.NewDecoder(respDemo.Body).Decode(&demoBody)
+	_ = respDemo.Body.Close()
+	if respDemo.StatusCode != http.StatusBadRequest || demoDecodeErr != nil || demoBody["error"] == "" {
+		t.Fatalf("expected 400 error JSON from unbound /api/demo, got status=%d err=%v body=%v", respDemo.StatusCode, demoDecodeErr, demoBody)
+	}
+
+	reqQuit, err := http.NewRequest(http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/api/quit", port), strings.NewReader(`{"source":"test"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqQuit.Header.Set("Content-Type", "application/json")
+	respQuit, err := client.Do(reqQuit)
+	if err != nil {
+		t.Fatalf("POST /api/quit with Connection: close failed (possible TCP RST): %v", err)
+	}
+	var quitBody map[string]any
+	quitDecodeErr := json.NewDecoder(respQuit.Body).Decode(&quitBody)
+	_ = respQuit.Body.Close()
+	if respQuit.StatusCode != http.StatusOK || quitDecodeErr != nil || quitBody["ok"] != true {
+		t.Fatalf("expected 200 ok JSON from /api/quit, got status=%d err=%v body=%v", respQuit.StatusCode, quitDecodeErr, quitBody)
+	}
+}
+
+func TestV259_FailedManualSettleDoesNotMutateLiveModeAndAppProfileDirIsolated(t *testing.T) {
+	customDir := t.TempDir()
+	eng := engine.New(engine.Options{ConfigDir: customDir, DisableAutoUpdate: true})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	if err := eng.Damage().SetMode(damage.Mode221); err != nil {
+		t.Fatal(err)
+	}
+	h := buildHandler(ctx, eng, 24680, cancel)
+
+	doPost := func(path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:24680"+path, strings.NewReader(body))
+		req.Host = "127.0.0.1:24680"
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 1. Failing /api/damage/settle (zero damage) MUST NOT mutate live mode from 2+2+1 to solo
+	recFail := doPost("/api/damage/settle", `{"mode":"solo","players":[]}`)
+	if recFail.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for empty manual settle, got %d %s", recFail.Code, recFail.Body.String())
+	}
+	if gotMode := eng.Damage().Mode(); gotMode != damage.Mode221 {
+		t.Fatalf("failed /api/damage/settle mutated live mode! want %q, got %q", damage.Mode221, gotMode)
+	}
+
+	// 2. Invalid mode in /api/damage/settle MUST fail cleanly without mutating live mode
+	recBadMode := doPost("/api/damage/settle", `{"mode":"invalid_mode","players":[{"playerId":"slot_1","rawDamage":30000}]}`)
+	if recBadMode.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid mode, got %d", recBadMode.Code)
+	}
+	if gotMode := eng.Damage().Mode(); gotMode != damage.Mode221 {
+		t.Fatalf("invalid mode mutated live mode! want %q, got %q", damage.Mode221, gotMode)
+	}
+
+	// 2b. Bogus prospective custom10 slot IDs/names (e.g. slot_999 / 99号玩家) MUST NOT bypass validation,
+	// mutate mode/players, or settle a 0-damage round!
+	for _, bogusBody := range []string{
+		`{"mode":"custom10","players":[{"playerId":"slot_999","rawDamage":50000}]}`,
+		`{"mode":"custom10","players":[{"name":"99号玩家","rawDamage":50000}]}`,
+	} {
+		recBogus := doPost("/api/damage/settle", bogusBody)
+		if recBogus.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for bogus custom10 settle %s, got %d %s", bogusBody, recBogus.Code, recBogus.Body.String())
+		}
+		curSnap := eng.Damage().Snapshot()
+		if curSnap.Mode != damage.Mode221 || len(curSnap.Players) != 5 || len(curSnap.History) != 0 {
+			t.Fatalf("bogus custom10 settle mutated state! mode=%q players=%d history=%d", curSnap.Mode, len(curSnap.Players), len(curSnap.History))
+		}
+	}
+
+	// 2c. Valid prospective slot_7 atomic expansion to custom10 succeeds on a fresh engine
+	eng10 := engine.New(engine.Options{ConfigDir: t.TempDir(), DisableAutoUpdate: true})
+	defer eng10.Close()
+	h10 := buildHandler(ctx, eng10, 24680, cancel)
+	req10 := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:24680/api/damage/settle", strings.NewReader(`{"mode":"custom10","players":[{"playerId":"slot_7","rawDamage":50000}]}`))
+	req10.Host = "127.0.0.1:24680"
+	req10.Header.Set("Content-Type", "application/json")
+	rec10 := httptest.NewRecorder()
+	h10.ServeHTTP(rec10, req10)
+	if rec10.Code != http.StatusOK {
+		t.Fatalf("expected 200 for valid prospective slot_7 custom10 settle, got %d %s", rec10.Code, rec10.Body.String())
+	}
+	var snap10 damage.StateSnapshot
+	if err := json.Unmarshal(rec10.Body.Bytes(), &snap10); err != nil {
+		t.Fatal(err)
+	}
+	if snap10.Mode != damage.ModeCustom10 || len(snap10.Players) != 10 || snap10.ActiveRound == nil {
+		t.Fatalf("expected atomic custom10 expansion + round settled, got mode=%q players=%d round=%v", snap10.Mode, len(snap10.Players), snap10.ActiveRound)
+	}
+	foundSlot7 := false
+	for _, grp := range snap10.ActiveRound.Groups {
+		for _, sp := range grp.Players {
+			if sp.PlayerID == "slot_7" && sp.RawDamage == 50000 {
+				foundSlot7 = true
+			}
+		}
+	}
+	if !foundSlot7 || snap10.ActiveRound.TotalRawDamage != 50000 {
+		t.Fatalf("expected slot_7 to carry 50000 rawDamage in settled custom10 round, total=%d", snap10.ActiveRound.TotalRawDamage)
+	}
+
+	// 2d. Security guard rejects bad Origin/Host BEFORE reading request body
+	badBody := &panicOnReadBody{}
+	reqBadOrigin := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:24680/api/demo", badBody)
+	reqBadOrigin.Host = "127.0.0.1:24680"
+	reqBadOrigin.Header.Set("Origin", "https://evil.example")
+	recBadOrigin := httptest.NewRecorder()
+	h.ServeHTTP(recBadOrigin, reqBadOrigin)
+	if recBadOrigin.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for cross-origin POST, got %d", recBadOrigin.Code)
+	}
+	if badBody.readCalled {
+		t.Fatal("withLocalSecurityGuard must NOT drain body on rejected cross-origin 403 request")
+	}
+
+	// 3. Valid /api/damage/settle with mode="solo" switches atomically and settles round 1 in solo mode
+	recOK := doPost("/api/damage/settle", `{"mode":"solo","players":[{"playerId":"slot_1","rawDamage":42000},{"playerId":"slot_2","rawDamage":31000}]}`)
+	if recOK.Code != http.StatusOK {
+		t.Fatalf("expected 200 for valid manual settle, got %d %s", recOK.Code, recOK.Body.String())
+	}
+	var snap damage.StateSnapshot
+	if err := json.Unmarshal(recOK.Body.Bytes(), &snap); err != nil {
+		t.Fatal(err)
+	}
+	if snap.Mode != damage.ModeSolo || snap.ActiveRound == nil || snap.ActiveRound.Mode != damage.ModeSolo {
+		t.Fatalf("expected solo mode settled atomically, got mode=%q round=%+v", snap.Mode, snap.ActiveRound)
+	}
+
+	// 4. appProfileDir MUST respect custom --data-dir instead of hardcoding DefaultDataDir
+	if got := appProfileDir(customDir); got != filepath.Join(customDir, "app-profile") {
+		t.Fatalf("expected appProfileDir inside customDir, got %q", got)
+	}
+	eng.Close()
+}
+
+type panicOnReadBody struct {
+	readCalled bool
+}
+
+func (p *panicOnReadBody) Read(_ []byte) (int, error) {
+	p.readCalled = true
+	return 0, io.EOF
+}
+
+func (p *panicOnReadBody) Close() error { return nil }

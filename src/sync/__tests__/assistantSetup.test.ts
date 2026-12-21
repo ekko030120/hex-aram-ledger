@@ -18,10 +18,12 @@ import {
   isPlaceholderSeatName,
   isPristineDraftStats,
   matchAssistantHooksToRoomPlayers,
+  reconcileAssistantHooksWithWebState,
 } from '../assistantSetup';
 import {
   computeClientExpiryDelayMs,
   isSyncOperationCurrent,
+  restorePendingIngestAtIndex,
 } from '../useLiveRoomSync';
 import { AssistantSetupPayload, MatchIngestPayload } from '../types';
 
@@ -189,7 +191,7 @@ describe('desktop assistant ↔ web mode / group correspondence', () => {
       ...setup22,
       hooks: [
         { playerA: '炫神', playerB: '小胖', ratioA: 100, ratioB: 150, ratioLabel: '1 : 1.5', usePersonalFactor: false, singleRound: false, active: true },
-        { playerA: '龙神', playerB: '阿伟', ratioA: 100, ratioB: 100, ratioLabel: '1 : 1', usePersonalFactor: false, singleRound: true, active: true },
+        { playerA: '龙神', playerB: '阿伟', ratioA: 100, ratioB: 100, ratioLabel: '1 : 1', usePersonalFactor: true, singleRound: true, active: true },
         { playerA: '老陈', playerB: '阿伟', ratioA: 100, ratioB: 100, ratioLabel: '1 : 1', usePersonalFactor: false, singleRound: true, active: false },
       ],
     };
@@ -203,8 +205,8 @@ describe('desktop assistant ↔ web mode / group correspondence', () => {
     });
     const matchedHooks = matchAssistantHooksToRoomPlayers(setupWithHooks, renamedPlayers, {});
     expect(matchedHooks).toHaveLength(2);
-    expect(matchedHooks[0]).toMatchObject({ scoreRatioA: 1, scoreRatioB: 1.5, singleRound: false });
-    expect(matchedHooks[1]).toMatchObject({ scoreRatioA: 1, scoreRatioB: 1, singleRound: true });
+    expect(matchedHooks[0]).toMatchObject({ scoreRatioA: 1, scoreRatioB: 1.5, singleRound: false, usePersonalFactor: false });
+    expect(matchedHooks[1]).toMatchObject({ scoreRatioA: 1, scoreRatioB: 1, singleRound: true, usePersonalFactor: true });
   });
 
   it('tracks floorOrdered and per-player ChampSelect floors in assistantSetupSignature', () => {
@@ -419,5 +421,198 @@ describe('desktop assistant ↔ web mode / group correspondence', () => {
     expect(computeClientExpiryDelayMs(twentyMinAgo, 30 * 60_000 + 10_000, 10_000, now)).toBe(10 * 60_000 + 10_000);
     const expiredTs = new Date(now - 40 * 60_000).toISOString();
     expect(computeClientExpiryDelayMs(expiredTs, 30 * 60_000 + 10_000, 10_000, now)).toBe(10_000);
+  });
+
+  it('v2.5.9 Review Fix: reconcileAssistantHooksWithWebState handles swapped A/B without duplicates and never clobbers manual Web hooks', () => {
+    let idSeq = 0;
+    const genId = (prefix: string) => `${prefix}_${++idSeq}`;
+
+    // 1. Initial sync creates one assistant-synced single-round adhoc hook and one persistent hook
+    const plan1 = reconcileAssistantHooksWithWebState(
+      [
+        {
+          playerAId: 'p1',
+          playerBId: 'p2',
+          scoreRatioA: 1,
+          scoreRatioB: 1.5,
+          ratioLabel: '1 : 1.5',
+          singleRound: true,
+          usePersonalFactor: false,
+        },
+        {
+          playerAId: 'p3',
+          playerBId: 'p4',
+          scoreRatioA: 1,
+          scoreRatioB: 1.5,
+          ratioLabel: '1 : 1.5',
+          singleRound: false,
+          usePersonalFactor: false,
+        },
+      ],
+      [],
+      [
+        // User-created manual adhoc hook between p1 and p5 MUST never be touched
+        {
+          id: 'manual_adhoc_1',
+          label: '谁先拿五杀',
+          challengerId: 'p1',
+          opponentIds: ['p5'],
+          stakePerOpponentCents: 2000,
+          resolution: 'manual_challenger_win',
+        },
+      ],
+      { baseStakeCents: 1000, generateId: genId, nowIso: '2026-12-21T00:00:00.000Z' }
+    );
+    expect(plan1.nextAdhocHooks).toHaveLength(2);
+    expect(plan1.nextAdhocHooks[1]).toMatchObject({
+      challengerId: 'p1',
+      opponentIds: ['p2'],
+      scoreRatioA: 1,
+      scoreRatioB: 1.5,
+      ignoreHandicap: true,
+      source: 'assistant',
+    });
+    expect(plan1.persistentToAdd).toHaveLength(1);
+    expect(plan1.persistentToAdd[0]).toMatchObject({
+      playerAId: 'p3',
+      playerBId: 'p4',
+      scoreRatioA: 1,
+      scoreRatioB: 1.5,
+      ignoreHandicap: true,
+      note: '同步自桌面助手',
+    });
+
+    // 2. Desktop SWAPS playerA/playerB on BOTH hooks AND flips ratio + usePersonalFactor ->
+    // MUST update in place with ZERO duplicates, and MUST NOT overwrite user's manual adhoc hook or user's custom persistent hook!
+    const existingPersist = [
+      ...plan1.persistentToAdd,
+      {
+        id: 'manual_persist_1',
+        playerAId: 'p1',
+        playerBId: 'p5',
+        stakeCents: 3000,
+        metric: 'inherit' as const,
+        active: true,
+        createdAt: '2026-12-21T00:00:00.000Z',
+        note: '用户手建把挂',
+        scoreRatioA: 2,
+        scoreRatioB: 1,
+        ignoreHandicap: false,
+      },
+    ];
+    const plan2 = reconcileAssistantHooksWithWebState(
+      [
+        // Swapped single-round hook p2 vs p1
+        {
+          playerAId: 'p2',
+          playerBId: 'p1',
+          scoreRatioA: 1.5,
+          scoreRatioB: 1,
+          ratioLabel: '1.5 : 1',
+          singleRound: true,
+          usePersonalFactor: true,
+        },
+        // Desktop single-round hook overlapping user's manual adhoc p1 vs p5 -> MUST NOT clobber!
+        {
+          playerAId: 'p5',
+          playerBId: 'p1',
+          scoreRatioA: 1,
+          scoreRatioB: 2,
+          ratioLabel: '1 : 2',
+          singleRound: true,
+          usePersonalFactor: false,
+        },
+        // Swapped persistent hook p4 vs p3 with updated ratio & factor
+        {
+          playerAId: 'p4',
+          playerBId: 'p3',
+          scoreRatioA: 2,
+          scoreRatioB: 1,
+          ratioLabel: '2 : 1',
+          singleRound: false,
+          usePersonalFactor: true,
+        },
+        // Desktop persistent hook overlapping user's custom persistent hook p1 vs p5 -> MUST NOT clobber!
+        {
+          playerAId: 'p5',
+          playerBId: 'p1',
+          scoreRatioA: 1,
+          scoreRatioB: 3,
+          ratioLabel: '1 : 3',
+          singleRound: false,
+          usePersonalFactor: false,
+        },
+      ],
+      existingPersist,
+      plan1.nextAdhocHooks,
+      { baseStakeCents: 1000, generateId: genId, nowIso: '2026-12-21T00:01:00.000Z' }
+    );
+
+    // Still exactly 2 adhoc hooks (no duplicate on swapped p2 vs p1, no duplicate on manual p1 vs p5!)
+    expect(plan2.nextAdhocHooks).toHaveLength(2);
+    // Manual adhoc hook untouched
+    expect(plan2.nextAdhocHooks[0]).toMatchObject({
+      id: 'manual_adhoc_1',
+      label: '谁先拿五杀',
+      resolution: 'manual_challenger_win',
+    });
+    // Assistant single-round hook updated in place with swapped order & ignoreHandicap=false
+    expect(plan2.nextAdhocHooks[1]).toMatchObject({
+      challengerId: 'p2',
+      opponentIds: ['p1'],
+      label: '单局单挑 (1.5 : 1)',
+      scoreRatioA: 1.5,
+      scoreRatioB: 1,
+      ignoreHandicap: false,
+      source: 'assistant',
+    });
+    // Persistent hook: no new add, 1 update on assistant-synced hook (p3/p4 order preserved -> ratio flipped to 1:2!), manual_persist_1 untouched
+    expect(plan2.persistentToAdd).toHaveLength(0);
+    expect(plan2.persistentToUpdate).toEqual([
+      {
+        hookId: plan1.persistentToAdd[0].id,
+        patch: {
+          scoreRatioA: 1,
+          scoreRatioB: 2,
+          ignoreHandicap: false,
+        },
+      },
+    ]);
+  });
+
+  it('v2.5.9 Review Fix: restorePendingIngestAtIndex restores failed dismissal at original position without duplicates', () => {
+    const mk = (id: string): MatchIngestPayload => ({
+      id,
+      source: 'lcu',
+      gameId: `g_${id}`,
+      queueName: '海克斯大乱斗',
+      matchOutcome: 'win',
+      gameDurationSec: 900,
+      createdAt: '2026-12-21T00:00:00.000Z',
+      consumed: false,
+      players: [],
+      bannedAugmentsDetected: [],
+    });
+    const a = mk('ing_1');
+    const b = mk('ing_2');
+    const c = mk('ing_3');
+
+    // Removed index 1 (b) from [a, b, c] -> restore into [a, c] puts b back at index 1
+    expect(restorePendingIngestAtIndex([a, c], b, 1).map((x) => x.id)).toEqual([
+      'ing_1',
+      'ing_2',
+      'ing_3',
+    ]);
+    // Deduplicates if SSE already re-inserted it
+    expect(restorePendingIngestAtIndex([a, b, c], b, 1).map((x) => x.id)).toEqual([
+      'ing_1',
+      'ing_2',
+      'ing_3',
+    ]);
+    // Out-of-bounds index clamps cleanly to end
+    expect(restorePendingIngestAtIndex([a], c, 99).map((x) => x.id)).toEqual([
+      'ing_1',
+      'ing_3',
+    ]);
   });
 });

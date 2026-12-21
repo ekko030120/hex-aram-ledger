@@ -2692,7 +2692,7 @@
           <span class="sub-tag" id="sideUpdateStatusTag">检测中</span>
         </div>
         <div style="font-size:12px;color:var(--text-sec);" id="sideUpdateSummary">
-          当前版本 v2.5.8 · 支持内置校验与一键热更新
+          当前版本 v2.5.9 · 支持内置校验与一键热更新
         </div>
         <div class="btn-row">
           <button type="button" class="btn btn-sm" id="sideCheckUpdateBtn" onclick="checkForUpdates(true)">检查更新</button>
@@ -2712,7 +2712,7 @@
       <div class="side-sec">
         <div class="side-sec-title">
           <span>客户端连接诊断</span>
-          <span class="sub-tag" id="verTag">v2.5.8</span>
+          <span class="sub-tag" id="verTag">v2.5.9</span>
         </div>
         <div class="diag-row"><span>本机客户端 (LCU)</span><strong id="diagLcu">检测中</strong></div>
         <div class="diag-row"><span>WebSocket 实时流</span><strong id="diagWs">待机</strong></div>
@@ -5380,7 +5380,7 @@
     function renderSideDiagnostics() {
       const sys = state.sys;
       if (!sys) return;
-      document.getElementById('verTag').textContent = 'v' + (sys.version || '2.5.8');
+      document.getElementById('verTag').textContent = 'v' + (sys.version || '2.5.9');
       const autoSoloChk = document.getElementById('autoRecordSoloChk');
       if (autoSoloChk) autoSoloChk.checked = Boolean(sys.autoRecordSolo);
       const sepLedgersChk = document.getElementById('separateLedgersChk');
@@ -7450,7 +7450,7 @@
         }
       }
       if (sideSum) {
-        const curV = u.currentVersion || sys.version || '2.5.8';
+        const curV = u.currentVersion || sys.version || '2.5.9';
         const checked = u.checkedAt ? ` · 上次检查 ${u.checkedAt}` : '';
         if (u.updateAvailable && u.latestVersion) {
           sideSum.textContent = `当前 v${curV} → 最新 v${u.latestVersion}${u.downloadSize ? ' (' + fmtMB(u.downloadSize) + ')' : ''}${checked}`;
@@ -7590,7 +7590,7 @@
         } else if (res.phase === 'error') {
           showToast('检查更新失败：' + (res.error || '网络异常'));
         } else {
-          showToast(`当前 v${res.currentVersion || state.sys?.version || '2.5.8'} 已是最新版本`);
+          showToast(`当前 v${res.currentVersion || state.sys?.version || '2.5.9'} 已是最新版本`);
         }
       } catch (e) {
         showToast('检查更新失败：' + e.message);

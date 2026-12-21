@@ -2049,4 +2049,340 @@ describe('Multi-device real-time sync server (HTTP + SSE + persistence + PIN + i
       sse.close();
     }
   });
+
+  it('v2.5.9 Bug #3: in-flight PUT arriving across concurrent DELETE returns 404 and never resurrects deleted room on disk', async () => {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hex-sync-race-'));
+    tempDirs.push(dataDir);
+    const { instance, baseUrl } = await startTestServer({ dataDir });
+    activeServers.push(instance);
+
+    const demo = createDemoRoom();
+    const created = await createRemoteRoom(baseUrl, {
+      room: demo,
+      roomCode: 'RACE99',
+      pin: '1234',
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+
+    const diskFile = path.join(dataDir, 'RACE99.json');
+    expect(fs.existsSync(diskFile)).toBe(true);
+
+    // Start a chunked PUT whose headers arrive BEFORE DELETE (so rooms.get('RACE99') finds record),
+    // then DELETE the room while PUT is still awaiting readJsonBody(), then finish sending PUT body.
+    const url = new URL(`${baseUrl}/api/rooms/RACE99`);
+    const payloadStr = JSON.stringify({
+      room: { ...demo, name: 'Resurrected Ghost' },
+      baseVersion: 1,
+      pin: '1234',
+    });
+    const half = Math.floor(payloadStr.length / 2);
+
+    const putStatusPromise = new Promise<number>((resolve, reject) => {
+      const req = http.request(
+        {
+          hostname: url.hostname,
+          port: Number(url.port),
+          path: url.pathname,
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            'Transfer-Encoding': 'chunked',
+          },
+        },
+        (res) => {
+          res.resume();
+          res.on('end', () => resolve(res.statusCode || 0));
+        }
+      );
+      req.on('error', reject);
+      req.write(payloadStr.slice(0, half));
+      // Give the server time to pass rooms.get('RACE99') and block on readJsonBody
+      setTimeout(async () => {
+        try {
+          const del = await deleteRemoteRoom(baseUrl, 'RACE99', '1234', created.hostToken);
+          expect(del.ok).toBe(true);
+          expect(fs.existsSync(diskFile)).toBe(false);
+          // Now finish sending the PUT body
+          req.end(payloadStr.slice(half));
+        } catch (err) {
+          req.destroy(err as Error);
+          reject(err);
+        }
+      }, 60);
+    });
+
+    const putStatus = await putStatusPromise;
+    expect(putStatus).toBe(404);
+    expect(fs.existsSync(diskFile)).toBe(false);
+
+    const fetched = await fetchRemoteRoom(baseUrl, 'RACE99');
+    expect(fetched.ok).toBe(false);
+  });
+
+  it('v2.5.9 Bug #6: consumeRemoteIngest returns HTTP status (403/404/423) so UI can roll back rejected dismissals', async () => {
+    const { instance, baseUrl } = await startTestServer();
+    activeServers.push(instance);
+
+    const demo = createDemoRoom();
+    const created = await createRemoteRoom(baseUrl, {
+      room: demo,
+      roomCode: 'ING403',
+      pin: '7788',
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+
+    const ingested = await ingestMatchToRemoteRoom(baseUrl, 'ING403', {
+      pin: '7788',
+      gameId: 'g-consume-status-1',
+      matchOutcome: 'win',
+      players: [
+        { summonerName: '炫神', damage: 40000, damageTaken: 20000, gold: 14000, kills: 10, deaths: 4, assists: 12, healing: 0, pentakills: 0 },
+        { summonerName: '龙神', damage: 32000, damageTaken: 22000, gold: 13000, kills: 7, deaths: 6, assists: 15, healing: 0, pentakills: 0 },
+      ],
+    });
+    expect(ingested.ok).toBe(true);
+    if (!ingested.ok) return;
+    const ingId = ingested.ingest.id;
+
+    // Wrong PIN -> ok=false, status=403
+    const badPin = await consumeRemoteIngest(baseUrl, 'ING403', ingId, '0000');
+    expect(badPin.ok).toBe(false);
+    expect(badPin.status).toBe(403);
+
+    // Settled table -> ok=false, status=423
+    const seal = await updateRemoteTableMeta(baseUrl, 'ING403', {
+      status: 'settled',
+      pin: '7788',
+    });
+    expect(seal.ok).toBe(true);
+    const locked = await consumeRemoteIngest(baseUrl, 'ING403', ingId, '7788');
+    expect(locked.ok).toBe(false);
+    expect(locked.status).toBe(423);
+
+    // Reopen & consume with right PIN -> ok=true, status=200
+    await updateRemoteTableMeta(baseUrl, 'ING403', { status: 'open', pin: '7788' });
+    const ok = await consumeRemoteIngest(baseUrl, 'ING403', ingId, '7788');
+    expect(ok.ok).toBe(true);
+    expect(ok.status).toBe(200);
+
+    // Missing ingest -> ok=false, status=404
+    const missing = await consumeRemoteIngest(baseUrl, 'ING403', 'nonexistent_id', '7788');
+    expect(missing.ok).toBe(false);
+    expect(missing.status).toBe(404);
+  });
+
+  it('v2.5.9 Review Fix: persistRoom disk failures roll back in-memory state across ALL write endpoints and return 500', async () => {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hex-sync-diskerr-'));
+    tempDirs.push(dataDir);
+    const { instance, baseUrl } = await startTestServer({ dataDir });
+    activeServers.push(instance);
+
+    const demo = createDemoRoom();
+    const created = await createRemoteRoom(baseUrl, {
+      room: demo,
+      roomCode: 'DISK99',
+      pin: '4321',
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+
+    // Seed one ingest while disk is healthy so we can test consume rollback too
+    const seededIngest = await ingestMatchToRemoteRoom(baseUrl, 'DISK99', {
+      pin: '4321',
+      gameId: 'g-disk-rollback-1',
+      matchOutcome: 'win',
+      players: [
+        { summonerName: '炫神', damage: 38000, damageTaken: 18000, gold: 14000, kills: 9, deaths: 4, assists: 11, healing: 0, pentakills: 0 },
+        { summonerName: '龙神', damage: 31000, damageTaken: 19000, gold: 13000, kills: 6, deaths: 5, assists: 14, healing: 0, pentakills: 0 },
+      ],
+    });
+    expect(seededIngest.ok).toBe(true);
+    if (!seededIngest.ok) return;
+    const origIngestId = seededIngest.ingest.id;
+
+    // Fault-inject: remove dataDir and place a regular file at that path so any fs.writeFileSync inside dataDir throws ENOTDIR/ENOENT!
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.writeFileSync(dataDir, 'fault-injected-blocker', 'utf8');
+
+    try {
+      // 1. POST /api/rooms fails with 500 and MUST NOT leave ghost room in memory
+      const createRes = await fetch(`${baseUrl}/api/rooms`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ room: demo, roomCode: 'GHOST1' }),
+      });
+      expect(createRes.status).toBe(500);
+      expect(instance.rooms.has('GHOST1')).toBe(false);
+
+      // 2. PUT /api/rooms/:code fails with 500 and rolls back room & version
+      const putRes = await fetch(`${baseUrl}/api/rooms/DISK99`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'X-Room-Pin': '4321' },
+        body: JSON.stringify({
+          room: { ...demo, name: 'Should Rollback' },
+          baseVersion: 1,
+        }),
+      });
+      expect(putRes.status).toBe(500);
+      expect(instance.rooms.get('DISK99')?.version).toBe(1);
+      expect(instance.rooms.get('DISK99')?.room.name).toBe(demo.name);
+
+      // 3. POST /join-seat fails with 500 and rolls back players & version
+      const origPlayerCount = instance.rooms.get('DISK99')!.room.players.length;
+      const seatRes = await fetch(`${baseUrl}/api/rooms/DISK99/join-seat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Room-Pin': '4321' },
+        body: JSON.stringify({ name: '故障回滚玩家' }),
+      });
+      expect(seatRes.status).toBe(500);
+      expect(instance.rooms.get('DISK99')?.version).toBe(1);
+      expect(instance.rooms.get('DISK99')?.room.players.length).toBe(origPlayerCount);
+
+      // 4. PATCH /meta fails with 500 and rolls back status & visibility & version
+      const metaRes = await fetch(`${baseUrl}/api/rooms/DISK99/meta`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', 'X-Room-Pin': '4321' },
+        body: JSON.stringify({ status: 'settled', visibility: 'public' }),
+      });
+      expect(metaRes.status).toBe(500);
+      expect(instance.rooms.get('DISK99')?.status).toBe('open');
+      expect(instance.rooms.get('DISK99')?.visibility).toBe('private');
+      expect(instance.rooms.get('DISK99')?.version).toBe(1);
+
+      // 5. POST /ingest fails with 500 and rolls back pendingIngests
+      const ingestRes = await fetch(`${baseUrl}/api/rooms/DISK99/ingest`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Room-Pin': '4321' },
+        body: JSON.stringify({
+          gameId: 'g-disk-rollback-2',
+          matchOutcome: 'win',
+          players: [
+            { summonerName: '炫神', damage: 41000, damageTaken: 18000, gold: 14000, kills: 9, deaths: 4, assists: 11, healing: 0, pentakills: 0 },
+            { summonerName: '龙神', damage: 29000, damageTaken: 19000, gold: 13000, kills: 6, deaths: 5, assists: 14, healing: 0, pentakills: 0 },
+          ],
+        }),
+      });
+      expect(ingestRes.status).toBe(500);
+      expect(instance.rooms.get('DISK99')?.pendingIngests.length).toBe(1);
+
+      // 6. POST /ingest/:id/consume fails with 500 (NOT 400!) and rolls back item.consumed
+      const consumeRes = await consumeRemoteIngest(baseUrl, 'DISK99', origIngestId, '4321');
+      expect(consumeRes.ok).toBe(false);
+      expect(consumeRes.status).toBe(500);
+      expect(instance.rooms.get('DISK99')?.pendingIngests[0].consumed).toBe(false);
+    } finally {
+      // Restore temp path as a directory so afterEach cleanup works smoothly
+      fs.rmSync(dataDir, { force: true });
+      fs.mkdirSync(dataDir, { recursive: true });
+    }
+  });
+
+  it('v2.5.9 Review Fix: concurrent chunked ingest/join-seat across DELETE return 404 and SSE close after delete+recreate never wipes new room subscribers', async () => {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hex-sync-race2-'));
+    tempDirs.push(dataDir);
+    const { instance, baseUrl } = await startTestServer({ dataDir });
+    activeServers.push(instance);
+
+    const demo = createDemoRoom();
+    const created1 = await createRemoteRoom(baseUrl, {
+      room: demo,
+      roomCode: 'RAC222',
+      pin: '1234',
+    });
+    expect(created1.ok).toBe(true);
+    if (!created1.ok) return;
+
+    const diskFile = path.join(dataDir, 'RAC222.json');
+    const oldSse = connectSseClient(`${baseUrl}/api/rooms/RAC222/events?clientId=old_c&nickname=Old`);
+    await oldSse.waitForEvent('snapshot', 1);
+
+    const sendChunkedAcrossDelete = (
+      subPath: string,
+      payloadObj: Record<string, unknown>,
+      triggerDelete: boolean
+    ) =>
+      new Promise<number>((resolve, reject) => {
+        const url = new URL(`${baseUrl}/api/rooms/RAC222/${subPath}`);
+        const payloadStr = JSON.stringify(payloadObj);
+        const half = Math.floor(payloadStr.length / 2);
+        const req = http.request(
+          {
+            hostname: url.hostname,
+            port: Number(url.port),
+            path: url.pathname,
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Room-Pin': '1234',
+              'Transfer-Encoding': 'chunked',
+            },
+          },
+          (res) => {
+            res.resume();
+            res.on('end', () => resolve(res.statusCode || 0));
+          }
+        );
+        req.on('error', reject);
+        req.write(payloadStr.slice(0, half));
+        setTimeout(async () => {
+          try {
+            if (triggerDelete) {
+              const del = await deleteRemoteRoom(baseUrl, 'RAC222', '1234', created1.hostToken);
+              expect(del.ok).toBe(true);
+            }
+            req.end(payloadStr.slice(half));
+          } catch (err) {
+            req.destroy(err as Error);
+            reject(err);
+          }
+        }, 60);
+      });
+
+    const [ingestStatus, seatStatus] = await Promise.all([
+      sendChunkedAcrossDelete(
+        'ingest',
+        {
+          gameId: 'g-race-del',
+          matchOutcome: 'win',
+          players: [
+            { summonerName: '炫神', damage: 40000, damageTaken: 10000, gold: 12000, kills: 8, deaths: 3, assists: 9, healing: 0, pentakills: 0 },
+            { summonerName: '龙神', damage: 30000, damageTaken: 10000, gold: 12000, kills: 5, deaths: 4, assists: 10, healing: 0, pentakills: 0 },
+          ],
+        },
+        true
+      ),
+      sendChunkedAcrossDelete('join-seat', { name: '幽灵入座' }, false),
+    ]);
+    expect(ingestStatus).toBe(404);
+    expect(seatStatus).toBe(404);
+    expect(fs.existsSync(diskFile)).toBe(false);
+
+    // Now immediately recreate the SAME roomCode and connect a NEW SSE client before closing the old socket
+    const created2 = await createRemoteRoom(baseUrl, {
+      room: { ...demo, name: 'Recreated Table' },
+      roomCode: 'RAC222',
+      pin: '1234',
+    });
+    expect(created2.ok).toBe(true);
+    const newSse = connectSseClient(`${baseUrl}/api/rooms/RAC222/events?clientId=new_c&nickname=New`);
+    try {
+      await newSse.waitForEvent('snapshot', 1);
+      oldSse.close();
+      await new Promise((r) => setTimeout(r, 40));
+      // Push an update to the recreated room — newSse MUST still receive room_updated!
+      const pushed = await pushRemoteRoom(baseUrl, 'RAC222', {
+        room: { ...demo, name: 'Recreated Table Updated' },
+        baseVersion: 1,
+        pin: '1234',
+      });
+      expect(pushed.ok).toBe(true);
+      const updEvt = await newSse.waitForEvent('room_updated', 1);
+      expect((updEvt.data as { room: { name: string } }).room.name).toBe('Recreated Table Updated');
+    } finally {
+      oldSse.close();
+      newSse.close();
+    }
+  });
 });

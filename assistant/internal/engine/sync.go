@@ -93,6 +93,25 @@ func (e *Engine) notifyUI() {
 	e.ui.broadcast()
 }
 
+// Close stops background fanout goroutines and pending setup-push timers cleanly.
+func (e *Engine) Close() {
+	e.closeOnce.Do(func() {
+		if e.fanoutStop != nil {
+			close(e.fanoutStop)
+		}
+		e.setup.mu.Lock()
+		if e.setup.timer != nil {
+			e.setup.timer.Stop()
+			e.setup.timer = nil
+		}
+		if e.setup.inFlightCancel != nil {
+			e.setup.inFlightCancel()
+			e.setup.inFlightCancel = nil
+		}
+		e.setup.mu.Unlock()
+	})
+}
+
 // runDamageFanout reacts to every damage-engine change: redraw the native HUD, wake every local
 // UI window and mirror the new setup to the bound cloud room. A slow heartbeat re-pushes the
 // setup so web viewers stay in sync even after the cloud server restarts.
@@ -102,6 +121,8 @@ func (e *Engine) runDamageFanout() {
 	defer heartbeat.Stop()
 	for {
 		select {
+		case <-e.fanoutStop:
+			return
 		case _, ok := <-changes:
 			if !ok {
 				return
@@ -521,6 +542,7 @@ func (e *Engine) NotifyShutdownDisconnect() {
 		e.setup.inFlightCancel = nil
 	}
 	e.setup.mu.Unlock()
+	e.Close()
 
 	e.mu.RLock()
 	srv := e.cfg.ServerURL

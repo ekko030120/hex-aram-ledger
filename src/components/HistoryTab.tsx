@@ -414,6 +414,7 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                           const prA = ah.payoutRatioA ?? 1;
                           const prB = ah.payoutRatioB ?? 1;
                           const tags: string[] = [];
+                          if (ah.ignoreHandicap) tags.push('原始伤害');
                           if (srA !== 1 || srB !== 1) tags.push(`伤害比 ${srA}:${srB}`);
                           if (prA !== 1 || prB !== 1) tags.push(`系数比 ${prA}:${prB}`);
                           return (

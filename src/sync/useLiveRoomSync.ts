@@ -229,6 +229,20 @@ export function computeClientExpiryDelayMs(
     : ttlMs;
 }
 
+/** Restores an optimistically removed pending ingest at its original index without duplicating. */
+export function restorePendingIngestAtIndex(
+  list: MatchIngestPayload[],
+  item: MatchIngestPayload,
+  originalIndex: number
+): MatchIngestPayload[] {
+  if (list.some((x) => x.id === item.id)) return list;
+  const insertAt =
+    originalIndex >= 0 && originalIndex <= list.length
+      ? originalIndex
+      : list.length;
+  return [...list.slice(0, insertAt), item, ...list.slice(insertAt)];
+}
+
 export function useLiveRoomSync({
   activeRoom,
   onApplyRemoteRoom,
@@ -251,6 +265,10 @@ export function useLiveRoomSync({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [participants, setParticipants] = useState<SyncParticipant[]>([]);
   const [pendingIngests, setPendingIngests] = useState<MatchIngestPayload[]>([]);
+  const pendingIngestsRef = useRef<MatchIngestPayload[]>([]);
+  useEffect(() => {
+    pendingIngestsRef.current = pendingIngests;
+  }, [pendingIngests]);
   const [liveTelemetry, setLiveTelemetry] = useState<LiveTelemetryPayload | null>(null);
   // Mode / groups the host currently picked in the desktop assistant (EXE), mirrored live.
   const [assistantSetup, setAssistantSetup] = useState<AssistantSetupPayload | null>(null);
@@ -1385,16 +1403,47 @@ export function useLiveRoomSync({
   );
 
   const dismissPendingIngest = useCallback(async (ingestId: string) => {
-    setPendingIngests((prev) => prev.filter((x) => x.id !== ingestId));
+    const refIdx = pendingIngestsRef.current.findIndex((x) => x.id === ingestId);
+    let removedItem: MatchIngestPayload | null =
+      refIdx >= 0 ? pendingIngestsRef.current[refIdx] : null;
+    let removedIndex = refIdx;
+    setPendingIngests((prev) => {
+      const idx = prev.findIndex((x) => x.id === ingestId);
+      if (idx >= 0) {
+        removedItem = prev[idx];
+        removedIndex = idx;
+        return [...prev.slice(0, idx), ...prev.slice(idx + 1)];
+      }
+      return prev;
+    });
     const currentSess = sessionRef.current;
-    if (currentSess) {
-      await consumeRemoteIngest(
-        currentSess.serverBaseUrl,
-        currentSess.roomCode,
-        ingestId,
-        currentSess.pin || undefined
+    if (!currentSess) return;
+    const reqOpSeq = opSeqRef.current;
+    const targetCode = currentSess.roomCode;
+    const res = await consumeRemoteIngest(
+      currentSess.serverBaseUrl,
+      targetCode,
+      ingestId,
+      currentSess.pin || undefined
+    );
+    if (res.ok || res.status === 404) return;
+    const stillSame = isSyncOperationCurrent(
+      reqOpSeq,
+      opSeqRef.current,
+      targetCode,
+      sessionRef.current
+    );
+    if (!stillSame) return;
+    if (removedItem) {
+      const itemToRestore = removedItem;
+      const idxToRestore = removedIndex;
+      setPendingIngests((prev) =>
+        restorePendingIngestAtIndex(prev, itemToRestore, idxToRestore)
       );
     }
+    onNotifyRef.current?.(
+      `处理待导入战绩失败：${res.error || '请检查编辑口令或网络连接'}`
+    );
   }, []);
 
   const deleteCurrentRoom = useCallback(async (): Promise<

@@ -651,6 +651,14 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
                             系数比 {formatHookRatioLabel(hs.hook.payoutRatioA, hs.hook.payoutRatioB)}
                           </span>
                         )}
+                        {hs.hook.ignoreHandicap && (
+                          <span
+                            className="px-1.5 py-0.2 rounded text-[10px] bg-sky-500/15 text-sky-200 font-semibold"
+                            title="按原始伤害直比，不乘个人系数"
+                          >
+                            原始伤害
+                          </span>
+                        )}
                         {!hs.hook.active && (
                           <span className="px-1.5 py-0.2 rounded text-[10px] bg-white/[0.06] text-zinc-400">
                             已暂停

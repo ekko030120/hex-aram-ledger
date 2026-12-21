@@ -356,6 +356,7 @@ type ManualSettleInput struct {
 	QueueName   string               `json:"queueName,omitempty"`
 	DurationSec int                  `json:"durationSec,omitempty"`
 	IsRemake    bool                 `json:"isRemake,omitempty"`
+	Mode        Mode                 `json:"mode,omitempty"`
 	Players     []ManualSettlePlayer `json:"players,omitempty"`
 }
 
@@ -1968,12 +1969,7 @@ func (e *Engine) buildDefaultGroupsLocked(shuffle bool) {
 }
 
 // SetMode switches between 2+2+1, 2+2, solo, and custom10 and updates group layout.
-func (e *Engine) SetMode(mode Mode) error {
-	if mode != Mode221 && mode != Mode22 && mode != ModeSolo && mode != ModeCustom10 {
-		return fmt.Errorf("不支持的对局模式: %s", mode)
-	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
+func (e *Engine) applyModeLocked(mode Mode) {
 	e.mode = mode
 	e.groupsLocked = false
 	if mode == ModeCustom10 && len(e.players) < 6 && e.rosterSource == "manual" {
@@ -1994,6 +1990,15 @@ func (e *Engine) SetMode(mode Mode) error {
 		}
 	}
 	e.buildDefaultGroupsLocked(false)
+}
+
+func (e *Engine) SetMode(mode Mode) error {
+	if mode != Mode221 && mode != Mode22 && mode != ModeSolo && mode != ModeCustom10 {
+		return fmt.Errorf("不支持的对局模式: %s", mode)
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.applyModeLocked(mode)
 	e.persistLocked()
 	return nil
 }
@@ -4201,13 +4206,82 @@ func (e *Engine) isUntouchedDefaultSlotRosterLocked() bool {
 
 // SettleManual settles a round from manual UI input (or records a manual remake void).
 func (e *Engine) SettleManual(in ManualSettleInput) (*RoundResult, error) {
+	if in.Mode != "" && in.Mode != Mode221 && in.Mode != Mode22 && in.Mode != ModeSolo && in.Mode != ModeCustom10 {
+		return nil, fmt.Errorf("不支持的对局模式: %s", in.Mode)
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
 	if len(e.activePlayersLocked()) == 0 {
 		return nil, fmt.Errorf("当前参战名单为空，无法结算")
 	}
+
+	matchManualInputs := func() (map[string]ManualSettlePlayer, int) {
+		m := make(map[string]ManualSettlePlayer, len(in.Players))
+		for _, mp := range in.Players {
+			if mp.PlayerID != "" {
+				m[mp.PlayerID] = mp
+			} else if mp.Name != "" {
+				for _, p := range e.players {
+					if normName(p.Name) == normName(mp.Name) || (p.GameName != "" && normName(p.GameName) == normName(mp.Name)) {
+						m[p.ID] = mp
+						break
+					}
+				}
+			}
+		}
+		total := 0
+		for _, p := range e.activePlayersLocked() {
+			if mp, ok := m[p.ID]; ok && mp.RawDamage > 0 {
+				total += mp.RawDamage
+			}
+		}
+		return m, total
+	}
+
+	var inputs map[string]ManualSettlePlayer
+	if !in.IsRemake {
+		var totalCheck int
+		inputs, totalCheck = matchManualInputs()
+		if totalCheck == 0 && in.Mode == ModeCustom10 && len(e.players) < 6 && e.rosterSource == "manual" {
+			// Allow damage targeting ONLY the exact prospective slot_{len+1}..slot_10 entries
+			// that applyModeLocked(ModeCustom10) will create, rejecting bogus IDs like slot_999.
+			prospectiveIDs := make(map[string]bool, 10-len(e.players))
+			prospectiveNames := make(map[string]bool, 10-len(e.players))
+			for idx := len(e.players); idx < 10; idx++ {
+				prospectiveIDs[fmt.Sprintf("slot_%d", idx+1)] = true
+				prospectiveNames[normName(fmt.Sprintf("%d号玩家", idx+1))] = true
+			}
+			for _, mp := range in.Players {
+				if mp.RawDamage <= 0 {
+					continue
+				}
+				if mp.PlayerID != "" {
+					if prospectiveIDs[mp.PlayerID] {
+						totalCheck += mp.RawDamage
+					}
+				} else if mp.Name != "" && prospectiveNames[normName(mp.Name)] {
+					totalCheck += mp.RawDamage
+				}
+			}
+		}
+		if totalCheck == 0 {
+			return nil, fmt.Errorf("请至少录入一位参战召唤师的对英雄伤害后再结算")
+		}
+	}
+
 	e.rollNightIfNeededLocked()
+	if in.Mode != "" && in.Mode != e.mode {
+		e.applyModeLocked(in.Mode)
+		if !in.IsRemake {
+			var postTotal int
+			inputs, postTotal = matchManualInputs()
+			if postTotal == 0 {
+				return nil, fmt.Errorf("请至少录入一位参战召唤师的对英雄伤害后再结算")
+			}
+		}
+	}
+
 	queueName := strings.TrimSpace(in.QueueName)
 	if queueName == "" {
 		queueName = "海克斯大乱斗"
@@ -4221,30 +4295,6 @@ func (e *Engine) SettleManual(in ManualSettleInput) (*RoundResult, error) {
 		rr := e.recordRemakeLocked("", queueName, 195, "本局已标记为重开作废，不计入今晚胜场与场次，已通过的个人系数原样保留")
 		e.persistLocked()
 		return &rr, nil
-	}
-
-	inputs := make(map[string]ManualSettlePlayer, len(in.Players))
-	for _, mp := range in.Players {
-		if mp.PlayerID != "" {
-			inputs[mp.PlayerID] = mp
-		} else if mp.Name != "" {
-			for _, p := range e.players {
-				if normName(p.Name) == normName(mp.Name) || (p.GameName != "" && normName(p.GameName) == normName(mp.Name)) {
-					inputs[p.ID] = mp
-					break
-				}
-			}
-		}
-	}
-
-	totalCheck := 0
-	for _, p := range e.activePlayersLocked() {
-		if mp, ok := inputs[p.ID]; ok && mp.RawDamage > 0 {
-			totalCheck += mp.RawDamage
-		}
-	}
-	if totalCheck == 0 {
-		return nil, fmt.Errorf("请至少录入一位参战召唤师的对英雄伤害后再结算")
 	}
 
 	rr := e.buildSettledRoundLocked("", queueName, dur, inputs, nil, nil, nil)

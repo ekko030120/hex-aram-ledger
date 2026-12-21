@@ -190,6 +190,7 @@ export const RoomSettingsTab: React.FC<RoomSettingsTabProps> = ({
   const [hookScoreRatioB, setHookScoreRatioB] = useState('1');
   const [hookPayoutRatioA, setHookPayoutRatioA] = useState('1');
   const [hookPayoutRatioB, setHookPayoutRatioB] = useState('1');
+  const [hookIgnoreHandicap, setHookIgnoreHandicap] = useState(false);
   const [hookNote, setHookNote] = useState('');
   const [hookBatchFeedback, setHookBatchFeedback] = useState<{
     roomId: string;
@@ -303,6 +304,7 @@ export const RoomSettingsTab: React.FC<RoomSettingsTabProps> = ({
       scoreRatioB: srB,
       payoutRatioA: prA,
       payoutRatioB: prB,
+      ...(hookIgnoreHandicap ? { ignoreHandicap: true } : {}),
     });
     setHookNote('');
     setHookBatchFeedback(null);
@@ -333,6 +335,7 @@ export const RoomSettingsTab: React.FC<RoomSettingsTabProps> = ({
         scoreRatioB: normalizeHookRatio(Number(hookScoreRatioB)),
         payoutRatioA: normalizeHookRatio(Number(hookPayoutRatioA)),
         payoutRatioB: normalizeHookRatio(Number(hookPayoutRatioB)),
+        ignoreHandicap: hookIgnoreHandicap,
       });
 
     if (created.length === 0) {
@@ -1011,6 +1014,17 @@ export const RoomSettingsTab: React.FC<RoomSettingsTabProps> = ({
                       className="w-12 px-1 py-0.5 rounded input-luxe text-center text-emerald-300 tabular-nums"
                     />
                   </span>
+                  <label
+                    className="inline-flex items-center gap-1 text-sky-200/90 cursor-pointer"
+                    title="勾选后按原始伤害直比，不乘个人系数"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={hookIgnoreHandicap}
+                      onChange={(e) => setHookIgnoreHandicap(e.target.checked)}
+                    />
+                    原始伤害直比(不含个人系数)
+                  </label>
                   {hookA && hookB && hookStakeCents >= 1 && (() => {
                     const srA = normalizeHookRatio(Number(hookScoreRatioA));
                     const srB = normalizeHookRatio(Number(hookScoreRatioB));
@@ -1124,6 +1138,14 @@ export const RoomSettingsTab: React.FC<RoomSettingsTabProps> = ({
                                 系数比 {formatHookRatioLabel(h.payoutRatioA, h.payoutRatioB)}
                               </span>
                             )}
+                            {h.ignoreHandicap && (
+                              <span
+                                className="px-1.5 py-0.2 rounded bg-sky-500/15 text-sky-200 text-[10px] font-semibold"
+                                title="按原始伤害直比，不乘个人系数"
+                              >
+                                原始伤害
+                              </span>
+                            )}
                             <span className="text-zinc-400 tabular-nums">
                               比分 {hs ? `${hs.winsA}-${hs.winsB}` : '0-0'}
                             </span>
@@ -1167,6 +1189,24 @@ export const RoomSettingsTab: React.FC<RoomSettingsTabProps> = ({
                           </div>
                         </div>
                         <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onUpdateHook(h.id, { ignoreHandicap: !h.ignoreHandicap })
+                            }
+                            title={
+                              h.ignoreHandicap
+                                ? '当前按原始伤害直比，点击切换为含个人系数'
+                                : '当前含个人系数，点击切换为按原始伤害直比'
+                            }
+                            className={`px-2 py-1 rounded-lg text-[11px] cursor-pointer ${
+                              h.ignoreHandicap
+                                ? 'bg-sky-500/18 border border-sky-400/35 text-sky-200'
+                                : 'btn-ghost text-zinc-300'
+                            }`}
+                          >
+                            {h.ignoreHandicap ? '切含系数' : '切原始伤害'}
+                          </button>
                           {(() => {
                             const resumeBlocked =
                               !h.active &&

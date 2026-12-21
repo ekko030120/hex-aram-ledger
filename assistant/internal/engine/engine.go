@@ -24,7 +24,7 @@ import (
 )
 
 // AppVersion is the semantic version of this binary (overridable via -ldflags -X).
-var AppVersion = "2.5.8"
+var AppVersion = "2.5.9"
 
 // SavedConfig persists non-sensitive assistant settings under %LOCALAPPDATA%\HexAramAssistant.
 type SavedConfig struct {
@@ -249,10 +249,12 @@ type Engine struct {
 	lastSummonerCheck  time.Time
 	pendingSessionBind *AccountCloudBinding
 
-	ui        uiHub
-	statusSeq uint64
-	setup     setupSyncState
-	crew      crewState
+	ui         uiHub
+	statusSeq  uint64
+	setup      setupSyncState
+	crew       crewState
+	fanoutStop chan struct{}
+	closeOnce  sync.Once
 
 	upd               *updater.Manager
 	dataDir           string
@@ -373,6 +375,7 @@ func New(opts Options) *Engine {
 		assetCache:           make(map[string]cachedAsset),
 		floorHistory:         make(map[string]floorHistoryEntry),
 		logs:                 make([]LogEntry, 0, 48),
+		fanoutStop:           make(chan struct{}),
 		negCacheTTL:          10 * time.Second,
 		eogRetryDelay:        1 * time.Second,
 		eogMaxAttempts:       8,
@@ -951,6 +954,9 @@ func (e *Engine) BindRoom(ctx context.Context, serverURL, roomInput, pin string,
 		e.hasPin = summary.HasPin
 		if !summary.HasPin && e.cfg.Pin != "" {
 			e.cfg.Pin = ""
+			if e.pendingSessionBind != nil && strings.EqualFold(e.pendingSessionBind.RoomCode, curCode) {
+				e.pendingSessionBind.Pin = ""
+			}
 			clearedPin = true
 		}
 	}
@@ -3964,6 +3970,8 @@ func (e *Engine) deliverMatchIngestFullWithLiveGroups(ctx context.Context, clien
 			if !autoSolo && (isL1Solo || !isManualRoster) {
 				e.crew.mu.Lock()
 				e.crew.lastSoloSkip = fmt.Sprintf("刚才的%s重开局判定为%s，已自动拦截未计入今晚总榜", payloadCopy.QueueName, eval.BadgeLabel)
+				e.crew.lastSoloSkipGameID = ""
+				e.crew.lastSoloSkipPayload = nil
 				e.crew.mu.Unlock()
 				e.addLog("info", fmt.Sprintf("单排防污染门禁已拦截单排重开局 (%s · %s)：不写入车队历史与最近战绩", payloadCopy.GameID, eval.Reason))
 				e.syncHUD()

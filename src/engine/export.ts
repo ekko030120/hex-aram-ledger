@@ -80,6 +80,9 @@ export function generateWeChatReport(
         { showSign: true, withEmoji: false }
       );
       const ratioParts: string[] = [];
+      if (hs.hook.ignoreHandicap) {
+        ratioParts.push('原始伤害');
+      }
       if ((hs.hook.scoreRatioA ?? 1) !== 1 || (hs.hook.scoreRatioB ?? 1) !== 1) {
         ratioParts.push(`伤害${hs.hook.scoreRatioA ?? 1}:${hs.hook.scoreRatioB ?? 1}`);
       }
@@ -426,6 +429,7 @@ export function renderSettlementCardToCanvas(
       const prA = normalizeHookRatio(hs.hook.payoutRatioA);
       const prB = normalizeHookRatio(hs.hook.payoutRatioB);
       const ratioBits: string[] = [];
+      if (hs.hook.ignoreHandicap) ratioBits.push('原始伤害');
       if (srA !== 1 || srB !== 1) ratioBits.push(`伤害${srA}:${srB}`);
       if (prA !== 1 || prB !== 1) ratioBits.push(`系数${prA}:${prB}`);
       const ratioTag = ratioBits.length > 0 ? ` [${ratioBits.join('/')}]` : '';

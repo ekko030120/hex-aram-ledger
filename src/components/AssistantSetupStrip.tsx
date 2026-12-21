@@ -128,7 +128,8 @@ export function AssistantSetupStrip({
                 key={`${h.playerA}_${h.playerB}_${idx}`}
                 className="px-2 py-0.5 rounded-md bg-white/[0.05] border border-white/[0.08]"
               >
-                {h.singleRound ? '⚔️ 单局单挑' : '⚔️ 把挂'} {h.playerA} vs {h.playerB}（{h.ratioLabel}）
+                {h.singleRound ? '⚔️ 单局单挑' : '⚔️ 把挂'} {h.playerA} vs {h.playerB}（{h.ratioLabel}
+                {h.usePersonalFactor ? ' · 含个人系数' : ' · 原始伤害'}）
               </span>
             ))}
         </div>

@@ -321,6 +321,8 @@ export interface PersistentHook {
   /** Optional payout stake ratio A : B (default 1 : 1, e.g. 2 : 1 => A risks 2x, B risks 1x; A win gets 1x, B win gets 2x) */
   payoutRatioA?: number;
   payoutRatioB?: number;
+  /** When true, compare raw metric score without personal handicap multiplier/bonus (matches desktop assistant default side hook). */
+  ignoreHandicap?: boolean;
 }
 
 // --- Round-level Hook Overrides & AdHoc Hooks ---
@@ -344,6 +346,10 @@ export interface AdHocHook {
   /** Optional payout ratio challenger : opponent (default 1 : 1; challenger wins gets stake*B, loses pays stake*A) */
   payoutRatioA?: number;
   payoutRatioB?: number;
+  /** When true, compare raw metric score without personal handicap multiplier/bonus. */
+  ignoreHandicap?: boolean;
+  /** Optional provenance tag (e.g. 'assistant' for single-round hooks synced from the desktop assistant). */
+  source?: 'assistant';
 }
 
 export interface SideBet {

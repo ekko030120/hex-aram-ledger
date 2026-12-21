@@ -1,9 +1,11 @@
 import {
+  AdHocHook,
   Custom10pVariant,
   Grab1PayoutStyle,
   MainMode,
   MainRuleConfig,
   MetricConfig,
+  PersistentHook,
   Player,
   RoundPlayerStats,
   Team10pSide,
@@ -333,6 +335,7 @@ export interface MatchedAssistantHook {
   scoreRatioB: number;
   ratioLabel: string;
   singleRound: boolean;
+  usePersonalFactor: boolean;
 }
 
 /** Maps active desktop assistant side hooks / single-round packages onto matched web room player IDs. */
@@ -388,9 +391,183 @@ export function matchAssistantHooksToRoomPlayers(
       scoreRatioB: srB > 0 ? srB : 1,
       ratioLabel: h.ratioLabel || `${srA} : ${srB}`,
       singleRound: Boolean(h.singleRound),
+      usePersonalFactor: Boolean(h.usePersonalFactor),
     });
   }
   return out;
+}
+
+export interface ReconciledAssistantHooksPlan {
+  nextAdhocHooks: AdHocHook[];
+  persistentToAdd: PersistentHook[];
+  persistentToUpdate: Array<{
+    hookId: string;
+    patch: Pick<PersistentHook, 'scoreRatioA' | 'scoreRatioB' | 'ignoreHandicap'>;
+  }>;
+  syncedPersistCount: number;
+  syncedSingleRoundCount: number;
+}
+
+function canonicalHookPairKey(a: string, b: string): string {
+  return a < b ? `${a}\0${b}` : `${b}\0${a}`;
+}
+
+function isAssistantSyncedAdhocHook(ah: AdHocHook): boolean {
+  return (
+    ah.source === 'assistant' ||
+    (ah.resolution === 'metric' && ah.label.startsWith('单局单挑 ('))
+  );
+}
+
+/**
+ * Reconciles active desktop assistant hooks against existing Web room persistentHooks and
+ * draft adhocHooks:
+ * - Matches unordered pairs (A, B) and (B, A) cleanly so swapping A/B on desktop never creates duplicates.
+ * - Updates previously assistant-synced hooks in place when ratio or usePersonalFactor changes.
+ * - Never overwrites user-customized Web hooks (persistent hooks whose note !== '同步自桌面助手'
+ *   or manually created ad-hoc hooks).
+ */
+export function reconcileAssistantHooksWithWebState(
+  matchedHooks: MatchedAssistantHook[],
+  existingPersistentHooks: PersistentHook[],
+  existingAdhocHooks: AdHocHook[],
+  options: {
+    baseStakeCents: number;
+    generateId: (prefix: string) => string;
+    nowIso?: string;
+    allowPersistentCreate?: boolean;
+    allowPersistentUpdate?: boolean;
+  }
+): ReconciledAssistantHooksPlan {
+  const nowIso = options.nowIso ?? new Date().toISOString();
+  const allowPersistAdd = options.allowPersistentCreate !== false;
+  const allowPersistUpd = options.allowPersistentUpdate !== false;
+  const nextAdhocHooks = [...existingAdhocHooks];
+  const persistentToAdd: PersistentHook[] = [];
+  const persistentToUpdate: ReconciledAssistantHooksPlan['persistentToUpdate'] = [];
+  let syncedPersistCount = 0;
+  let syncedSingleRoundCount = 0;
+
+  const activePersistByPair = new Map<string, PersistentHook>();
+  for (const h of existingPersistentHooks) {
+    if (!h.active) continue;
+    const pk = canonicalHookPairKey(h.playerAId, h.playerBId);
+    if (!activePersistByPair.has(pk)) {
+      activePersistByPair.set(pk, h);
+    }
+  }
+
+  for (const mh of matchedHooks) {
+    const wantIgnoreHandicap = !mh.usePersonalFactor;
+    const pk = canonicalHookPairKey(mh.playerAId, mh.playerBId);
+
+    if (mh.singleRound) {
+      // Find any 1v1 ad-hoc hook matching this unordered pair (A vs B or B vs A)
+      const existingIdx = nextAdhocHooks.findIndex(
+        (ah) =>
+          ah.opponentIds.length === 1 &&
+          canonicalHookPairKey(ah.challengerId, ah.opponentIds[0]) === pk
+      );
+      if (existingIdx < 0) {
+        nextAdhocHooks.push({
+          id: options.generateId('adhoc'),
+          label: `单局单挑 (${mh.ratioLabel})`,
+          challengerId: mh.playerAId,
+          opponentIds: [mh.playerBId],
+          stakePerOpponentCents: options.baseStakeCents,
+          resolution: 'metric',
+          scoreRatioA: mh.scoreRatioA,
+          scoreRatioB: mh.scoreRatioB,
+          ignoreHandicap: wantIgnoreHandicap,
+          source: 'assistant',
+        });
+        syncedSingleRoundCount += 1;
+      } else {
+        const cur = nextAdhocHooks[existingIdx];
+        if (isAssistantSyncedAdhocHook(cur)) {
+          const sameOrder =
+            cur.challengerId === mh.playerAId && cur.opponentIds[0] === mh.playerBId;
+          const nextLabel = `单局单挑 (${mh.ratioLabel})`;
+          if (
+            !sameOrder ||
+            cur.label !== nextLabel ||
+            (cur.scoreRatioA ?? 1) !== mh.scoreRatioA ||
+            (cur.scoreRatioB ?? 1) !== mh.scoreRatioB ||
+            Boolean(cur.ignoreHandicap) !== wantIgnoreHandicap ||
+            cur.source !== 'assistant'
+          ) {
+            nextAdhocHooks[existingIdx] = {
+              ...cur,
+              label: nextLabel,
+              challengerId: mh.playerAId,
+              opponentIds: [mh.playerBId],
+              scoreRatioA: mh.scoreRatioA,
+              scoreRatioB: mh.scoreRatioB,
+              ignoreHandicap: wantIgnoreHandicap,
+              source: 'assistant',
+            };
+            syncedSingleRoundCount += 1;
+          }
+        }
+      }
+    } else if (allowPersistAdd) {
+      const existing = activePersistByPair.get(pk);
+      if (!existing) {
+        const created: PersistentHook = {
+          id: options.generateId('hook'),
+          playerAId: mh.playerAId,
+          playerBId: mh.playerBId,
+          stakeCents: options.baseStakeCents,
+          metric: 'inherit',
+          active: true,
+          createdAt: nowIso,
+          note: '同步自桌面助手',
+          scoreRatioA: mh.scoreRatioA,
+          scoreRatioB: mh.scoreRatioB,
+          payoutRatioA: 1,
+          payoutRatioB: 1,
+          ignoreHandicap: wantIgnoreHandicap,
+        };
+        activePersistByPair.set(pk, created);
+        persistentToAdd.push(created);
+        syncedPersistCount += 1;
+      } else if (allowPersistUpd && existing.note === '同步自桌面助手') {
+        const sameOrder =
+          existing.playerAId === mh.playerAId && existing.playerBId === mh.playerBId;
+        const nextRatioA = sameOrder ? mh.scoreRatioA : mh.scoreRatioB;
+        const nextRatioB = sameOrder ? mh.scoreRatioB : mh.scoreRatioA;
+        if (
+          (existing.scoreRatioA ?? 1) !== nextRatioA ||
+          (existing.scoreRatioB ?? 1) !== nextRatioB ||
+          Boolean(existing.ignoreHandicap) !== wantIgnoreHandicap
+        ) {
+          persistentToUpdate.push({
+            hookId: existing.id,
+            patch: {
+              scoreRatioA: nextRatioA,
+              scoreRatioB: nextRatioB,
+              ignoreHandicap: wantIgnoreHandicap,
+            },
+          });
+          activePersistByPair.set(pk, {
+            ...existing,
+            scoreRatioA: nextRatioA,
+            scoreRatioB: nextRatioB,
+            ignoreHandicap: wantIgnoreHandicap,
+          });
+          syncedPersistCount += 1;
+        }
+      }
+    }
+  }
+
+  return {
+    nextAdhocHooks,
+    persistentToAdd,
+    persistentToUpdate,
+    syncedPersistCount,
+    syncedSingleRoundCount,
+  };
 }
 
 /** True when nothing has been typed into the draft yet (safe to re-arrange automatically). */

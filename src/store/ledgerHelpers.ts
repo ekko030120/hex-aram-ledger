@@ -153,6 +153,7 @@ export interface BuildBatchHooksOptions {
   scoreRatioB?: number;
   payoutRatioA?: number;
   payoutRatioB?: number;
+  ignoreHandicap?: boolean;
   now?: string;
   idPrefix?: string;
 }
@@ -213,6 +214,7 @@ export function buildBatchHooksForChallenger(
       ...(options.scoreRatioB ? { scoreRatioB: options.scoreRatioB } : {}),
       ...(options.payoutRatioA ? { payoutRatioA: options.payoutRatioA } : {}),
       ...(options.payoutRatioB ? { payoutRatioB: options.payoutRatioB } : {}),
+      ...(options.ignoreHandicap ? { ignoreHandicap: true } : {}),
     });
   });
 

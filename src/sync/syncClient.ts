@@ -625,7 +625,7 @@ export async function consumeRemoteIngest(
   roomCode: string,
   ingestId: string,
   pin?: string
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{ ok: boolean; status?: number; error?: string }> {
   try {
     const cleanCode = roomCode.trim().toUpperCase();
     const headers: Record<string, string> = {
@@ -648,9 +648,9 @@ export async function consumeRemoteIngest(
       }
     );
     if (!res.ok) {
-      return { ok: false, error: await parseErrorMessage(res) };
+      return { ok: false, status: res.status, error: await parseErrorMessage(res) };
     }
-    return { ok: true };
+    return { ok: true, status: res.status };
   } catch (err) {
     return {
       ok: false,

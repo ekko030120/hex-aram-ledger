@@ -84,6 +84,14 @@ func withLocalSecurityGuard(next http.Handler, actualPort int) http.Handler {
 				return
 			}
 		}
+		// On Windows, closing a Connection: close socket with unread request bytes in Winsock's
+		// receive buffer triggers a TCP RST (WinError 10054 / ERR_CONNECTION_RESET) that discards
+		// the HTTP 200 response on clients. Drain a bounded unread body cleanly for authorized requests.
+		if r.Body != nil && r.Method != http.MethodGet && r.Method != http.MethodHead {
+			defer func() {
+				_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, 64<<10))
+			}()
+		}
 		next.ServeHTTP(w, r)
 	})
 }
@@ -148,12 +156,16 @@ func tryHandoffToRunningInstance(dataDir, rawURI, server, room, pin string, show
 			_ = hResp.Body.Close()
 		}
 	}
-	openAppWindow(fmt.Sprintf("http://127.0.0.1:%d/%s", meta.Port, querySuffix))
+	openAppWindow(fmt.Sprintf("http://127.0.0.1:%d/%s", meta.Port, querySuffix), dataDir)
 	return true
 }
 
-func appProfileDir() string {
-	return filepath.Join(engine.DefaultDataDir(), "app-profile")
+func appProfileDir(dataDir string) string {
+	base := strings.TrimSpace(dataDir)
+	if base == "" {
+		base = engine.DefaultDataDir()
+	}
+	return filepath.Join(base, "app-profile")
 }
 
 // computeAdaptiveWindowSize picks a crisp logical DIP window size that stays comfortably
@@ -198,11 +210,11 @@ func computeAdaptiveWindowSize(physWorkW, physWorkH, dpi int) (int, int) {
 	return targetW, targetH
 }
 
-func openAppWindow(targetURL string) {
+func openAppWindow(targetURL string, dataDir string) {
 	if runtime.GOOS != "windows" {
 		return
 	}
-	profileDir := appProfileDir()
+	profileDir := appProfileDir(dataDir)
 	_ = os.MkdirAll(profileDir, 0o755)
 
 	workW, workH, dpi := queryPrimaryWorkAreaAndDPI()
@@ -436,6 +448,9 @@ func buildHandlerWithOptions(
 				select {
 				case <-timer.C:
 				case <-r.Context().Done():
+					timer.Stop()
+					return
+				case <-ctx.Done():
 					timer.Stop()
 					return
 				}
@@ -857,21 +872,12 @@ func buildHandlerWithOptions(
 		if rejectIfOfflineReadOnly(w) {
 			return
 		}
-		var body struct {
-			damage.ManualSettleInput
-			Mode damage.Mode `json:"mode,omitempty"`
-		}
+		var body damage.ManualSettleInput
 		if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&body); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "无效的请求体"})
 			return
 		}
-		if body.Mode != "" && body.Mode != eng.Damage().Mode() {
-			if err := eng.Damage().SetMode(body.Mode); err != nil {
-				writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
-				return
-			}
-		}
-		if _, err := eng.Damage().SettleManual(body.ManualSettleInput); err != nil {
+		if _, err := eng.Damage().SettleManual(body); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 			return
 		}
@@ -1921,6 +1927,7 @@ func main() {
 		UpdateServerURL:   strings.TrimSpace(*flagUpdateURL),
 		DisableAutoUpdate: disableAutoUpd,
 	})
+	defer eng.Close()
 	if protoOK {
 		eng.SetProtocolRegistered(true)
 	}
@@ -1980,15 +1987,18 @@ func main() {
 	}
 	var relaunching atomic.Bool
 	var uiConnected atomic.Bool
-	srv := &http.Server{Handler: buildHandlerWithOptions(
-		ctx,
-		eng,
-		actualPort,
-		cancel,
-		func() { uiConnected.Store(true) },
-		relaunchCfg,
-		func() { relaunching.Store(true) },
-	)}
+	srv := &http.Server{
+		ReadHeaderTimeout: 10 * time.Second,
+		Handler: buildHandlerWithOptions(
+			ctx,
+			eng,
+			actualPort,
+			cancel,
+			func() { uiConnected.Store(true) },
+			relaunchCfg,
+			func() { relaunching.Store(true) },
+		),
+	}
 	go func() {
 		_ = srv.Serve(ln)
 	}()
@@ -1998,14 +2008,15 @@ func main() {
 
 	var tr *tray.Tray
 	if !*flagHeadless {
+		trimmedDataDir := strings.TrimSpace(*flagDataDir)
 		tr = tray.Start(tray.Callbacks{
-			OnOpenUI: func() { openAppWindow(uiURL) },
+			OnOpenUI: func() { openAppWindow(uiURL, trimmedDataDir) },
 			OnBalloonClick: func() {
 				if eng.Updater().Snapshot().UpdateAvailable {
-					openAppWindow(appendQueryParam(uiURL, "update", "1"))
+					openAppWindow(appendQueryParam(uiURL, "update", "1"), trimmedDataDir)
 					return
 				}
-				openAppWindow(uiURL)
+				openAppWindow(uiURL, trimmedDataDir)
 			},
 			OnToggleHUD: func() { eng.ToggleHUD() },
 			OnCheckUpdate: func() {
@@ -2014,7 +2025,7 @@ func main() {
 					defer cCancel()
 					snap := eng.Updater().CheckNow(cCtx)
 					if snap.UpdateAvailable && snap.LatestVersion != "" {
-						openAppWindow(appendQueryParam(uiURL, "update", "1"))
+						openAppWindow(appendQueryParam(uiURL, "update", "1"), trimmedDataDir)
 					} else if snap.Phase == updater.PhaseError {
 						if tr != nil {
 							msg := snap.Error
@@ -2055,11 +2066,11 @@ func main() {
 					}
 				}
 				if !uiConnected.Load() && ctx.Err() == nil {
-					openAppWindow(uiURL)
+					openAppWindow(uiURL, trimmedDataDir)
 				}
 			}()
 		} else {
-			openAppWindow(uiURL)
+			openAppWindow(uiURL, trimmedDataDir)
 		}
 	}
 

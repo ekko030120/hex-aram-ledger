@@ -1491,5 +1491,106 @@ describe('additional edge cases & adversarial checks', () => {
     );
     expect(tieRes.persistentHookResults[0].winnerId).toBe('draw');
   });
+
+  it('v2.5.9 Bug #1: supports ignoreHandicap on PersistentHook and AdHocHook for EXE <-> Web parity', () => {
+    const players = makePlayers(5);
+    // p1 has personal handicap 1.5x (30,000 raw -> 45,000 weighted), p2 has 1.0x (35,000 raw -> 35,000 weighted)
+    players[0].handicapMultiplier = 1.5;
+    const rules = makeRuleSnapshot((r) => {
+      r.main.mode = 'grab_1';
+      r.metric.metricType = 'damage';
+      r.metric.applyHandicap = true;
+    });
+    const rawHook: PersistentHook = {
+      id: 'hk_raw',
+      playerAId: 'p1',
+      playerBId: 'p2',
+      stakeCents: 1000,
+      metric: 'inherit',
+      active: true,
+      createdAt: new Date().toISOString(),
+      ignoreHandicap: true,
+    };
+    const handicapHook: PersistentHook = {
+      id: 'hk_weighted',
+      playerAId: 'p1',
+      playerBId: 'p3',
+      stakeCents: 1000,
+      metric: 'inherit',
+      active: true,
+      createdAt: new Date().toISOString(),
+      ignoreHandicap: false,
+    };
+
+    const res = calculateRoundSettlement(
+      {
+        id: 'r_v259_hook_parity',
+        roundNumber: 1,
+        createdAt: new Date().toISOString(),
+        matchOutcome: 'win',
+        variantTags: [],
+        note: '',
+        voidScope: 'none',
+        luckySeed: 1,
+        ruleSnapshot: rules,
+        playerStats: makeStats(
+          [30000, 35000, 35000, 28000, 20000],
+          [{ handicapMultiplier: 1.5 }, {}, {}, {}, {}]
+        ),
+        persistentHookEntries: [],
+        adhocHooks: [
+          {
+            id: 'adhoc_raw',
+            label: '单局单挑 (1 : 1)',
+            challengerId: 'p1',
+            opponentIds: ['p2'],
+            stakePerOpponentCents: 500,
+            resolution: 'metric',
+            ignoreHandicap: true,
+          },
+          {
+            id: 'adhoc_weighted',
+            label: '单局单挑含系数',
+            challengerId: 'p1',
+            opponentIds: ['p3'],
+            stakePerOpponentCents: 500,
+            resolution: 'metric',
+            ignoreHandicap: false,
+          },
+        ],
+        bonusFines: [],
+        sideBets: [],
+      },
+      players,
+      [rawHook, handicapHook]
+    );
+
+    expect(res.zeroSumCheckCents).toBe(0);
+    // Persistent raw hook: p1(30k raw) vs p2(35k raw) => p2 wins (matches EXE usePersonalFactor=false)
+    const rawRes = res.persistentHookResults.find((h) => h.hookId === 'hk_raw')!;
+    expect(rawRes.winnerId).toBe('p2');
+    expect(rawRes.scoreA).toBe(30000);
+    expect(rawRes.scoreB).toBe(35000);
+    expect(rawRes.formulaNote).toContain('原始伤害直比');
+
+    // Persistent handicap hook: p1(45k weighted) vs p3(35k weighted) => p1 wins
+    const weightedRes = res.persistentHookResults.find((h) => h.hookId === 'hk_weighted')!;
+    expect(weightedRes.winnerId).toBe('p1');
+    expect(weightedRes.scoreA).toBe(45000);
+    expect(weightedRes.scoreB).toBe(35000);
+
+    // AdHoc raw hook: p1(30k) loses to p2(35k) -> p1 pays p2 500
+    const adhocRawTx = res.transfers.find(
+      (t) => t.category === 'adhoc_hook' && t.toPlayerId === 'p2' && t.fromPlayerId === 'p1'
+    );
+    expect(adhocRawTx?.amountCents).toBe(500);
+    expect(adhocRawTx?.note).toContain('原始伤害');
+
+    // AdHoc weighted hook: p1(45k) beats p3(35k) -> p3 pays p1 500
+    const adhocWeightedTx = res.transfers.find(
+      (t) => t.category === 'adhoc_hook' && t.toPlayerId === 'p1' && t.fromPlayerId === 'p3'
+    );
+    expect(adhocWeightedTx?.amountCents).toBe(500);
+  });
 });
 

@@ -86,6 +86,7 @@ import {
   isPlaceholderSeatName,
   isPristineDraftStats,
   matchAssistantHooksToRoomPlayers,
+  reconcileAssistantHooksWithWebState,
 } from '../sync/assistantSetup';
 import { AmountBadge } from './AmountBadge';
 import { AssistantSetupStrip } from './AssistantSetupStrip';
@@ -558,67 +559,27 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
       effectiveRoomPlayers,
       bindings
     );
-    let syncedPersistHooks = 0;
-    let syncedSingleRoundHooks = 0;
-    const nextAdhocHooks = [...res.draft.adhocHooks];
     const baseStake = defaultPerMemberStakeCents(res.draft.ruleSnapshot.main);
-    const activeHookPairs = new Set<string>(
-      room.persistentHooks
-        .filter((h) => h.active)
-        .map((h) =>
-          h.playerAId < h.playerBId
-            ? `${h.playerAId}\0${h.playerBId}`
-            : `${h.playerBId}\0${h.playerAId}`
-        )
-    );
-    for (const mh of matchedHooks) {
-      if (mh.singleRound) {
-        const exists = nextAdhocHooks.some(
-          (ah) =>
-            ah.challengerId === mh.playerAId &&
-            ah.opponentIds.length === 1 &&
-            ah.opponentIds[0] === mh.playerBId &&
-            (ah.scoreRatioA ?? 1) === mh.scoreRatioA &&
-            (ah.scoreRatioB ?? 1) === mh.scoreRatioB
-        );
-        if (!exists) {
-          nextAdhocHooks.push({
-            id: generateDraftId('adhoc'),
-            label: `单局单挑 (${mh.ratioLabel})`,
-            challengerId: mh.playerAId,
-            opponentIds: [mh.playerBId],
-            stakePerOpponentCents: baseStake,
-            resolution: 'metric',
-            scoreRatioA: mh.scoreRatioA,
-            scoreRatioB: mh.scoreRatioB,
-          });
-          syncedSingleRoundHooks += 1;
-        }
-      } else if (onAddHook) {
-        const pk =
-          mh.playerAId < mh.playerBId
-            ? `${mh.playerAId}\0${mh.playerBId}`
-            : `${mh.playerBId}\0${mh.playerAId}`;
-        if (!activeHookPairs.has(pk)) {
-          activeHookPairs.add(pk);
-          onAddHook({
-            id: generateDraftId('hook'),
-            playerAId: mh.playerAId,
-            playerBId: mh.playerBId,
-            stakeCents: baseStake,
-            metric: 'inherit',
-            active: true,
-            createdAt: new Date().toISOString(),
-            note: '同步自桌面助手',
-            scoreRatioA: mh.scoreRatioA,
-            scoreRatioB: mh.scoreRatioB,
-            payoutRatioA: 1,
-            payoutRatioB: 1,
-          });
-          syncedPersistHooks += 1;
-        }
+    const hookPlan = reconcileAssistantHooksWithWebState(
+      matchedHooks,
+      room.persistentHooks,
+      res.draft.adhocHooks,
+      {
+        baseStakeCents: baseStake,
+        generateId: generateDraftId,
+        allowPersistentCreate: Boolean(onAddHook),
+        allowPersistentUpdate: Boolean(onUpdateHook),
       }
+    );
+    for (const created of hookPlan.persistentToAdd) {
+      onAddHook?.(created);
     }
+    for (const upd of hookPlan.persistentToUpdate) {
+      onUpdateHook?.(upd.hookId, upd.patch);
+    }
+    const nextAdhocHooks = hookPlan.nextAdhocHooks;
+    const syncedPersistHooks = hookPlan.syncedPersistCount;
+    const syncedSingleRoundHooks = hookPlan.syncedSingleRoundCount;
 
     setDraft({
       ...res.draft,
@@ -696,6 +657,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
   const [qhScoreB, setQhScoreB] = useState('1');
   const [qhPayoutA, setQhPayoutA] = useState('1');
   const [qhPayoutB, setQhPayoutB] = useState('1');
+  const [qhIgnoreHandicap, setQhIgnoreHandicap] = useState(false);
   const [qhNote, setQhNote] = useState('');
 
   const startInlineRename = (playerId: string, currentName: string) => {
@@ -744,6 +706,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
     setQhScoreB('1');
     setQhPayoutA('1');
     setQhPayoutB('1');
+    setQhIgnoreHandicap(false);
     setQhNote(outStat && !preferPlayerId ? '场外把挂' : '');
     setQuickHookOpen(true);
     setOpenSidePanel('hooks');
@@ -790,8 +753,10 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
       scoreRatioB: srB,
       payoutRatioA: prA,
       payoutRatioB: prB,
+      ...(qhIgnoreHandicap ? { ignoreHandicap: true } : {}),
     });
     setQuickHookOpen(false);
+    setQhIgnoreHandicap(false);
     setQhNote('');
   };
 
@@ -3871,6 +3836,17 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                           className="w-12 px-1 py-0.5 rounded input-luxe text-center text-emerald-300 tabular-nums"
                         />
                       </div>
+                      <label
+                        className="inline-flex items-center gap-1 text-sky-200/90 cursor-pointer"
+                        title="勾选后按原始伤害直比，不乘个人系数"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={qhIgnoreHandicap}
+                          onChange={(e) => setQhIgnoreHandicap(e.target.checked)}
+                        />
+                        原始伤害直比(不含个人系数)
+                      </label>
                     </div>
                     {(() => {
                       const srA = normalizeHookRatio(Number(qhScoreA));
@@ -3982,12 +3958,42 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                                 系数 {formatHookRatioLabel(hook.payoutRatioA, hook.payoutRatioB)}
                               </span>
                             )}
+                            {hook.ignoreHandicap && (
+                              <span
+                                className="px-1.5 py-0.2 rounded bg-sky-500/15 text-sky-200 text-[10px] font-semibold"
+                                title="按原始伤害直比，不乘个人系数"
+                              >
+                                原始伤害
+                              </span>
+                            )}
                           </label>
                           <div className="flex items-center gap-1.5">
                             {hRes && (
                               <span className="text-emerald-300 font-medium">
                                 {hRes.winnerId === 'draw' ? '平局' : `${nameOf(hRes.winnerId)} 胜`}
                               </span>
+                            )}
+                            {!isReadOnlyView && onUpdateHook && (hook.ignoreHandicap || rules.metric.applyHandicap) && (
+                              <button
+                                type="button"
+                                title={
+                                  hook.ignoreHandicap
+                                    ? '当前按原始伤害直比，点击切换为含个人系数'
+                                    : '当前含个人系数，点击切换为按原始伤害直比'
+                                }
+                                onClick={() =>
+                                  onUpdateHook(hook.id, {
+                                    ignoreHandicap: !hook.ignoreHandicap,
+                                  })
+                                }
+                                className={`px-1.5 py-0.5 rounded text-[10px] cursor-pointer ${
+                                  hook.ignoreHandicap
+                                    ? 'bg-sky-500/18 border border-sky-400/35 text-sky-200'
+                                    : 'btn-ghost text-zinc-300'
+                                }`}
+                              >
+                                {hook.ignoreHandicap ? '切含系数' : '切原始伤害'}
+                              </button>
                             )}
                             {!isReadOnlyView && onUpdateHook && (
                               <button
@@ -4288,6 +4294,28 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                       <option value="manual_challenger_lose">挑战者败</option>
                       <option value="draw">平局</option>
                     </select>
+                    {ah.resolution === 'metric' && (
+                      <label
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-500/12 border border-sky-400/25 text-[10px] text-sky-200 cursor-pointer"
+                        title="勾选后按原始伤害直比，不乘个人系数"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={Boolean(ah.ignoreHandicap)}
+                          onChange={(e) =>
+                            setDraft((prev) => ({
+                              ...prev,
+                              adhocHooks: prev.adhocHooks.map((x) =>
+                                x.id === ah.id
+                                  ? { ...x, ignoreHandicap: e.target.checked }
+                                  : x
+                              ),
+                            }))
+                          }
+                        />
+                        原始伤害
+                      </label>
+                    )}
                     <button
                       type="button"
                       aria-label="删除临挂"
@@ -4306,13 +4334,13 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                       const srB = normalizeHookRatio(ah.scoreRatioB);
                       const prA = normalizeHookRatio(ah.payoutRatioA);
                       const prB = normalizeHookRatio(ah.payoutRatioB);
-                      if (srA === 1 && srB === 1 && prA === 1 && prB === 1) return null;
+                      if (!ah.ignoreHandicap && srA === 1 && srB === 1 && prA === 1 && prB === 1) return null;
                       const cName = nameOf(ah.challengerId);
                       const cWin = formatRanch(Math.round(ah.stakePerOpponentCents * prB), room.unitPreset, { withEmoji: false });
                       const cLose = formatRanch(Math.round(ah.stakePerOpponentCents * prA), room.unitPreset, { withEmoji: false });
                       return (
                         <div className="w-full text-[11px] text-zinc-400 pl-1">
-                          口径：{cName}(伤×{srA}) vs 对手(伤×{srB}) · 每家 {cName}胜得 {cWin} / 败让 {cLose}
+                          口径：{ah.ignoreHandicap ? '原始伤害直比(不含个人系数) · ' : ''}{cName}(伤×{srA}) vs 对手(伤×{srB}) · 每家 {cName}胜得 {cWin} / 败让 {cLose}
                         </div>
                       );
                     })()}
