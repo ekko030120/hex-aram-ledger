@@ -82,6 +82,7 @@ import {
   assistantModeToMainMode,
   assistantSetupSignature,
   computePlaceholderRenamesFromSetup,
+  defaultPerMemberStakeCents,
   isPlaceholderSeatName,
   isPristineDraftStats,
   matchAssistantHooksToRoomPlayers,
@@ -228,7 +229,8 @@ function applyAssistantSetupToRoundInput(
     prev.ruleSnapshot.main.baseStakeCents,
     prevMode,
     nextMode,
-    prev.ruleSnapshot.main.grab1PayoutStyle
+    prev.ruleSnapshot.main.grab1PayoutStyle,
+    prev.ruleSnapshot.main.custom10pVariant
   );
   const hasFactors = setup.players.some(
     (p) => !p.excluded && p.factorPct > 0 && p.factorPct !== 100
@@ -559,12 +561,16 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
     let syncedPersistHooks = 0;
     let syncedSingleRoundHooks = 0;
     const nextAdhocHooks = [...res.draft.adhocHooks];
-    const rawStake = Math.max(1, res.draft.ruleSnapshot.main.baseStakeCents || 10000);
-    // In web 212 mode, baseStakeCents is per team (= 2x per member); 1v1 hooks are per member.
-    const baseStake =
-      res.draft.ruleSnapshot.main.mode === 'mode_212'
-        ? Math.max(1, Math.round(rawStake / 2))
-        : rawStake;
+    const baseStake = defaultPerMemberStakeCents(res.draft.ruleSnapshot.main);
+    const activeHookPairs = new Set<string>(
+      room.persistentHooks
+        .filter((h) => h.active)
+        .map((h) =>
+          h.playerAId < h.playerBId
+            ? `${h.playerAId}\0${h.playerBId}`
+            : `${h.playerBId}\0${h.playerAId}`
+        )
+    );
     for (const mh of matchedHooks) {
       if (mh.singleRound) {
         const exists = nextAdhocHooks.some(
@@ -588,25 +594,29 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
           });
           syncedSingleRoundHooks += 1;
         }
-      } else if (
-        onAddHook &&
-        !hasActiveHookForPair(room.persistentHooks, mh.playerAId, mh.playerBId)
-      ) {
-        onAddHook({
-          id: generateDraftId('hook'),
-          playerAId: mh.playerAId,
-          playerBId: mh.playerBId,
-          stakeCents: baseStake,
-          metric: 'inherit',
-          active: true,
-          createdAt: new Date().toISOString(),
-          note: '同步自桌面助手',
-          scoreRatioA: mh.scoreRatioA,
-          scoreRatioB: mh.scoreRatioB,
-          payoutRatioA: 1,
-          payoutRatioB: 1,
-        });
-        syncedPersistHooks += 1;
+      } else if (onAddHook) {
+        const pk =
+          mh.playerAId < mh.playerBId
+            ? `${mh.playerAId}\0${mh.playerBId}`
+            : `${mh.playerBId}\0${mh.playerAId}`;
+        if (!activeHookPairs.has(pk)) {
+          activeHookPairs.add(pk);
+          onAddHook({
+            id: generateDraftId('hook'),
+            playerAId: mh.playerAId,
+            playerBId: mh.playerBId,
+            stakeCents: baseStake,
+            metric: 'inherit',
+            active: true,
+            createdAt: new Date().toISOString(),
+            note: '同步自桌面助手',
+            scoreRatioA: mh.scoreRatioA,
+            scoreRatioB: mh.scoreRatioB,
+            payoutRatioA: 1,
+            payoutRatioB: 1,
+          });
+          syncedPersistHooks += 1;
+        }
       }
     }
 
@@ -729,7 +739,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
       draft.playerStats[0].playerId;
     setQhPlayerA(aId);
     setQhPlayerB(bId);
-    setQhStake(String(fromCents(draft.ruleSnapshot.main.baseStakeCents || 10000)));
+    setQhStake(String(fromCents(defaultPerMemberStakeCents(draft.ruleSnapshot.main))));
     setQhScoreA('1');
     setQhScoreB('1');
     setQhPayoutA('1');
@@ -759,7 +769,10 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
     ) {
       return;
     }
-    const stakeCents = Math.max(1, toCents(Number(qhStake) || fromCents(draft.ruleSnapshot.main.baseStakeCents) || 100));
+    const stakeCents = Math.max(
+      1,
+      toCents(Number(qhStake) || fromCents(defaultPerMemberStakeCents(draft.ruleSnapshot.main)))
+    );
     const srA = normalizeHookRatio(Number(qhScoreA));
     const srB = normalizeHookRatio(Number(qhScoreB));
     const prA = normalizeHookRatio(Number(qhPayoutA));
@@ -1163,7 +1176,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
       pattern: 'one_pays_others',
       actorId: defaultActor,
       targetIds: [],
-      amountPerPersonCents: rules.main.baseStakeCents,
+      amountPerPersonCents: defaultPerMemberStakeCents(rules.main),
       augmentId: aug.id,
     };
     setDraft((prev) => ({
@@ -1189,7 +1202,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
       pattern,
       actorId: draft.playerStats[0].playerId,
       targetIds: pattern === 'direct' ? [draft.playerStats[1].playerId] : [],
-      amountPerPersonCents: rules.main.baseStakeCents,
+      amountPerPersonCents: defaultPerMemberStakeCents(rules.main),
     };
     setDraft((prev) => ({
       ...prev,
@@ -1260,16 +1273,31 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
     const hasAssistantFactors = payload.mappings.some(
       (m) => m.targetPlayerId && m.assistantFactorPct && m.assistantFactorPct !== 100
     );
+    const postSwitchBaseStake = assistantMode
+      ? adjustBaseStakeForModeSwitch(
+          rules.main.baseStakeCents,
+          rules.main.mode,
+          targetMode,
+          rules.main.grab1PayoutStyle,
+          rules.main.custom10pVariant
+        )
+      : rules.main.baseStakeCents;
+    const defaultFineCents = defaultPerMemberStakeCents({
+      mode: targetMode,
+      baseStakeCents: postSwitchBaseStake,
+      custom10pVariant: rules.main.custom10pVariant,
+    });
     const applied = applyMappedRowsToRoundStats(
       draft.playerStats,
       payload.mappings,
       room.players,
       {
         matchOutcome: payload.matchOutcome,
-        defaultFineCents: rules.main.baseStakeCents,
+        defaultFineCents,
         autoFlagBannedAugments: payload.autoFlagBannedAugments,
         applyFloorTo212: targetMode === 'mode_212',
         useAssistantGroups: Boolean(assistantMode),
+        excludeUnmappedSeats: true,
       }
     );
     setDraft((prev) => {
@@ -1280,7 +1308,8 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
           prev.ruleSnapshot.main.baseStakeCents,
           prev.ruleSnapshot.main.mode,
           targetMode,
-          prev.ruleSnapshot.main.grab1PayoutStyle
+          prev.ruleSnapshot.main.grab1PayoutStyle,
+          prev.ruleSnapshot.main.custom10pVariant
         );
         nextRules = {
           ...prev.ruleSnapshot,
@@ -1342,7 +1371,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
       label: is1v4 ? '1v4 围剿单挑' : '单局单挑 1v1',
       challengerId,
       opponentIds,
-      stakePerOpponentCents: rules.main.baseStakeCents,
+      stakePerOpponentCents: defaultPerMemberStakeCents(rules.main),
       resolution: 'metric',
     };
     setDraft((prev) => ({
@@ -1361,7 +1390,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
       label: '观战互动加分',
       fromPlayerId: p1.id,
       toPlayerId: p2.id,
-      amountCents: rules.main.baseStakeCents,
+      amountCents: defaultPerMemberStakeCents(rules.main),
     };
     setDraft((prev) => ({
       ...prev,
@@ -1820,7 +1849,8 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
             </span>
             {rules.main.mode !== 'none' && (
               <span className="px-2 py-0.5 rounded-md bg-white/[0.05] text-zinc-200 tabular-nums">
-                {rules.main.mode === 'mode_212'
+                {rules.main.mode === 'mode_212' ||
+                (rules.main.mode === 'custom_10p' && rules.main.custom10pVariant === 'dual_212')
                   ? `每队 ${formatRanch(rules.main.baseStakeCents, room.unitPreset, { withEmoji: false })}`
                   : `每局 ${formatRanch(rules.main.baseStakeCents, room.unitPreset, { withEmoji: false })}`}
               </span>
@@ -2009,7 +2039,8 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                 <div className="p-3 rounded-xl surface-recessed space-y-1.5">
                   <div className="flex items-center justify-between">
                     <span className="text-zinc-300 font-medium">
-                      {rules.main.mode === 'mode_212'
+                      {rules.main.mode === 'mode_212' ||
+                      (rules.main.mode === 'custom_10p' && rules.main.custom10pVariant === 'dual_212')
                         ? '每队基准分'
                         : rules.main.mode === 'grab_1' &&
                           rules.main.grab1PayoutStyle !== 'per_winner'
@@ -3846,7 +3877,10 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                       const srB = normalizeHookRatio(Number(qhScoreB));
                       const prA = normalizeHookRatio(Number(qhPayoutA));
                       const prB = normalizeHookRatio(Number(qhPayoutB));
-                      const base = Math.max(1, toCents(Number(qhStake) || fromCents(rules.main.baseStakeCents) || 100));
+                      const base = Math.max(
+                        1,
+                        toCents(Number(qhStake) || fromCents(defaultPerMemberStakeCents(rules.main)))
+                      );
                       const aWinGet = formatRanch(Math.round(base * prB), room.unitPreset, { withEmoji: false });
                       const bWinGet = formatRanch(Math.round(base * prA), room.unitPreset, { withEmoji: false });
                       const equivHint =

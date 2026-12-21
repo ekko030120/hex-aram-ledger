@@ -2334,6 +2334,8 @@ func (e *Engine) SetPlayerExcluded(playerID string, excluded bool) error {
 	}
 	if e.activeVote != nil && (e.activeVote.TargetPlayerID == playerID || e.activeVote.ExcludedPlayerID == playerID) {
 		e.activeVote = nil
+	} else {
+		e.syncActiveVoteRosterLocked()
 	}
 	e.groupsLocked = false
 	e.buildDefaultGroupsLocked(false)
@@ -2397,6 +2399,7 @@ func (e *Engine) AddPlayer(name string) (*Player, error) {
 	if len(e.activePlayersLocked()) > 5 && e.mode != ModeCustom10 && e.mode != ModeSolo {
 		e.mode = ModeCustom10
 	}
+	e.syncActiveVoteRosterLocked()
 	e.groupsLocked = false
 	e.buildDefaultGroupsLocked(false)
 	e.persistLocked()
@@ -2442,6 +2445,8 @@ func (e *Engine) RemovePlayer(playerID string) error {
 	e.hooks = keptHooks
 	if e.activeVote != nil && (e.activeVote.TargetPlayerID == playerID || e.activeVote.ExcludedPlayerID == playerID) {
 		e.activeVote = nil
+	} else {
+		e.syncActiveVoteRosterLocked()
 	}
 	if !e.isDemo {
 		e.rosterSource = "manual" // a hand edit: the lobby re-read keeps it until the lobby changes
@@ -3168,6 +3173,73 @@ func (e *Engine) evaluateVoteLocked(v *FactorVote) {
 		yesCount, v.TotalVoters, v.Needed-yesCount, v.Needed)
 }
 
+// syncActiveVoteRosterLocked reconciles a pending factor vote's voters, thresholds, and host
+// eligibility whenever AddPlayer / RemovePlayer / SetPlayerExcluded changes the active roster.
+func (e *Engine) syncActiveVoteRosterLocked() {
+	v := e.activeVote
+	if v == nil || v.Status != VotePending {
+		return
+	}
+	var target *Player
+	for i := range e.players {
+		if e.players[i].ID == v.TargetPlayerID && !e.players[i].Excluded {
+			target = &e.players[i]
+			break
+		}
+	}
+	if target == nil {
+		e.activeVote = nil
+		return
+	}
+	prevChoice := make(map[string]VoteChoice, len(v.Voters))
+	for _, b := range v.Voters {
+		prevChoice[b.PlayerID] = b.Choice
+	}
+	voters := make([]VoterBallot, 0, len(e.players))
+	excludedID := ""
+	excludedName := ""
+	for _, p := range e.players {
+		if p.Excluded {
+			continue
+		}
+		if p.ID == target.ID && !target.IsHost {
+			excludedID = p.ID
+			excludedName = p.Name
+			continue
+		}
+		choice, existed := prevChoice[p.ID]
+		if !existed || choice == "" {
+			if p.IsHost {
+				choice = ChoiceYes
+			} else {
+				choice = ChoicePending
+			}
+		}
+		voters = append(voters, VoterBallot{
+			PlayerID: p.ID,
+			Name:     p.Name,
+			IsHost:   p.IsHost,
+			Choice:   choice,
+		})
+	}
+	if len(voters) == 0 {
+		voters = append(voters, VoterBallot{
+			PlayerID: target.ID,
+			Name:     target.Name,
+			IsHost:   target.IsHost,
+			Choice:   ChoiceYes,
+		})
+	}
+	v.TargetName = target.Name
+	v.TargetIsHost = target.IsHost
+	v.ExcludedPlayerID = excludedID
+	v.ExcludedName = excludedName
+	v.Voters = voters
+	v.TotalVoters = len(voters)
+	v.Needed = NeededVotes(len(voters))
+	e.evaluateVoteLocked(v)
+}
+
 func cloneVote(v *FactorVote) *FactorVote {
 	if v == nil {
 		return nil
@@ -3250,7 +3322,7 @@ func (e *Engine) ApplyMatchIngestWithOptions(ing cloud.MatchIngestPayload, opts 
 	// and NEVER overwrite Tab 0!
 	useLiveRoster := false
 	isManualNonPlaceholder := e.rosterSource == "manual" && !e.isUntouchedDefaultSlotRosterLocked() && len(e.activePlayersLocked()) >= 2
-	if !opts.Historical && !opts.KeepLiveRoster && len(e.activePlayersLocked()) >= 2 && !e.isUntouchedDefaultSlotRosterLocked() {
+	if !opts.Historical && !opts.KeepLiveRoster && !opts.PreserveLiveSetup && len(e.activePlayersLocked()) >= 2 && !e.isUntouchedDefaultSlotRosterLocked() {
 		if isManualNonPlaceholder {
 			useLiveRoster = true
 		} else if e.rosterSource == "lcu" && liveActiveRosterMatchesIngest(e.players, ing.Players) && !liveRosterMissingConfirmedCrew(e.players, ing.Players, opts) {
@@ -3376,12 +3448,19 @@ func (e *Engine) ApplyMatchIngestWithOptions(ing cloud.MatchIngestPayload, opts 
 	}
 
 	savedMode := e.mode
-	if opts.ModeOverride != "" && opts.ModeOverride != e.mode {
+	savedGroups := cloneGroupsSlice(e.groups)
+	savedSwapped := e.groupsSwapped
+	modeOverridden := opts.ModeOverride != "" && opts.ModeOverride != e.mode
+	if modeOverridden {
 		e.mode = opts.ModeOverride
 	}
 	rr := e.buildSettledRoundLocked(ing.GameID, queueName, ing.GameDurationSec, inputs, bannedByPlayerID, allBanned, excludedNames)
-	e.mode = savedMode
-	if e.groupsLocked && !e.groupsFollowFloorsLocked() && rr.Mode != ModeSolo {
+	if modeOverridden {
+		e.mode = savedMode
+		e.groups = savedGroups
+		e.groupsSwapped = savedSwapped
+	}
+	if !modeOverridden && e.groupsLocked && !e.groupsFollowFloorsLocked() && rr.Mode != ModeSolo {
 		rr.GroupsCustomized = true
 	}
 	rr.ExcludedPlayers = excludedPlayers
@@ -3619,7 +3698,7 @@ func (e *Engine) settleDecoupledIngestLocked(ing cloud.MatchIngestPayload, queue
 		if !h.Active {
 			continue
 		}
-		if opts.Historical && h.SingleRound {
+		if (opts.Historical || opts.PreserveLiveSetup) && h.SingleRound {
 			continue
 		}
 		if activeRoundByID[h.PlayerAID] && activeRoundByID[h.PlayerBID] {
@@ -3664,11 +3743,12 @@ func (e *Engine) settleDecoupledIngestLocked(ing cloud.MatchIngestPayload, queue
 	e.players = savedPlayers
 	e.groups = savedGroups
 	e.hooks = savedHooks
+	e.groupsLocked = savedLocked
 	e.groupsSwapped = savedSwapped
 
 	if !opts.Historical {
 		e.completeSingleRoundHooksLocked(rr.HookResults)
-		if !rr.IsRemake {
+		if !rr.IsRemake && !opts.PreserveLiveSetup && decoupledRoundMatchesLiveTab0(e.players, ing.Players) {
 			for i := range e.players {
 				e.players[i].Floor = 0
 			}
@@ -3883,6 +3963,43 @@ func liveActiveRosterMatchesIngest(roster []Player, ingPlayers []cloud.MatchInge
 		if _, ok := matched[p.ID]; !ok {
 			return false
 		}
+	}
+	return activeCnt >= 2
+}
+
+// decoupledRoundMatchesLiveTab0 reports whether a decoupled non-historical settlement actually
+// belongs to Tab 0's current active roster and floor layout (so stale floors & 212 shuffle locks
+// can be cleared), rather than a delayed earlier match settling after Tab 0 moved to another crew
+// or a newer ChampSelect floor arrangement.
+func decoupledRoundMatchesLiveTab0(roster []Player, ingPlayers []cloud.MatchIngestPlayer) bool {
+	matched, _ := matchRosterToIngest(roster, ingPlayers, false)
+	activeCnt := 0
+	liveFloorCnt := 0
+	ingestFloorCnt := 0
+	for _, p := range roster {
+		if p.Excluded {
+			continue
+		}
+		activeCnt++
+		ip, ok := matched[p.ID]
+		if !ok {
+			return false
+		}
+		if p.Floor > 0 {
+			liveFloorCnt++
+		}
+		if ip.Floor > 0 {
+			ingestFloorCnt++
+		}
+		if p.Floor > 0 && ip.Floor > 0 && p.Floor != ip.Floor {
+			return false
+		}
+	}
+	// If Tab 0 already has live ChampSelect floors (>=2 active players) while the settling ingest
+	// carries no floor info at all (e.g. delayed match launched mid-game), treat Tab 0 as belonging
+	// to a newer ChampSelect rather than wiping its live floors and manual group lock.
+	if liveFloorCnt >= 2 && ingestFloorCnt == 0 {
+		return false
 	}
 	return activeCnt >= 2
 }
@@ -5412,19 +5529,35 @@ func (e *Engine) computeLeaderboardLocked() LeaderboardSummary {
 		currentHooksByID[h.ID] = h
 	}
 	playerNameByID := make(map[string]string, len(e.players))
+	for _, r := range e.history {
+		for _, g := range r.Groups {
+			for _, p := range g.Players {
+				if p.PlayerID != "" && p.Name != "" {
+					playerNameByID[p.PlayerID] = p.Name
+				}
+			}
+		}
+		for _, op := range r.OutsidePlayers {
+			if op.PlayerID != "" && op.Name != "" {
+				playerNameByID[op.PlayerID] = op.Name
+			}
+		}
+	}
 	for _, p := range e.players {
 		playerNameByID[p.ID] = p.Name
 	}
 
+	remarked := e.remarkedNamesLocked()
 	for _, r := range e.history {
 		if r.IsRemake {
 			remakeRounds++
 			continue
 		}
 		validRounds++
+		blocked := roundRemarkCollisions(r, remarked)
 		for _, g := range r.Groups {
 			for _, p := range g.Players {
-				k := leaderboardPlayerKey(p)
+				k := personKeyWithRemarks(p, remarked, blocked)
 				a, ok := byKey[k]
 				if !ok {
 					a = &agg{
@@ -5517,8 +5650,12 @@ func (e *Engine) computeLeaderboardLocked() LeaderboardSummary {
 					}
 				}
 				if matchedCur != nil {
+					swapped := matchedCur.PlayerAID == hk.PlayerBID && matchedCur.PlayerBID == hk.PlayerAID
 					hookID = matchedCur.ID
 					pAID, pBID = matchedCur.PlayerAID, matchedCur.PlayerBID
+					if swapped {
+						pAName, pBName = pBName, pAName
+					}
 					ratioLabel = FormatHookRatio(matchedCur.RatioA, matchedCur.RatioB)
 					active = matchedCur.Active
 					note = matchedCur.Note

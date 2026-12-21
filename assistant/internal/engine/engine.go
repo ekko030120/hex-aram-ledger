@@ -24,7 +24,7 @@ import (
 )
 
 // AppVersion is the semantic version of this binary (overridable via -ldflags -X).
-var AppVersion = "2.5.7"
+var AppVersion = "2.5.8"
 
 // SavedConfig persists non-sensitive assistant settings under %LOCALAPPDATA%\HexAramAssistant.
 type SavedConfig struct {
@@ -395,6 +395,11 @@ func New(opts Options) *Engine {
 	if code := protocol.NormalizeRoomCode(opts.InitialRoom); code != "" {
 		e.cfg.RoomCode = code
 		e.cfg.Pin = strings.TrimSpace(opts.InitialPin)
+		if e.cfg.Pin == "" {
+			if mb, ok := e.readAccountCloudBinding(ManualAccountID); ok && mb.RoomCode == code && mb.Pin != "" {
+				e.cfg.Pin = mb.Pin
+			}
+		}
 		// Explicit CLI --room / --uri launch carries a one-shot handoff intent so the first real LOL
 		// account that connects inherits this room without polluting _manual/cloud_binding.json.
 		e.pendingSessionBind = &AccountCloudBinding{
@@ -466,6 +471,18 @@ func (e *Engine) IsSafeToAutoInstall() bool {
 	default:
 		return false
 	}
+}
+
+// PendingForcedCloudBind returns any unpersisted forced cloud handoff (from hexaram:// or CLI --room)
+// so elevated/update relaunches preserve it (including its PIN) without ever overwriting persisted
+// per-account cloud_binding.json files.
+func (e *Engine) PendingForcedCloudBind() (AccountCloudBinding, bool) {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	if e.pendingSessionBind == nil || !e.pendingSessionBind.Force || e.pendingSessionBind.RoomCode == "" {
+		return AccountCloudBinding{}, false
+	}
+	return *e.pendingSessionBind, true
 }
 
 // Damage returns the authoritative damage-match rules engine.
@@ -2028,6 +2045,47 @@ func isPostGamePhase(phase string) bool {
 	return phase == "WaitingForStats" || phase == "PreEndOfGame" || phase == "EndOfGame"
 }
 
+// hasPendingPostGameLocked reports whether an async post-game settlement is still pending or in flight,
+// including when the user already clicked "Play Again" into Lobby / left to None before EOG finished.
+func (e *Engine) hasPendingPostGameLocked(curPhase string) bool {
+	if e.postGameInFlight || len(e.inFlightEog) > 0 {
+		return true
+	}
+	return isPostGamePhase(curPhase) && !e.postGameSettled
+}
+
+// reconcileAfterPostGameDrain applies any deferred Lobby poll or None cleanup once all in-flight EOG
+// goroutines finish, ensuring quick post-game Play Again / Leave Lobby transitions stay accurate
+// without wiping Tab 0's locked manual teams mid-settlement.
+func (e *Engine) reconcileAfterPostGameDrain(ctx context.Context, client *lcu.Client) {
+	e.mu.RLock()
+	stillBusy := e.postGameInFlight || len(e.inFlightEog) > 0
+	curPhase := e.phase
+	if client == nil {
+		client = e.lcuClient
+	}
+	e.mu.RUnlock()
+	if stillBusy || (ctx != nil && ctx.Err() != nil) {
+		return
+	}
+	switch curPhase {
+	case "Lobby":
+		if client != nil {
+			go e.pollLobby(ctx, client)
+		}
+	case "None":
+		e.clearLatestLobbyHandoff()
+		crewChanged := e.clearActiveMatchCrewContext()
+		lobbyCleared := e.damage.ClearLiveLobby()
+		if lobbyCleared {
+			e.addLog("info", "客户端当前不在游戏房间内，已清空实时大厅名单")
+		}
+		if crewChanged || lobbyCleared {
+			e.syncHUD()
+		}
+	}
+}
+
 func extractHistoryGames(hist map[string]any) []any {
 	if hist == nil {
 		return nil
@@ -2094,14 +2152,20 @@ func (e *Engine) handleWSEvent(ctx context.Context, client *lcu.Client, ev lcu.W
 	uri := lcu.NormalizeEventURI(ev.URI)
 	switch {
 	case uri == "/lol-lobby/v2/lobby" || strings.HasPrefix(uri, "/lol-lobby/v2/lobby/"):
+		e.mu.RLock()
+		curPhase := e.phase
+		if curPhase == "" && lastPhase != nil {
+			curPhase = *lastPhase
+		}
+		pendingPostGame := e.hasPendingPostGameLocked(curPhase)
+		e.mu.RUnlock()
+		// While post-game EOG settlement is still pending or in flight, ignore lobby member churn
+		// (e.g. a teammate leaving early or clicking Play Again) so Tab 0's roster and locked manual teams stay intact.
+		if pendingPostGame {
+			return
+		}
 		if strings.EqualFold(ev.EventType, "Delete") {
 			if uri == "/lol-lobby/v2/lobby" {
-				e.mu.RLock()
-				curPhase := e.phase
-				e.mu.RUnlock()
-				if curPhase == "" && lastPhase != nil {
-					curPhase = *lastPhase
-				}
 				if curPhase == "" || curPhase == "None" || curPhase == "Lobby" {
 					e.mu.Lock()
 					e.lobbySkipLabel = ""
@@ -2167,6 +2231,12 @@ func (e *Engine) handleWSEvent(ctx context.Context, client *lcu.Client, ev lcu.W
 
 func (e *Engine) pollLobby(ctx context.Context, client *lcu.Client) {
 	if client == nil {
+		return
+	}
+	e.mu.RLock()
+	pendingPostGame := e.hasPendingPostGameLocked(e.phase)
+	e.mu.RUnlock()
+	if pendingPostGame {
 		return
 	}
 	qCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
@@ -2424,6 +2494,11 @@ func (e *Engine) onPhaseTransition(ctx context.Context, client *lcu.Client, phas
 		}
 		e.postGameSettled = false
 		e.mu.Unlock()
+		if prev != "ReadyCheck" {
+			if e.damage.ClearLiveFloors() {
+				e.syncHUD()
+			}
+		}
 	case "FailedToLaunch", "TerminatedInError":
 		e.mu.Lock()
 		if !e.lastActiveGIDReachedInGame {
@@ -2439,6 +2514,9 @@ func (e *Engine) onPhaseTransition(ctx context.Context, client *lcu.Client, phas
 		e.sessionModeGID = ""
 		e.sessionFetchTried = ""
 		e.mu.Unlock()
+		if e.damage.ClearLiveFloors() {
+			e.syncHUD()
+		}
 	case "ChampSelect":
 		if prev != "ChampSelect" {
 			e.latchLobbyForMatch(prev == "Lobby" || prev == "Matchmaking" || prev == "ReadyCheck")
@@ -2507,6 +2585,7 @@ func (e *Engine) onPhaseTransition(ctx context.Context, client *lcu.Client, phas
 					e.mu.Lock()
 					e.postGameInFlight = false
 					e.mu.Unlock()
+					e.reconcileAfterPostGameDrain(ctx, client)
 				}()
 				e.fetchAndPushPostGame(ctx, client)
 			}()
@@ -2551,21 +2630,24 @@ func (e *Engine) onPhaseTransition(ctx context.Context, client *lcu.Client, phas
 		if shouldPollLobby {
 			e.lastLobbyPoll = time.Now()
 		}
+		pendingEog := e.postGameInFlight || len(e.inFlightEog) > 0
 		e.mu.Unlock()
 		if phase == "None" {
-			// Runs on every 2.5 s poll while the client is idle: only redraw when something changed,
-			// otherwise every open window would refetch and re-render forever.
-			e.clearLatestLobbyHandoff()
-			crewChanged := e.clearActiveMatchCrewContext()
-			lobbyCleared := e.damage.ClearLiveLobby()
-			if lobbyCleared {
-				e.addLog("info", "客户端当前不在游戏房间内，已清空实时大厅名单")
-			}
-			if crewChanged || lobbyCleared {
-				e.syncHUD()
+			if !pendingEog {
+				// Runs on every 2.5 s poll while the client is idle: only redraw when something changed,
+				// otherwise every open window would refetch and re-render forever.
+				e.clearLatestLobbyHandoff()
+				crewChanged := e.clearActiveMatchCrewContext()
+				lobbyCleared := e.damage.ClearLiveLobby()
+				if lobbyCleared {
+					e.addLog("info", "客户端当前不在游戏房间内，已清空实时大厅名单")
+				}
+				if crewChanged || lobbyCleared {
+					e.syncHUD()
+				}
 			}
 		} else if phase == "Lobby" || phase == "Matchmaking" {
-			if inGamePhase(prev) {
+			if !pendingEog && (inGamePhase(prev) || prev == "ReadyCheck" || prev == "FailedToLaunch" || prev == "TerminatedInError") {
 				if e.damage.ClearLiveFloors() {
 					e.syncHUD()
 				}
@@ -2578,7 +2660,7 @@ func (e *Engine) onPhaseTransition(ctx context.Context, client *lcu.Client, phas
 				e.crew.mu.Unlock()
 			}
 		}
-		if shouldPollLobby {
+		if shouldPollLobby && !pendingEog {
 			e.pollLobby(ctx, client)
 		}
 	}
@@ -3644,6 +3726,7 @@ func (e *Engine) processEogPayload(ctx context.Context, client *lcu.Client, eog 
 		e.mu.Lock()
 		delete(e.inFlightEog, gid)
 		e.mu.Unlock()
+		e.reconcileAfterPostGameDrain(ctx, client)
 	}()
 
 	e.mu.RLock()
@@ -3792,7 +3875,7 @@ func (e *Engine) recordCoplayFromIngest(payload cloud.MatchIngestPayload, create
 }
 
 func (e *Engine) deliverMatchIngestFull(ctx context.Context, client *lcu.Client, payload cloud.MatchIngestPayload, allowAlreadySeen bool, createdAtMs int64) {
-	_ = e.deliverMatchIngestFullWithLiveGroups(ctx, client, payload, allowAlreadySeen, createdAtMs, "", true, false)
+	_ = e.deliverMatchIngestFullWithLiveGroups(ctx, client, payload, allowAlreadySeen, createdAtMs, "", true, !allowAlreadySeen)
 }
 
 func (e *Engine) deliverMatchIngestFullWithMode(ctx context.Context, client *lcu.Client, payload cloud.MatchIngestPayload, allowAlreadySeen bool, createdAtMs int64, modeOverride damage.Mode) {
@@ -3818,12 +3901,21 @@ func (e *Engine) deliverMatchIngestFullWithLiveGroups(ctx context.Context, clien
 	}
 
 	payloadCopy := payload
+	isManualImport := allowAlreadySeen
 	e.mu.Lock()
-	e.liveTelemetry = nil
-	e.liveTelemetrySeq++
-	cancelChamp := e.cancelChampPush
-	e.cancelChampPush = nil
-	e.postGameSettled = true
+	curPhase := e.phase
+	curActiveGID := e.lastActiveGameID
+	liveInNewerMatch := !isManualImport && (curPhase == "ChampSelect" ||
+		((curPhase == "GameStart" || curPhase == "InProgress" || curPhase == "Reconnect") &&
+			curActiveGID != "" && payloadCopy.GameID != "" && curActiveGID != payloadCopy.GameID))
+	var cancelChamp context.CancelFunc
+	if !liveInNewerMatch {
+		e.liveTelemetry = nil
+		e.liveTelemetrySeq++
+		cancelChamp = e.cancelChampPush
+		e.cancelChampPush = nil
+		e.postGameSettled = true
+	}
 	srv := e.cfg.ServerURL
 	code := e.cfg.RoomCode
 	pin := e.cfg.Pin
@@ -3846,8 +3938,11 @@ func (e *Engine) deliverMatchIngestFullWithLiveGroups(ctx context.Context, clien
 	var ingestOpts damage.IngestOptions
 	ingestOpts.PlayedAtMs = createdAtMs
 	ingestOpts.ModeOverride = modeOverride
-	ingestOpts.UseLiveGroupsIfMatching = useLiveGroupsIfMatching
-	isManualImport := allowAlreadySeen
+	ingestOpts.UseLiveGroupsIfMatching = useLiveGroupsIfMatching && !liveInNewerMatch
+	if liveInNewerMatch {
+		ingestOpts.KeepLiveRoster = true
+		ingestOpts.PreserveLiveSetup = true
+	}
 	if isManualImport {
 		ingestOpts.Historical = true
 		ingestOpts.KeepLiveRoster = true

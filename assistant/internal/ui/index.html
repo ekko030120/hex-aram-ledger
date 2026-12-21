@@ -2692,7 +2692,7 @@
           <span class="sub-tag" id="sideUpdateStatusTag">检测中</span>
         </div>
         <div style="font-size:12px;color:var(--text-sec);" id="sideUpdateSummary">
-          当前版本 v2.5.7 · 支持内置校验与一键热更新
+          当前版本 v2.5.8 · 支持内置校验与一键热更新
         </div>
         <div class="btn-row">
           <button type="button" class="btn btn-sm" id="sideCheckUpdateBtn" onclick="checkForUpdates(true)">检查更新</button>
@@ -2712,7 +2712,7 @@
       <div class="side-sec">
         <div class="side-sec-title">
           <span>客户端连接诊断</span>
-          <span class="sub-tag" id="verTag">v2.5.7</span>
+          <span class="sub-tag" id="verTag">v2.5.8</span>
         </div>
         <div class="diag-row"><span>本机客户端 (LCU)</span><strong id="diagLcu">检测中</strong></div>
         <div class="diag-row"><span>WebSocket 实时流</span><strong id="diagWs">待机</strong></div>
@@ -2974,6 +2974,15 @@
       lastSysKey: '',
       lastOkAt: 0
     };
+
+    function applyDirectSysSnapshot(nextSys) {
+      if (!nextSys) return;
+      const nextSeq = ++live.reqSeq;
+      live.appliedSysSeq = nextSeq;
+      live.lastOkAt = Date.now();
+      live.lastSysKey = JSON.stringify(nextSys);
+      state.sys = nextSys;
+    }
 
     function scheduleRefresh(delay = 0, wantDamage = true) {
       if (wantDamage) live.wantDamage = true;
@@ -3341,7 +3350,7 @@
           body: JSON.stringify({ version: state.disclaimerVersion })
         });
         if (res.ok) {
-          state.sys = await res.json();
+          applyDirectSysSnapshot(await res.json());
         }
       } catch {}
     }
@@ -3882,7 +3891,7 @@
             return `
               <div class="player-row" style="border-color:var(--accent);background:var(--accent-soft);">
                 <div class="inline-rename-row">
-                  <input type="text" id="inlineRenameInput" maxlength="24" value="${esc(p.name)}" placeholder="输入主播/自定义昵称" onkeydown="onRenameInputKey(event, '${esc(p.id)}')" />
+                  <input type="text" id="inlineRenameInput" maxlength="24" value="${esc(p.name)}" placeholder="输入主播/自定义昵称" data-action="rename-input" data-pid="${esc(p.id)}" />
                   <button type="button" class="btn btn-primary btn-sm" data-action="rename-save" data-pid="${esc(p.id)}">保存</button>
                   ${canRestore ? `<button type="button" class="btn btn-sm" data-action="rename-restore" data-pid="${esc(p.id)}" title="还原为原游戏ID：${esc(p.gameName)}">还原</button>` : ''}
                   <button type="button" class="btn btn-sm" data-action="rename-cancel">取消</button>
@@ -4869,7 +4878,7 @@
         </div>
       `;
 
-      const totalSettledPlayers = (r.groups || []).reduce((acc, g) => acc + (g.players || []).length, 0);
+      const totalSettledPlayers = (r.groups || []).reduce((acc, g) => acc + (g.players || []).length, 0) + (r.outsidePlayers || []).length;
       const canKickTeamStranger = !readOnly && r.mode !== 'custom10' && totalSettledPlayers > 2;
 
       const cardsHtml = (r.groups || []).map((g, idx) => {
@@ -4941,7 +4950,13 @@
           ${r.outsidePlayers.map(op => {
             const isSwapSrc = state.roundSwapPick && state.roundSwapPick.roundId === r.id && state.roundSwapPick.playerId === op.playerId;
             const outCtrlHtml = renderRoundTeamControls(op.playerId, 'OUT');
-            return `<span class="sp-pill ${isSwapSrc ? 'round-swap-selected' : ''}" style="padding:3px 9px;"><span>${esc(op.name)}${op.championName ? ` (${esc(op.championName)})` : ''} · 原始 <strong>${fmtNum(op.rawDamage)}</strong></span>${outCtrlHtml ? `<span class="sp-pill-actions">${outCtrlHtml}</span>` : ''}</span>`;
+            const outKickBtnHtml = canKickTeamStranger
+              ? `<button type="button" class="mini-icon-btn danger-soft" style="height:22px;padding:0 5px;font-size:10.5px;" data-action="exclude-round-player" data-rid="${esc(r.id)}" data-pid="${esc(op.playerId)}" title="将该玩家标为路人并重算本局">×路人</button>`
+              : '';
+            const outActionsHtml = (outCtrlHtml || outKickBtnHtml)
+              ? `<span class="sp-pill-actions">${outCtrlHtml}${outKickBtnHtml}</span>`
+              : '';
+            return `<span class="sp-pill ${isSwapSrc ? 'round-swap-selected' : ''}" style="padding:3px 9px;"><span><span title="${esc(op.gameName && op.gameName !== op.name ? '游戏ID：' + op.gameName : '')}">${esc(op.name)}</span>${remarkBtnHtml(op)}${op.championName ? ` (${esc(op.championName)})` : ''} · 原始 <strong>${fmtNum(op.rawDamage)}</strong></span>${outActionsHtml}</span>`;
           }).join('')}
         </div>
       ` : '';
@@ -5365,7 +5380,7 @@
     function renderSideDiagnostics() {
       const sys = state.sys;
       if (!sys) return;
-      document.getElementById('verTag').textContent = 'v' + (sys.version || '2.5.7');
+      document.getElementById('verTag').textContent = 'v' + (sys.version || '2.5.8');
       const autoSoloChk = document.getElementById('autoRecordSoloChk');
       if (autoSoloChk) autoSoloChk.checked = Boolean(sys.autoRecordSolo);
       const sepLedgersChk = document.getElementById('separateLedgersChk');
@@ -6201,7 +6216,7 @@
       if (!pc) return;
       try {
         const res = await postJSON('/api/crew/confirm', { gameId: pc.gameId, action });
-        if (res.status) state.sys = res.status;
+        if (res.status) applyDirectSysSnapshot(res.status);
         if (res.damage) {
           state.damage = res.damage;
           syncKnownRoundFromDamage(res.damage);
@@ -6218,7 +6233,7 @@
 
     async function dismissSoloSkipNotice() {
       try {
-        state.sys = await postJSON('/api/crew/dismiss-solo-notice', {});
+        applyDirectSysSnapshot(await postJSON('/api/crew/dismiss-solo-notice', {}));
         renderAll();
       } catch (e) { showToast(e.message); }
     }
@@ -6227,7 +6242,7 @@
       const gid = state.sys?.lastSoloSkipGameId || '';
       try {
         const res = await postJSON('/api/crew/accept-solo', { gameId: gid });
-        if (res.status) state.sys = res.status;
+        if (res.status) applyDirectSysSnapshot(res.status);
         if (res.damage) {
           state.damage = res.damage;
           syncKnownRoundFromDamage(res.damage);
@@ -6240,7 +6255,7 @@
 
     async function toggleAutoRecordSolo(enabled) {
       try {
-        state.sys = await postJSON('/api/prefs/solo-guard', { autoRecordSolo: Boolean(enabled) });
+        applyDirectSysSnapshot(await postJSON('/api/prefs/solo-guard', { autoRecordSolo: Boolean(enabled) }));
         renderAll();
         showToast(enabled
           ? '已开启：单排路人局也会自动计入并推送云端'
@@ -6252,7 +6267,7 @@
       const chk = document.getElementById('separateLedgersChk');
       if (chk) chk.disabled = true;
       try {
-        state.sys = await postJSON('/api/prefs/account-ledgers', { separateAccountLedgers: Boolean(enabled) });
+        applyDirectSysSnapshot(await postJSON('/api/prefs/account-ledgers', { separateAccountLedgers: Boolean(enabled) }));
         state.archiveLoadedAt = 0;
         state.archiveView = null;
         await refreshData({ force: true, damage: true });
@@ -6858,7 +6873,7 @@
     async function exitOfflineCheckout() {
       try {
         const res = await postJSON('/api/account/exit-offline-checkout', {});
-        if (res.status) state.sys = res.status;
+        if (res.status) applyDirectSysSnapshot(res.status);
         if (res.damage) {
           handleAccountContextChange(res.status || state.sys, res.damage);
           state.damage = res.damage;
@@ -7435,7 +7450,7 @@
         }
       }
       if (sideSum) {
-        const curV = u.currentVersion || sys.version || '2.5.7';
+        const curV = u.currentVersion || sys.version || '2.5.8';
         const checked = u.checkedAt ? ` · 上次检查 ${u.checkedAt}` : '';
         if (u.updateAvailable && u.latestVersion) {
           sideSum.textContent = `当前 v${curV} → 最新 v${u.latestVersion}${u.downloadSize ? ' (' + fmtMB(u.downloadSize) + ')' : ''}${checked}`;
@@ -7575,7 +7590,7 @@
         } else if (res.phase === 'error') {
           showToast('检查更新失败：' + (res.error || '网络异常'));
         } else {
-          showToast(`当前 v${res.currentVersion || state.sys?.version || '2.5.7'} 已是最新版本`);
+          showToast(`当前 v${res.currentVersion || state.sys?.version || '2.5.8'} 已是最新版本`);
         }
       } catch (e) {
         showToast('检查更新失败：' + e.message);
@@ -7826,6 +7841,11 @@
     });
 
     document.addEventListener('keydown', (ev) => {
+      const renameInput = ev.target && ev.target.closest ? ev.target.closest('[data-action="rename-input"]') : null;
+      if (renameInput) {
+        onRenameInputKey(ev, renameInput.dataset.pid || '');
+        return;
+      }
       if (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') {
         if (ev.ctrlKey || ev.altKey || ev.metaKey || ev.shiftKey) return;
         const activeEl = document.activeElement;

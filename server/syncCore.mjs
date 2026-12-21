@@ -962,6 +962,16 @@ export function createSyncServer(options = {}) {
   );
   const maxSseClientsPerRoom = parsePositiveInt(options.maxSseClientsPerRoom, 50, 1);
   const maxTotalSseClients = parsePositiveInt(options.maxTotalSseClients, 1000, 1);
+  const assistantSetupKeepaliveMs = parsePositiveInt(
+    options.assistantSetupKeepaliveMs,
+    2 * 60_000,
+    50
+  );
+  const assistantClientKeepaliveMs = parsePositiveInt(
+    options.assistantClientKeepaliveMs,
+    10 * 60_000,
+    50
+  );
   const rateLimitCfg = {
     disabled: Boolean(options.rateLimits?.disabled),
     createRoomPerHour: parseNonNegInt(options.rateLimits?.createRoomPerHour, 60),
@@ -986,8 +996,11 @@ export function createSyncServer(options = {}) {
   /** Latest mode / grouping mirrored from the host's desktop assistant (in memory, re-sent every 45s). */
   /** @type {Map<string, any>} */
   const assistantSetupByRoom = new Map();
+  /** Last wall-clock ms when assistant_setup was broadcast over SSE for each room (keeps client 5m expiry fresh). */
+  /** @type {Map<string, number>} */
+  const assistantSetupLastBroadcastAtByRoom = new Map();
   /** Ephemeral connected desktop assistant version metadata per room (never persisted to disk). */
-  /** @type {Map<string, { version: string, isLegacy: boolean, senderName: string, seenAt: string, lastBroadcast?: { version: string, isLegacy: boolean, outdated: boolean, latestVersion: string } }>} */
+  /** @type {Map<string, { version: string, isLegacy: boolean, senderName: string, seenAt: string, lastBroadcastAtMs?: number, lastBroadcast?: { version: string, isLegacy: boolean, outdated: boolean, latestVersion: string } }>} */
   const assistantClientByRoom = new Map();
   /** @type {Map<string, Set<{ res: http.ServerResponse, clientId: string, nickname: string, role: string, connectedAt: string }>>} */
   const sseByRoom = new Map();
@@ -1574,6 +1587,7 @@ export function createSyncServer(options = {}) {
     // The assistant re-sends its setup every 45s; 5 minutes of silence means it was closed.
     if (!entry.active || !Number.isFinite(ts) || nowMs - ts > 5 * 60_000) {
       assistantSetupByRoom.delete(roomCode);
+      assistantSetupLastBroadcastAtByRoom.delete(roomCode);
       return null;
     }
     return entry;
@@ -1635,13 +1649,15 @@ export function createSyncServer(options = {}) {
       }
     }
 
+    const nowMs = Date.now();
     const prevEntry = assistantClientByRoom.get(roomCode) || null;
     const prevBroadcast = prevEntry?.lastBroadcast || null;
     const nextEntry = {
       version,
       isLegacy,
       senderName: clampText(senderName || body?.senderName || prevEntry?.senderName || '', 40),
-      seenAt: new Date().toISOString(),
+      seenAt: new Date(nowMs).toISOString(),
+      lastBroadcastAtMs: prevEntry?.lastBroadcastAtMs || 0,
     };
     const nextView = buildAssistantClientView(nextEntry);
     nextEntry.lastBroadcast = {
@@ -1650,15 +1666,19 @@ export function createSyncServer(options = {}) {
       outdated: nextView.outdated,
       latestVersion: nextView.latestVersion,
     };
-    assistantClientByRoom.set(roomCode, nextEntry);
     const changed =
       !prevBroadcast ||
       prevBroadcast.version !== nextView.version ||
       prevBroadcast.isLegacy !== nextView.isLegacy ||
       prevBroadcast.outdated !== nextView.outdated ||
       prevBroadcast.latestVersion !== nextView.latestVersion;
-    if (changed) {
+    const keepaliveDue = !prevEntry || nowMs - (prevEntry.lastBroadcastAtMs || 0) >= assistantClientKeepaliveMs;
+    if (changed || keepaliveDue) {
+      nextEntry.lastBroadcastAtMs = nowMs;
+      assistantClientByRoom.set(roomCode, nextEntry);
       broadcast(roomCode, 'assistant_client', { roomCode, client: nextView });
+    } else {
+      assistantClientByRoom.set(roomCode, nextEntry);
     }
   }
 
@@ -1741,6 +1761,7 @@ export function createSyncServer(options = {}) {
         rooms.delete(code);
         liveTelemetryByRoom.delete(code);
         assistantSetupByRoom.delete(code);
+        assistantSetupLastBroadcastAtByRoom.delete(code);
         assistantClientByRoom.delete(code);
         deletePersistedRoom(code);
         removed += 1;
@@ -2446,6 +2467,7 @@ export function createSyncServer(options = {}) {
             rooms.delete(roomCode);
             liveTelemetryByRoom.delete(roomCode);
             assistantSetupByRoom.delete(roomCode);
+            assistantSetupLastBroadcastAtByRoom.delete(roomCode);
             assistantClientByRoom.delete(roomCode);
             deletePersistedRoom(roomCode);
             sendJson(res, 200, { ok: true, roomCode });
@@ -2736,6 +2758,7 @@ export function createSyncServer(options = {}) {
             if (body && body.disconnect === true) {
               const hadClient = assistantClientByRoom.delete(roomCode);
               const hadSetup = assistantSetupByRoom.delete(roomCode);
+              assistantSetupLastBroadcastAtByRoom.delete(roomCode);
               const hadTelemetry = liveTelemetryByRoom.delete(roomCode);
               if (hadClient) {
                 broadcast(roomCode, 'assistant_client', { roomCode, client: null });
@@ -2772,8 +2795,16 @@ export function createSyncServer(options = {}) {
             record.lastActiveAt = validated.setup.updatedAt;
             const strip = (v) => (v ? { ...v, updatedAt: '', rev: 0 } : null);
             const changed = JSON.stringify(strip(prev)) !== JSON.stringify(strip(setup));
-            if (changed) {
+            const nowMs = Date.now();
+            const lastBcastMs = assistantSetupLastBroadcastAtByRoom.get(roomCode) || 0;
+            const keepaliveDue = Boolean(setup) && nowMs - lastBcastMs >= assistantSetupKeepaliveMs;
+            if (changed || keepaliveDue) {
               broadcast(roomCode, 'assistant_setup', { roomCode, setup });
+              if (setup) {
+                assistantSetupLastBroadcastAtByRoom.set(roomCode, nowMs);
+              } else {
+                assistantSetupLastBroadcastAtByRoom.delete(roomCode);
+              }
             }
             sendJson(res, 200, { ok: true, setup, changed });
           } catch (err) {

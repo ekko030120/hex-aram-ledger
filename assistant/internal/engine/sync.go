@@ -60,15 +60,17 @@ func (h *uiHub) count() int {
 
 // setupSyncState tracks pushes of the assistant's mode / groups to the bound cloud room.
 type setupSyncState struct {
-	mu          sync.Mutex
-	timer       *time.Timer
-	lastSig     string
-	lastRoom    string
-	lastPushAt  time.Time
-	unsupported bool // cloud server predates /assistant-setup (old deployment)
-	lastErr     string
-	pushedRev   uint64
-	lastActive  bool // last successful push carried a real (non-demo, non-placeholder) setup
+	mu             sync.Mutex
+	timer          *time.Timer
+	inFlightCancel context.CancelFunc
+	lastSig        string
+	lastRoom       string
+	lastPushAt     time.Time
+	unsupported    bool // cloud server predates /assistant-setup (old deployment)
+	lastErr        string
+	pushedRev      uint64
+	lastActive     bool // last successful push carried a real (non-demo, non-placeholder) setup
+	shuttingDown   bool // prevents late background setup pushes after clean shutdown disconnect
 }
 
 // SubscribeUI returns a channel signalled whenever damage state or client status changes.
@@ -307,6 +309,9 @@ func setupSignature(s cloud.AssistantSetupPayload) string {
 func (e *Engine) scheduleSetupPush(delay time.Duration) {
 	e.setup.mu.Lock()
 	defer e.setup.mu.Unlock()
+	if e.setup.shuttingDown {
+		return
+	}
 	if e.setup.timer != nil {
 		e.setup.timer.Stop()
 	}
@@ -355,6 +360,10 @@ func (e *Engine) pushAssistantSetup(ctx context.Context, force bool) {
 	sig := setupSignature(setup)
 
 	e.setup.mu.Lock()
+	if e.setup.shuttingDown {
+		e.setup.mu.Unlock()
+		return
+	}
 	if e.setup.unsupported && e.setup.lastRoom == code {
 		e.setup.mu.Unlock()
 		return
@@ -367,13 +376,31 @@ func (e *Engine) pushAssistantSetup(ctx context.Context, force bool) {
 		e.setup.mu.Unlock()
 		return
 	}
+	pushCtx, pushCancel := context.WithCancel(ctx)
+	if e.setup.inFlightCancel != nil {
+		e.setup.inFlightCancel()
+	}
+	e.setup.inFlightCancel = pushCancel
 	e.setup.mu.Unlock()
+	defer pushCancel()
 
 	setup.SenderName = sender
 	setup.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-	err := e.cloudClient.PushAssistantSetup(ctx, srv, code, pin, setup)
+	err := e.cloudClient.PushAssistantSetup(pushCtx, srv, code, pin, setup)
+
+	// Re-verify the bound room did not change (or unbind) while the HTTP call was in flight.
+	e.mu.RLock()
+	stillSameTarget := e.cloudStatus == "connected" && e.cfg.RoomCode == code && e.cfg.ServerURL == srv
+	e.mu.RUnlock()
+	if !stillSameTarget {
+		return
+	}
 
 	e.setup.mu.Lock()
+	if e.setup.shuttingDown {
+		e.setup.mu.Unlock()
+		return
+	}
 	if err != nil {
 		var httpErr *cloud.HTTPError
 		firstErr := e.setup.lastErr == ""
@@ -462,10 +489,14 @@ func (e *Engine) resetSetupSyncForRebind() {
 // notifyAssistantDisconnected tells a previously bound cloud room that this desktop assistant
 // unbound from it so web viewers clear the live connected badge right away instead of waiting for TTL.
 func (e *Engine) notifyAssistantDisconnected(serverURL, roomCode, pin string) {
+	e.notifyAssistantDisconnectedWithTimeout(serverURL, roomCode, pin, 3*time.Second)
+}
+
+func (e *Engine) notifyAssistantDisconnectedWithTimeout(serverURL, roomCode, pin string, timeout time.Duration) {
 	if !protocol.IsValidRoomCode(roomCode) {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	_ = e.cloudClient.PushAssistantSetup(ctx, serverURL, roomCode, pin, cloud.AssistantSetupPayload{
 		Active:     false,
@@ -474,6 +505,33 @@ func (e *Engine) notifyAssistantDisconnected(serverURL, roomCode, pin string) {
 		Players:    []cloud.AssistantSetupPlayer{},
 		UpdatedAt:  time.Now().UTC().Format(time.RFC3339),
 	})
+}
+
+// NotifyShutdownDisconnect notifies the bound cloud room synchronously on graceful quit so Web tabs
+// clear the "桌面助手已连" badge immediately instead of waiting for server TTL.
+func (e *Engine) NotifyShutdownDisconnect() {
+	e.setup.mu.Lock()
+	e.setup.shuttingDown = true
+	if e.setup.timer != nil {
+		e.setup.timer.Stop()
+		e.setup.timer = nil
+	}
+	if e.setup.inFlightCancel != nil {
+		e.setup.inFlightCancel()
+		e.setup.inFlightCancel = nil
+	}
+	e.setup.mu.Unlock()
+
+	e.mu.RLock()
+	srv := e.cfg.ServerURL
+	code := e.cfg.RoomCode
+	pin := e.cfg.Pin
+	connected := e.cloudStatus == "connected" && protocol.IsValidRoomCode(code)
+	e.mu.RUnlock()
+	if !connected {
+		return
+	}
+	e.notifyAssistantDisconnectedWithTimeout(srv, code, pin, 1500*time.Millisecond)
 }
 
 // annotateIngestWithRound stamps the cloud ingest with the assistant's grouping, nicknames, personal
@@ -1057,7 +1115,16 @@ func (e *Engine) CreateAndBindCloudRoom(ctx context.Context, serverURL, roomName
 		e.telemetryPausedReason = ""
 		e.roomName = created.Room.Name
 		e.hasPin = created.HasPin || trimmedPin != ""
-		e.pendingSessionBind = nil
+		if targetAccountID == ManualAccountID {
+			e.pendingSessionBind = &AccountCloudBinding{
+				ServerURL: srv,
+				RoomCode:  created.RoomCode,
+				Pin:       trimmedPin,
+				Force:     false,
+			}
+		} else {
+			e.pendingSessionBind = nil
+		}
 		e.saveConfigLocked()
 	}
 	e.mu.Unlock()

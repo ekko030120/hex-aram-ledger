@@ -225,10 +225,11 @@ func (e *Engine) buildArchivedNightLocked() ArchivedNight {
 		Unit:       e.ledgerRule.Unit,
 		Transfers:  nl.Transfers,
 	}
+	remarked := e.remarkedNamesLocked()
 	people := make(map[string]*ArchivedPerson)
 	order := make([]string, 0, 8)
-	person := func(sp SettledPlayer) *ArchivedPerson {
-		k := personKey(sp)
+	person := func(sp SettledPlayer, blocked map[string]bool) *ArchivedPerson {
+		k := personKeyWithRemarks(sp, remarked, blocked)
 		p, ok := people[k]
 		if !ok {
 			p = &ArchivedPerson{Key: k}
@@ -258,9 +259,10 @@ func (e *Engine) buildArchivedNightLocked() ArchivedNight {
 			continue
 		}
 		night.Rounds++
+		blocked := roundRemarkCollisions(r, remarked)
 		for _, g := range r.Groups {
 			for _, sp := range g.Players {
-				p := person(sp)
+				p := person(sp, blocked)
 				p.Games++
 				if len(r.Groups) >= 2 && g.IsWinner {
 					p.Wins++
@@ -275,7 +277,7 @@ func (e *Engine) buildArchivedNightLocked() ArchivedNight {
 			}
 		}
 		for _, sp := range r.OutsidePlayers {
-			p := person(sp)
+			p := person(sp, blocked)
 			p.Games++
 			p.TotalRaw += int64(sp.RawDamage)
 			if sp.RawDamage > p.MaxRaw {
@@ -592,10 +594,14 @@ func (e *Engine) ArchiveView() (ArchiveView, error) {
 // that night (or two accounts given the same remark) gets the remark's name and counts as that
 // person, also in earlier nights. The file itself is not changed.
 func (e *Engine) withCurrentRemarksLocked(n ArchivedNight) ArchivedNight {
+	remarked := e.remarkedNamesLocked()
 	rekey := func(key, name string) (string, string) {
 		if strings.HasPrefix(key, "puuid:") || strings.HasPrefix(key, "id:") {
 			if alias := strings.TrimSpace(e.aliasMemory[key]); alias != "" {
 				return "name:" + normName(alias), alias
+			}
+			if nk := normName(name); nk != "" && remarked[nk] {
+				return "name:" + nk, strings.TrimSpace(name)
 			}
 		}
 		return key, name

@@ -91,10 +91,18 @@ type NightLedger struct {
 // personKey identifies the person behind a settled player. A remark (备注) wins: every account
 // carrying the same remark is the same person, so switching accounts never splits a ledger.
 func personKey(sp SettledPlayer) string {
+	return personKeyWithRemarks(sp, nil, nil)
+}
+
+func personKeyWithRemarks(sp SettledPlayer, remarkedNames, blockedNames map[string]bool) string {
 	name := strings.TrimSpace(sp.Name)
 	game := strings.TrimSpace(sp.GameName)
+	nk := normName(name)
 	if name != "" && game != "" && !strings.EqualFold(name, game) {
-		return "name:" + normName(name)
+		return "name:" + nk
+	}
+	if nk != "" && remarkedNames[nk] && !blockedNames[nk] {
+		return "name:" + nk
 	}
 	if pu := strings.TrimSpace(sp.PUUID); pu != "" {
 		return "puuid:" + pu
@@ -103,10 +111,88 @@ func personKey(sp SettledPlayer) string {
 	if id != "" && !isLocalOnlyPlayerID(id) {
 		return "id:" + id
 	}
-	if nk := normName(name); nk != "" {
+	if nk != "" {
 		return "name:" + nk
 	}
 	return "id:" + id
+}
+
+// roundRemarkCollisions finds any remarked display name that appears on two distinct participants
+// inside the same round (e.g. a remarked friend alongside an unrelated stranger sharing that raw name),
+// preventing unremarked folding from merging two different people in the same match.
+func roundRemarkCollisions(rr RoundResult, remarkedNames map[string]bool) map[string]bool {
+	if len(remarkedNames) == 0 {
+		return nil
+	}
+	counts := make(map[string]int)
+	seenPID := make(map[string]bool)
+	visit := func(sp SettledPlayer) {
+		if sp.PlayerID != "" && seenPID[sp.PlayerID] {
+			return
+		}
+		if sp.PlayerID != "" {
+			seenPID[sp.PlayerID] = true
+		}
+		if nk := normName(sp.Name); nk != "" && remarkedNames[nk] {
+			counts[nk]++
+		}
+	}
+	for _, g := range rr.Groups {
+		for _, p := range g.Players {
+			visit(p)
+		}
+	}
+	for _, p := range rr.OutsidePlayers {
+		visit(p)
+	}
+	var blocked map[string]bool
+	for nk, c := range counts {
+		if c > 1 {
+			if blocked == nil {
+				blocked = make(map[string]bool)
+			}
+			blocked[nk] = true
+		}
+	}
+	return blocked
+}
+
+// remarkedNamesLocked collects every active user remark (备注) across aliasMemory, live roster,
+// and tonight's history so an unremarked account whose raw GameName matches the remark (e.g. main
+// account "大飞" + alt remarked "大飞") folds into the same personKey.
+func (e *Engine) remarkedNamesLocked() map[string]bool {
+	out := make(map[string]bool)
+	for _, v := range e.aliasMemory {
+		if nk := normName(v); nk != "" {
+			out[nk] = true
+		}
+	}
+	for _, p := range e.players {
+		if cn := strings.TrimSpace(p.CustomName); cn != "" && strings.TrimSpace(p.GameName) != "" && !strings.EqualFold(cn, p.GameName) {
+			if nk := normName(cn); nk != "" {
+				out[nk] = true
+			}
+		}
+	}
+	for _, r := range e.history {
+		for _, g := range r.Groups {
+			for _, sp := range g.Players {
+				if sp.Name != "" && sp.GameName != "" && !strings.EqualFold(sp.Name, sp.GameName) {
+					if nk := normName(sp.Name); nk != "" {
+						out[nk] = true
+					}
+				}
+			}
+		}
+		for _, sp := range r.OutsidePlayers {
+			if sp.Name != "" && sp.GameName != "" && !strings.EqualFold(sp.Name, sp.GameName) {
+				if nk := normName(sp.Name); nk != "" {
+					out[nk] = true
+				}
+			}
+		}
+	}
+	return out
 }
 
 // isLocalOnlyPlayerID marks ids invented for seats, offline rosters and unnamed imports: they do not
@@ -115,7 +201,8 @@ func isLocalOnlyPlayerID(id string) bool {
 	return strings.HasPrefix(id, "slot_") ||
 		strings.HasPrefix(id, "manual_") ||
 		strings.HasPrefix(id, "lcu_") ||
-		strings.HasPrefix(id, "ing_")
+		strings.HasPrefix(id, "ing_") ||
+		strings.HasPrefix(id, "custom_")
 }
 
 // computeRoundLedger records score deltas for one settled game. note explains a voided 主局.
@@ -128,14 +215,22 @@ func isLocalOnlyPlayerID(id string) bool {
 //   - 单挑: each 把挂 / 单局单挑 result moves one 单挑 unit; with 全员互挂 every other pair of
 //     the game (3+ players) compares raw damage the same way.
 func computeRoundLedger(rr RoundResult, rule LedgerRule) (lines []LedgerLine, note string) {
+	return computeRoundLedgerWithRemarks(rr, rule, nil)
+}
+
+func computeRoundLedgerWithRemarks(rr RoundResult, rule LedgerRule, remarkedNames map[string]bool) (lines []LedgerLine, note string) {
 	if rr.IsRemake {
 		return nil, ""
+	}
+	blocked := roundRemarkCollisions(rr, remarkedNames)
+	keyOf := func(sp SettledPlayer) string {
+		return personKeyWithRemarks(sp, remarkedNames, blocked)
 	}
 	add := func(kind string, from, to SettledPlayer, amount int, why string) {
 		if amount <= 0 {
 			return
 		}
-		fk, tk := personKey(from), personKey(to)
+		fk, tk := keyOf(from), keyOf(to)
 		if fk == tk {
 			return
 		}
@@ -205,7 +300,7 @@ func computeRoundLedger(rr RoundResult, rule LedgerRule) (lines []LedgerLine, no
 			if !okA || !okB {
 				continue
 			}
-			covered[pairKey(personKey(a), personKey(b))] = true
+			covered[pairKey(keyOf(a), keyOf(b))] = true
 			switch h.WinnerID {
 			case h.PlayerAID:
 				add(ledgerKindHook, b, a, rule.HookStake, "单挑")
@@ -217,7 +312,7 @@ func computeRoundLedger(rr RoundResult, rule LedgerRule) (lines []LedgerLine, no
 			for i := 0; i < len(counted); i++ {
 				for j := i + 1; j < len(counted); j++ {
 					a, b := counted[i], counted[j]
-					pk := pairKey(personKey(a), personKey(b))
+					pk := pairKey(keyOf(a), keyOf(b))
 					if covered[pk] {
 						continue
 					}
@@ -286,7 +381,7 @@ func pairKey(a, b string) string {
 
 // applyLedgerLocked records one game's payments under the current rule and refreshes its report.
 func (e *Engine) applyLedgerLocked(rr *RoundResult) {
-	rr.Ledger, rr.LedgerNote = computeRoundLedger(*rr, e.ledgerRule)
+	rr.Ledger, rr.LedgerNote = computeRoundLedgerWithRemarks(*rr, e.ledgerRule, e.remarkedNamesLocked())
 	rr.LedgerUnit = e.ledgerRule.Unit
 	if !rr.IsRemake {
 		rr.ReportText = formatRoundReport(*rr)
@@ -334,28 +429,47 @@ func (e *Engine) computeNightLedgerLocked() NightLedger {
 			names[key] = name
 		}
 	}
+	remarked := e.remarkedNamesLocked()
 	for _, r := range e.history {
 		if r.IsRemake {
 			continue
 		}
 		nl.Rounds++
+		blocked := roundRemarkCollisions(r, remarked)
+		keyAlias := make(map[string]string)
 		for _, g := range r.Groups {
 			for _, p := range g.Players {
-				k := personKey(p)
+				rawK := personKey(p)
+				k := personKeyWithRemarks(p, remarked, blocked)
+				if rawK != k {
+					keyAlias[rawK] = k
+				}
 				touch(k, p.Name)
 				games[k]++
 			}
 		}
 		for _, p := range r.OutsidePlayers {
-			k := personKey(p)
+			rawK := personKey(p)
+			k := personKeyWithRemarks(p, remarked, blocked)
+			if rawK != k {
+				keyAlias[rawK] = k
+			}
 			touch(k, p.Name)
 			games[k]++
 		}
 		for _, ln := range r.Ledger {
-			touch(ln.FromKey, ln.FromName)
-			touch(ln.ToKey, ln.ToName)
-			net[ln.FromKey] -= ln.Amount
-			net[ln.ToKey] += ln.Amount
+			fk := ln.FromKey
+			if mapped, ok := keyAlias[fk]; ok {
+				fk = mapped
+			}
+			tk := ln.ToKey
+			if mapped, ok := keyAlias[tk]; ok {
+				tk = mapped
+			}
+			touch(fk, ln.FromName)
+			touch(tk, ln.ToName)
+			net[fk] -= ln.Amount
+			net[tk] += ln.Amount
 		}
 	}
 	nl.Balances = make([]LedgerBalance, 0, len(order))

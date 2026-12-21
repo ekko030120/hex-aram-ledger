@@ -695,6 +695,52 @@ class TestLcuCompanionHardening(unittest.TestCase):
         # Input payload must not be mutated in place
         self.assertEqual([p["participantId"] for p in game["participants"]], orig_order)
 
+    def test_watch_loop_resets_seeded_baseline_on_lcu_disconnect(self) -> None:
+        from unittest import mock
+
+        creds = lcu_bridge.LcuCredentials(
+            port=29999,
+            password="tok",
+            pid=1234,
+            source="test",
+        )
+        seed_calls = 0
+        phase_calls = 0
+
+        class FakeLcuClient:
+            def __init__(self, _creds: lcu_bridge.LcuCredentials) -> None:
+                pass
+
+            def get_json(self, path: str):
+                nonlocal phase_calls
+                if path == "/lol-gameflow/v1/gameflow-phase":
+                    phase_calls += 1
+                    if phase_calls == 1:
+                        raise ConnectionRefusedError("LCU restarted")
+                    raise KeyboardInterrupt("stop watch test")
+                return {}
+
+        def fake_seed(_client) -> set[str]:
+            nonlocal seed_calls
+            seed_calls += 1
+            return {f"baseline_{seed_calls}"}
+
+        with (
+            mock.patch.object(lcu_bridge, "discover_lcu_credentials", return_value=(creds, [])),
+            mock.patch.object(lcu_bridge, "query_windows_league_pids", return_value=[]),
+            mock.patch.object(lcu_bridge, "LcuHttpClient", FakeLcuClient),
+            mock.patch.object(lcu_bridge, "seed_seen_game_ids", side_effect=fake_seed),
+            mock.patch.object(lcu_bridge.time, "sleep", return_value=None),
+        ):
+            with self.assertRaises(KeyboardInterrupt):
+                lcu_bridge.main(["--room", "ABC123", "--interval", "0.01"])
+
+        self.assertEqual(
+            seed_calls,
+            2,
+            "expected seed_seen_game_ids to re-run after LCU fatal disconnect/reconnect",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -40,6 +40,7 @@ import {
   buildBatchHooksForChallenger,
   hasActiveHookForPair,
 } from '../store/ledgerHelpers';
+import { defaultPerMemberStakeCents } from '../sync/assistantSetup';
 import { AmountBadge } from './AmountBadge';
 import { HouseRulesSection } from './HouseRulesSection';
 
@@ -165,7 +166,7 @@ export const RoomSettingsTab: React.FC<RoomSettingsTabProps> = ({
       fallbackHookPlayers[1]?.id ??
       '';
 
-  const defaultHookStake = fromCents(room.defaultRules.main.baseStakeCents);
+  const defaultHookStake = fromCents(defaultPerMemberStakeCents(room.defaultRules.main));
   const [hookStakeDraft, setHookStakeDraft] = useState<{
     roomId: string;
     sourceStake: number;
@@ -1166,21 +1167,42 @@ export const RoomSettingsTab: React.FC<RoomSettingsTabProps> = ({
                           </div>
                         </div>
                         <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => onUpdateHook(h.id, { active: !h.active })}
-                            className="px-2.5 py-1 rounded-lg btn-ghost text-zinc-200 inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            {h.active ? (
-                              <>
-                                <Pause className="w-3 h-3" aria-hidden="true" /> 暂停
-                              </>
-                            ) : (
-                              <>
-                                <Play className="w-3 h-3" aria-hidden="true" /> 恢复
-                              </>
-                            )}
-                          </button>
+                          {(() => {
+                            const resumeBlocked =
+                              !h.active &&
+                              hasActiveHookForPair(
+                                room.persistentHooks,
+                                h.playerAId,
+                                h.playerBId
+                              );
+                            return (
+                              <button
+                                type="button"
+                                disabled={resumeBlocked}
+                                title={
+                                  resumeBlocked
+                                    ? '该组玩家已有生效中的把挂，请先暂停或删除另一条'
+                                    : undefined
+                                }
+                                onClick={() => onUpdateHook(h.id, { active: !h.active })}
+                                className={`px-2.5 py-1 rounded-lg btn-ghost text-zinc-200 inline-flex items-center gap-1 ${
+                                  resumeBlocked
+                                    ? 'opacity-45 cursor-not-allowed'
+                                    : 'cursor-pointer'
+                                }`}
+                              >
+                                {h.active ? (
+                                  <>
+                                    <Pause className="w-3 h-3" aria-hidden="true" /> 暂停
+                                  </>
+                                ) : (
+                                  <>
+                                    <Play className="w-3 h-3" aria-hidden="true" /> 恢复
+                                  </>
+                                )}
+                              </button>
+                            );
+                          })()}
                           <button
                             type="button"
                             aria-label="删除把挂"

@@ -13,11 +13,16 @@ import {
   assistantModeToMainMode,
   assistantSetupSignature,
   computePlaceholderRenamesFromSetup,
+  defaultPerMemberStakeCents,
   groupAssistantSetup,
   isPlaceholderSeatName,
   isPristineDraftStats,
   matchAssistantHooksToRoomPlayers,
 } from '../assistantSetup';
+import {
+  computeClientExpiryDelayMs,
+  isSyncOperationCurrent,
+} from '../useLiveRoomSync';
 import { AssistantSetupPayload, MatchIngestPayload } from '../types';
 
 function blankStats(ids: string[]): RoundPlayerStats[] {
@@ -323,5 +328,96 @@ describe('desktop assistant ↔ web mode / group correspondence', () => {
       hooks: [{ ...withHook.hooks[0], active: false }],
     };
     expect(assistantSetupSignature(inactiveHook)).not.toBe(withHookSig);
+  });
+
+  it('v2.5.8 BUG-3: moves unmatched Seat 5 from C to OUT when desktop pushes 4-player 2+2 setup onto 5-seat table', () => {
+    const room = createDemoRoom();
+    const stats = blankStats(['demo_p1', 'demo_p2', 'demo_p3', 'demo_p4', 'demo_p5']);
+    expect(stats[4].team212).toBe('C');
+
+    const setup4p22: AssistantSetupPayload = {
+      ...setup22,
+      mode: '2+2',
+      players: [
+        { name: '炫神', group: 'A', multiplier: 1, factorPct: 100, isHost: true, excluded: false },
+        { name: '龙神', group: 'A', multiplier: 1, factorPct: 100, isHost: false, excluded: false },
+        { name: '阿伟', group: 'B', multiplier: 1, factorPct: 100, isHost: false, excluded: false },
+        { name: '老陈', group: 'B', multiplier: 1, factorPct: 100, isHost: false, excluded: false },
+      ],
+    };
+    const aligned = alignStatsWithAssistantSetup(stats, setup4p22, room.players, {});
+    expect(aligned.matchedCount).toBe(4);
+    expect(aligned.unmatchedNames).toEqual([]);
+    const byId = new Map(aligned.playerStats.map((s) => [s.playerId, s]));
+    expect(byId.get('demo_p1')?.team212).toBe('A');
+    expect(byId.get('demo_p2')?.team212).toBe('A');
+    expect(byId.get('demo_p3')?.team212).toBe('B');
+    expect(byId.get('demo_p4')?.team212).toBe('B');
+    expect(byId.get('demo_p5')?.team212).toBe('OUT');
+  });
+
+  it('v2.5.8 BUG-7: normalizes per-member default stakes for mode_212 & custom_10p dual_212 and handles dual_212 mode switches', () => {
+    expect(
+      defaultPerMemberStakeCents({
+        mode: 'mode_212',
+        baseStakeCents: 2000,
+        custom10pVariant: 'team_5v5_win',
+      })
+    ).toBe(1000);
+    expect(
+      defaultPerMemberStakeCents({
+        mode: 'custom_10p',
+        baseStakeCents: 2000,
+        custom10pVariant: 'dual_212',
+      })
+    ).toBe(1000);
+    expect(
+      defaultPerMemberStakeCents({
+        mode: 'custom_10p',
+        baseStakeCents: 1000,
+        custom10pVariant: 'team_5v5_damage',
+      })
+    ).toBe(1000);
+    expect(
+      defaultPerMemberStakeCents({
+        mode: 'grab_1',
+        baseStakeCents: 1000,
+        custom10pVariant: 'team_5v5_win',
+      })
+    ).toBe(1000);
+
+    // custom_10p dual_212 shares team-stake semantics with mode_212 (no halving!)
+    expect(adjustBaseStakeForModeSwitch(2000, 'mode_212', 'custom_10p', 'per_winner', 'dual_212')).toBe(2000);
+    expect(adjustBaseStakeForModeSwitch(2000, 'custom_10p', 'mode_212', 'per_winner', 'dual_212')).toBe(2000);
+    expect(adjustBaseStakeForModeSwitch(1000, 'grab_1', 'custom_10p', 'per_winner', 'dual_212')).toBe(2000);
+    expect(adjustBaseStakeForModeSwitch(2000, 'custom_10p', 'grab_1', 'per_winner', 'dual_212')).toBe(1000);
+
+    // Bidirectional mode_212 <-> grab_1 banned-augment default fine stays equal to per-member stake (1000)!
+    const stake212ToGrab1 = adjustBaseStakeForModeSwitch(2000, 'mode_212', 'grab_1', 'per_winner', 'team_5v5_win');
+    expect(
+      defaultPerMemberStakeCents({ mode: 'grab_1', baseStakeCents: stake212ToGrab1, custom10pVariant: 'team_5v5_win' })
+    ).toBe(1000);
+    const stakeGrab1To212 = adjustBaseStakeForModeSwitch(1000, 'grab_1', 'mode_212', 'per_winner', 'team_5v5_win');
+    expect(
+      defaultPerMemberStakeCents({ mode: 'mode_212', baseStakeCents: stakeGrab1To212, custom10pVariant: 'team_5v5_win' })
+    ).toBe(1000);
+  });
+
+  it('v2.5.8 NEW-4 & NEW-1: guards stale in-flight room operations and computes client expiry delays cleanly', () => {
+    const sessB = { roomCode: 'ROOMBB', localRoomId: 'local_b' };
+    // Stale seq or switched room code / localRoomId must be rejected
+    expect(isSyncOperationCurrent(1, 2, 'ROOMAA', sessB, 'local_a')).toBe(false);
+    expect(isSyncOperationCurrent(2, 2, 'ROOMAA', sessB, 'local_a')).toBe(false);
+    expect(isSyncOperationCurrent(2, 2, 'ROOMBB', sessB, 'local_a')).toBe(false);
+    expect(isSyncOperationCurrent(2, 2, 'ROOMBB', null, 'local_b')).toBe(false);
+    // Current room & seq passes
+    expect(isSyncOperationCurrent(2, 2, 'ROOMBB', sessB, 'local_b')).toBe(true);
+
+    // Expiry helper honors elapsed time and clamps to minimum delay
+    const now = Date.parse('2026-12-21T15:00:00.000Z');
+    const twentyMinAgo = new Date(now - 20 * 60_000).toISOString();
+    expect(computeClientExpiryDelayMs(twentyMinAgo, 30 * 60_000 + 10_000, 10_000, now)).toBe(10 * 60_000 + 10_000);
+    const expiredTs = new Date(now - 40 * 60_000).toISOString();
+    expect(computeClientExpiryDelayMs(expiredTs, 30 * 60_000 + 10_000, 10_000, now)).toBe(10_000);
   });
 });

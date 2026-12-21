@@ -1130,3 +1130,99 @@ func TestV257_RecomputeModePreservesTab0LockedTeamsAndUISafety(t *testing.T) {
 		t.Fatalf("index.html missing degenerate 1-team no-winner hero guard")
 	}
 }
+
+func TestV258_BUG1_RelaunchArgsAndRuntimeMetaAndUIHardening(t *testing.T) {
+	// 1. Persisted binding (via BindRoom with PIN) MUST NOT emit --room on relaunch (neither elevate nor updater),
+	//    AND MUST preserve --data-dir, --headless, --update-url, --no-auto-update!
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet && r.URL.Path == "/api/rooms/SAVED1" {
+			_, _ = w.Write([]byte(`{"roomCode":"SAVED1","hasPin":true,"room":{"name":"带口令测试桌"}}`))
+			return
+		}
+		if r.Method == http.MethodPost && r.URL.Path == "/api/rooms/SAVED1/verify-pin" && r.Header.Get("X-Room-Pin") == "7788" {
+			_, _ = w.Write([]byte(`{"ok":true}`))
+			return
+		}
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer srv.Close()
+
+	customDir := t.TempDir()
+	eng := engine.New(engine.Options{ConfigDir: customDir, DisableAutoUpdate: true})
+	if err := eng.BindRoom(context.Background(), srv.URL, "SAVED1", "7788", nil); err != nil {
+		t.Fatal(err)
+	}
+	cfg := relaunchOptions{
+		Headless:     true,
+		DataDir:      customDir,
+		UpdateURL:    "https://update.example.com",
+		NoAutoUpdate: true,
+	}
+	for _, isUpdater := range []bool{false, true} {
+		args := buildRelaunchArgs(eng, 24680, cfg, true, isUpdater)
+		joined := strings.Join(args, " ")
+		if strings.Contains(joined, "--room") {
+			t.Fatalf("isUpdater=%v: persisted binding must NOT pass --room (would wipe PIN / cross-contaminate), got %v", isUpdater, args)
+		}
+		for _, want := range []string{"--relaunch", "--port 24680", "--headless", "--data-dir " + customDir, "--update-url https://update.example.com", "--no-auto-update"} {
+			if !strings.Contains(joined, want) {
+				t.Fatalf("isUpdater=%v: expected %q in relaunch args, got %v", isUpdater, want, args)
+			}
+		}
+	}
+
+	// 2. Unpersisted forced handoff (hexaram:// / CLI --room --pin) MUST forward BOTH --room AND --pin!
+	engForced := engine.New(engine.Options{
+		ConfigDir:         t.TempDir(),
+		InitialServer:     srv.URL,
+		InitialRoom:       "HAND01",
+		InitialPin:        "9900",
+		DisableAutoUpdate: true,
+	})
+	forcedArgs := buildRelaunchArgs(engForced, 24681, cfg, true, false)
+	forcedJoined := strings.Join(forcedArgs, " ")
+	if !strings.Contains(forcedJoined, "--room HAND01") || !strings.Contains(forcedJoined, "--pin 9900") {
+		t.Fatalf("forced handoff must preserve both --room and --pin, got %v", forcedArgs)
+	}
+
+	// 3. runtimeMetaPath MUST respect --data-dir instead of hardcoding DefaultDataDir
+	metaP := runtimeMetaPath(customDir)
+	if metaP != filepath.Join(customDir, "runtime.json") {
+		t.Fatalf("expected runtimeMetaPath inside customDir, got %q", metaP)
+	}
+
+	// 4. Static UI hardening checks: UPG-LOW-6, BUG-6, NEW-7 (appliedSysSeq + hud.html)
+	rawIndex, err := ui.Files.ReadFile("index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	indexHTML := string(rawIndex)
+	if strings.Contains(indexHTML, `onkeydown="onRenameInputKey(event, '`) {
+		t.Fatal("UPG-LOW-6 regression: index.html still interpolates player id inside inline onkeydown handler")
+	}
+	if !strings.Contains(indexHTML, `data-action="rename-input"`) {
+		t.Fatal("UPG-LOW-6: index.html missing delegated data-action=\"rename-input\"")
+	}
+	if !strings.Contains(indexHTML, `+ (r.outsidePlayers || []).length`) {
+		t.Fatal("BUG-6: totalSettledPlayers must include outsidePlayers.length")
+	}
+	if !strings.Contains(indexHTML, `remarkBtnHtml(op)`) || !strings.Contains(indexHTML, `outKickBtnHtml`) {
+		t.Fatal("BUG-6: outsidePlayers pills must include remark and exclude-round-player controls")
+	}
+	if !strings.Contains(indexHTML, `function applyDirectSysSnapshot(nextSys)`) {
+		t.Fatal("NEW-7: index.html missing applyDirectSysSnapshot helper")
+	}
+
+	rawHUD, err := ui.Files.ReadFile("hud.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hudHTML := string(rawHUD)
+	if !strings.Contains(hudHTML, `名玩家可在主面板查看`) {
+		t.Fatal("NEW-7: hud.html missing >5 player truncation hint for 10p live list")
+	}
+	if !strings.Contains(hudHTML, `isLobbyPrep && setupHtml`) {
+		t.Fatal("NEW-7: hud.html must prioritize live lobby setup over stale previous round when back in lobby")
+	}
+}

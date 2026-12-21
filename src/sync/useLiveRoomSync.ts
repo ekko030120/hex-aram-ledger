@@ -196,6 +196,39 @@ export interface UseLiveRoomSyncOptions {
   onAutoJoinSuccess?: (info: { roomCode: string; status: TableStatus; role: SyncRole }) => void;
 }
 
+/**
+ * Verifies an async cloud room operation (push / joinSeat / updateTableMeta) is still targeting
+ * the currently active session after `await`, preventing stale in-flight responses from Room A
+ * from mutating Room B's sync state.
+ */
+export function isSyncOperationCurrent(
+  capturedOpSeq: number,
+  currentOpSeq: number,
+  capturedRoomCode: string,
+  currentSession: Pick<LiveSyncSessionInfo, 'roomCode' | 'localRoomId'> | null,
+  capturedLocalRoomId?: string
+): boolean {
+  if (capturedOpSeq !== currentOpSeq || !currentSession) return false;
+  if (currentSession.roomCode !== capturedRoomCode) return false;
+  if (capturedLocalRoomId !== undefined && currentSession.localRoomId !== capturedLocalRoomId) {
+    return false;
+  }
+  return true;
+}
+
+/** Computes remaining milliseconds until a timestamped ephemeral presence record expires on the client. */
+export function computeClientExpiryDelayMs(
+  isoTimestamp: string | undefined,
+  ttlMs: number,
+  minDelayMs: number = 10_000,
+  nowMs: number = Date.now()
+): number {
+  const parsedTs = Date.parse(isoTimestamp || '');
+  return Number.isFinite(parsedTs)
+    ? Math.max(minDelayMs, ttlMs - (nowMs - parsedTs))
+    : ttlMs;
+}
+
 export function useLiveRoomSync({
   activeRoom,
   onApplyRemoteRoom,
@@ -237,6 +270,8 @@ export function useLiveRoomSync({
   const hasReceivedInitialSnapshotRef = useRef<boolean>(false);
   const lastSyncedRoomJsonRef = useRef<string>('');
   const pushInFlightRef = useRef<boolean>(false);
+  const pushRunIdRef = useRef<number>(0);
+  const activePushIdRef = useRef<number>(0);
   const pendingRoomToPushRef = useRef<Room | null>(null);
   const pushDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const eventSourceRef = useRef<EventSource | null>(null);
@@ -380,6 +415,8 @@ export function useLiveRoomSync({
       pushDebounceRef.current = null;
     }
     pendingRoomToPushRef.current = null;
+    pushInFlightRef.current = false;
+    activePushIdRef.current = 0;
   }, []);
 
   const disconnect = useCallback(() => {
@@ -960,13 +997,25 @@ export function useLiveRoomSync({
     }): Promise<{ ok: true; alreadySeated: boolean } | { ok: false; error: string }> => {
       const currentSess = sessionRef.current;
       if (!currentSess) return { ok: false, error: '当前未加入云端房间。' };
+      const reqOpSeq = opSeqRef.current;
+      const reqRoomCode = currentSess.roomCode;
       const effectivePin = payload.pin?.trim() || currentSess.pin || undefined;
-      const res = await joinRemoteSeat(currentSess.serverBaseUrl, currentSess.roomCode, {
+      const res = await joinRemoteSeat(currentSess.serverBaseUrl, reqRoomCode, {
         ...payload,
         clientId,
         nickname: nicknameRef.current.trim() || payload.name.trim(),
         pin: effectivePin,
       });
+      if (
+        !isSyncOperationCurrent(
+          reqOpSeq,
+          opSeqRef.current,
+          reqRoomCode,
+          sessionRef.current
+        )
+      ) {
+        return { ok: false, error: '房间已切换，请在新房间重新入座。' };
+      }
       if (!res.ok) {
         setErrorMessage(res.error);
         onNotifyRef.current?.(`入座失败：${res.error}`);
@@ -1013,15 +1062,27 @@ export function useLiveRoomSync({
         onNotifyRef.current?.(`操作失败：${msg}`);
         return { ok: false, error: msg };
       }
+      const reqOpSeq = opSeqRef.current;
+      const reqRoomCode = currentSess.roomCode;
       const res = await updateRemoteTableMeta(
         currentSess.serverBaseUrl,
-        currentSess.roomCode,
+        reqRoomCode,
         {
           ...patch,
           pin: currentSess.pin || undefined,
           hostToken: currentSess.hostToken || undefined,
         }
       );
+      if (
+        !isSyncOperationCurrent(
+          reqOpSeq,
+          opSeqRef.current,
+          reqRoomCode,
+          sessionRef.current
+        )
+      ) {
+        return { ok: false, error: '房间已切换，操作已取消。' };
+      }
       if (!res.ok) {
         setErrorMessage(res.error);
         onNotifyRef.current?.(`操作失败：${res.error}`);
@@ -1070,7 +1131,8 @@ export function useLiveRoomSync({
 
       let currentRoom: Room | null = roomToPush;
       let currentForce = force;
-
+      const myPushId = ++pushRunIdRef.current;
+      activePushIdRef.current = myPushId;
       pushInFlightRef.current = true;
       try {
         while (currentRoom) {
@@ -1085,9 +1147,12 @@ export function useLiveRoomSync({
             return;
           }
 
+          const reqOpSeq = opSeqRef.current;
+          const reqRoomCode = currentSess.roomCode;
+          const reqLocalRoomId = currentSess.localRoomId;
           const result = await pushRemoteRoom(
             currentSess.serverBaseUrl,
-            currentSess.roomCode,
+            reqRoomCode,
             {
               room: currentRoom,
               baseVersion: currentSess.version,
@@ -1098,10 +1163,24 @@ export function useLiveRoomSync({
             }
           );
 
+          // Drop stale response if user disconnected, switched rooms, or a newer force-push superseded this run.
+          if (
+            activePushIdRef.current !== myPushId ||
+            !isSyncOperationCurrent(
+              reqOpSeq,
+              opSeqRef.current,
+              reqRoomCode,
+              sessionRef.current,
+              reqLocalRoomId
+            )
+          ) {
+            return;
+          }
+
           if (result.ok) {
             lastSyncedRoomJsonRef.current = serialized;
             updateSessionRefAndState((prev) =>
-              prev && prev.roomCode === currentSess.roomCode
+              prev && prev.roomCode === reqRoomCode
                 ? { ...prev, version: result.version }
                 : prev
             );
@@ -1112,7 +1191,7 @@ export function useLiveRoomSync({
 
             const queued = pendingRoomToPushRef.current;
             pendingRoomToPushRef.current = null;
-            if (queued && JSON.stringify(queued) !== serialized) {
+            if (queued && queued.id === reqLocalRoomId && JSON.stringify(queued) !== serialized) {
               currentRoom = queued;
               currentForce = false;
             } else {
@@ -1130,7 +1209,7 @@ export function useLiveRoomSync({
           } else if (result.kind === 'locked') {
             pendingRoomToPushRef.current = null;
             updateSessionRefAndState((prev) =>
-              prev && prev.roomCode === currentSess.roomCode
+              prev && prev.roomCode === reqRoomCode
                 ? { ...prev, status: 'settled' }
                 : prev
             );
@@ -1154,7 +1233,9 @@ export function useLiveRoomSync({
           }
         }
       } finally {
-        pushInFlightRef.current = false;
+        if (activePushIdRef.current === myPushId) {
+          pushInFlightRef.current = false;
+        }
       }
     },
     [clientId, setStatusSynced, updateSessionRefAndState]
@@ -1216,30 +1297,58 @@ export function useLiveRoomSync({
     async (candidatePin: string): Promise<{ ok: boolean; error?: string }> => {
       const currentSess = sessionRef.current;
       if (!currentSess) return { ok: false, error: '当前未加入联机房间。' };
+      const reqOpSeq = opSeqRef.current;
+      const reqRoomCode = currentSess.roomCode;
+      const reqLocalRoomId = currentSess.localRoomId;
       const cleanPin = candidatePin.trim();
       const check = await verifyRoomPin(
         currentSess.serverBaseUrl,
-        currentSess.roomCode,
+        reqRoomCode,
         cleanPin
       );
+      if (
+        !isSyncOperationCurrent(
+          reqOpSeq,
+          opSeqRef.current,
+          reqRoomCode,
+          sessionRef.current,
+          reqLocalRoomId
+        )
+      ) {
+        return { ok: false, error: '房间已切换，口令验证已取消。' };
+      }
       if (!check.ok) {
         setErrorMessage(check.error);
         return { ok: false, error: check.error };
       }
       updateSessionRefAndState((prev) =>
-        prev ? { ...prev, pin: cleanPin } : prev
+        prev && prev.roomCode === reqRoomCode ? { ...prev, pin: cleanPin } : prev
       );
       setErrorMessage(null);
       if (statusRef.current === 'error') {
         setStatusSynced('connected');
       }
+      const latestSess = sessionRef.current;
       if (
-        currentSess.role === 'editor' &&
-        currentSess.status !== 'settled' &&
-        activeRoomRef.current.id === currentSess.localRoomId &&
+        latestSess &&
+        latestSess.roomCode === reqRoomCode &&
+        latestSess.role === 'editor' &&
+        latestSess.status !== 'settled' &&
+        activeRoomRef.current.id === latestSess.localRoomId &&
         JSON.stringify(activeRoomRef.current) !== lastSyncedRoomJsonRef.current
       ) {
         await executePush(activeRoomRef.current, false);
+      }
+      if (
+        !isSyncOperationCurrent(
+          reqOpSeq,
+          opSeqRef.current,
+          reqRoomCode,
+          sessionRef.current,
+          reqLocalRoomId
+        )
+      ) {
+        return { ok: false, error: '房间已切换，口令验证已取消。' };
       }
       onNotifyRef.current?.('编辑口令验证通过，已恢复实时协作同步！');
       return { ok: true };
@@ -1293,22 +1402,33 @@ export function useLiveRoomSync({
   > => {
     const currentSess = sessionRef.current;
     if (!currentSess) return { ok: false, error: '当前未加入云端房间。' };
+    const reqOpSeq = opSeqRef.current;
+    const deletedCode = currentSess.roomCode;
     const res = await deleteRemoteRoom(
       currentSess.serverBaseUrl,
-      currentSess.roomCode,
+      deletedCode,
       currentSess.pin || undefined,
       currentSess.hostToken || undefined
     );
+    const stillSame = isSyncOperationCurrent(
+      reqOpSeq,
+      opSeqRef.current,
+      deletedCode,
+      sessionRef.current
+    );
     if (!res.ok) {
-      setErrorMessage(res.error);
-      onNotifyRef.current?.(`解散失败：${res.error}`);
+      if (stillSame) {
+        setErrorMessage(res.error);
+        onNotifyRef.current?.(`解散失败：${res.error}`);
+      }
       return { ok: false, error: res.error };
     }
-    const deletedCode = currentSess.roomCode;
     removeHostToken(deletedCode);
     removeRecentTable(deletedCode);
-    disconnect();
-    onNotifyRef.current?.(`已解散云端房间 ${deletedCode}（本地数据副本仍保留）`);
+    if (stillSame) {
+      disconnect();
+      onNotifyRef.current?.(`已解散云端房间 ${deletedCode}（本地数据副本仍保留）`);
+    }
     return { ok: true };
   }, [disconnect, removeRecentTable]);
 
@@ -1477,10 +1597,7 @@ export function useLiveRoomSync({
   // Hide the assistant's setup if it stops re-sending it (assistant closed); it re-sends every 45s.
   useEffect(() => {
     if (!assistantSetup) return;
-    const parsedTs = Date.parse(assistantSetup.updatedAt || '');
-    const remainingMs = Number.isFinite(parsedTs)
-      ? Math.max(10_000, 5 * 60_000 - (Date.now() - parsedTs))
-      : 5 * 60_000;
+    const remainingMs = computeClientExpiryDelayMs(assistantSetup.updatedAt, 5 * 60_000, 10_000);
     const timer = setTimeout(() => {
       setAssistantSetup((cur) =>
         cur && cur.updatedAt === assistantSetup.updatedAt ? null : cur
@@ -1488,6 +1605,18 @@ export function useLiveRoomSync({
     }, remainingMs);
     return () => clearTimeout(timer);
   }, [assistantSetup]);
+
+  // Clear stale desktop-assistant presence if the EXE disappears without sending disconnect (matches server 30m TTL).
+  useEffect(() => {
+    if (!assistantClient) return;
+    const remainingMs = computeClientExpiryDelayMs(assistantClient.seenAt, 30 * 60_000 + 10_000, 10_000);
+    const timer = setTimeout(() => {
+      setAssistantClient((cur) =>
+        cur && cur.seenAt === assistantClient.seenAt ? null : cur
+      );
+    }, remainingMs);
+    return () => clearTimeout(timer);
+  }, [assistantClient]);
 
   // Cleanup SSE on unmount
   useEffect(() => {

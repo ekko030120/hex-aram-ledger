@@ -75,7 +75,7 @@ func IsSharedAliasKey(key string) bool {
 	}
 	if strings.HasPrefix(key, "id:") {
 		id := strings.TrimPrefix(key, "id:")
-		if id == "" || strings.HasPrefix(id, "slot_") || strings.HasPrefix(id, "custom_") || strings.HasPrefix(id, "lcu_") {
+		if id == "" || isLocalOnlyPlayerID(id) {
 			return false
 		}
 		return true

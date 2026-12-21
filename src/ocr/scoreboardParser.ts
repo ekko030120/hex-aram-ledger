@@ -910,9 +910,17 @@ export function applyMappedRowsToRoundStats(
     /**
      * The rows come from the desktop assistant with its own groups (A/B/C/OUT or BLUE/RED) and
      * personal factors: use them as-is so the web settles exactly what the host picked.
-     * Table seats that did not play this game are moved to 'OUT' (2+2+1 / 2+2 only).
+     * Table seats that did not play this game are moved to 'OUT' (2+2+1 / 2+2 only) or excluded
+     * when `excludeUnmappedSeats` is enabled.
      */
     useAssistantGroups?: boolean;
+    /**
+     * When true and at least 2 players were mapped, drop unmapped zero-stat seats from playerStats
+     * so absent table members never settle with damage=0 (including in 2+2 / 212 persistent hooks).
+     */
+    excludeUnmappedSeats?: boolean;
+    /** When true, keep unmapped zero-stat seats in playerStats even when >=2 players were mapped. */
+    keepUnmappedSeats?: boolean;
   }
 ): AutoEntryApplyResult {
   const playersById = new Map(roomPlayers.map((p) => [p.id, p]));
@@ -1014,12 +1022,43 @@ export function applyMappedRowsToRoundStats(
     importedCount += 1;
   }
 
-  // Seats on the table that did not play this game must not join a 2+2+1 / 2+2 main-pot group.
-  if (options?.useAssistantGroups && mappings.some((m) => m.targetPlayerId && m.assistantGroup && m.assistantGroup !== 'BLUE' && m.assistantGroup !== 'RED')) {
-    for (const [pid, item] of statsByPlayerId.entries()) {
-      if (!seenTargets.has(pid)) {
-        statsByPlayerId.set(pid, { ...item, team212: 'OUT' });
-      }
+  const isZeroPlayerStats = (item: RoundPlayerStats) =>
+    !item.damage &&
+    !item.damageTaken &&
+    !item.gold &&
+    !item.kills &&
+    !item.deaths &&
+    !item.assists &&
+    !item.healing &&
+    !item.heartsteelStacks &&
+    !item.customScore &&
+    !item.pentakills;
+
+  const hasAssistant212Groups = Boolean(
+    options?.useAssistantGroups &&
+      mappings.some(
+        (m) =>
+          m.targetPlayerId &&
+          m.assistantGroup &&
+          m.assistantGroup !== 'BLUE' &&
+          m.assistantGroup !== 'RED'
+      )
+  );
+  const shouldDropUnmappedZeroSeats =
+    seenTargets.size >= 2 &&
+    !options?.keepUnmappedSeats &&
+    (options?.excludeUnmappedSeats === true || !hasAssistant212Groups);
+
+  // Seats on the table that did not play this game must never stay as damage=0 automatic losers
+  // or stray 212 'C' team members.
+  for (const [pid, item] of Array.from(statsByPlayerId.entries())) {
+    if (seenTargets.has(pid)) continue;
+    if (shouldDropUnmappedZeroSeats && isZeroPlayerStats(item)) {
+      statsByPlayerId.delete(pid);
+      continue;
+    }
+    if (hasAssistant212Groups || options?.applyFloorTo212) {
+      statsByPlayerId.set(pid, { ...item, team212: 'OUT' });
     }
   }
 

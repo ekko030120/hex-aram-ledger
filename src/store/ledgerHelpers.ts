@@ -259,6 +259,37 @@ export function appendPersistentHooksDeduplicated(
 }
 
 /**
+ * Applies a patch to an existing persistent hook while enforcing the invariant that
+ * at most one active persistent hook can exist for any unordered player pair (A, B)
+ * and no hook can target the same player on both sides.
+ */
+export function applyPersistentHookPatch(
+  hooks: PersistentHook[],
+  hookId: string,
+  patch: Partial<PersistentHook>
+): PersistentHook[] {
+  const target = hooks.find((h) => h.id === hookId);
+  if (!target) return hooks;
+  const next: PersistentHook = { ...target, ...patch };
+  if (!next.playerAId || !next.playerBId || next.playerAId === next.playerBId) {
+    return hooks;
+  }
+  if (next.active) {
+    const targetPair = pairKey(next.playerAId, next.playerBId);
+    const hasConflictingActive = hooks.some(
+      (h) =>
+        h.id !== hookId &&
+        h.active &&
+        pairKey(h.playerAId, h.playerBId) === targetPair
+    );
+    if (hasConflictingActive) {
+      return hooks;
+    }
+  }
+  return hooks.map((h) => (h.id === hookId ? next : h));
+}
+
+/**
  * Validates a cross-tab `StorageEvent` and returns the parsed `AppStateV1` if applicable.
  */
 export function parseCrossTabStorageEvent(

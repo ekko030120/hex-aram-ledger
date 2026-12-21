@@ -39,18 +39,23 @@ type runtimeMeta struct {
 	PID  int `json:"pid"`
 }
 
-func runtimeMetaPath() string {
-	return filepath.Join(engine.DefaultDataDir(), "runtime.json")
+func runtimeMetaPath(dataDir string) string {
+	dir := strings.TrimSpace(dataDir)
+	if dir == "" {
+		dir = engine.DefaultDataDir()
+	}
+	return filepath.Join(dir, "runtime.json")
 }
 
-func removeRuntimeMetaIfOwned() {
-	raw, err := os.ReadFile(runtimeMetaPath())
+func removeRuntimeMetaIfOwned(dataDir string) {
+	p := runtimeMetaPath(dataDir)
+	raw, err := os.ReadFile(p)
 	if err != nil {
 		return
 	}
 	var meta runtimeMeta
 	if json.Unmarshal(raw, &meta) == nil && meta.PID == os.Getpid() {
-		_ = os.Remove(runtimeMetaPath())
+		_ = os.Remove(p)
 	}
 }
 
@@ -87,8 +92,8 @@ func isMatchingAssistantPing(statusCode int, ok bool, app, version string) bool 
 	return statusCode == http.StatusOK && ok && app == "HexAramAssistant" && strings.TrimSpace(version) != ""
 }
 
-func tryHandoffToRunningInstance(rawURI, server, room, pin string, showHUD bool, querySuffix string) bool {
-	raw, err := os.ReadFile(runtimeMetaPath())
+func tryHandoffToRunningInstance(dataDir, rawURI, server, room, pin string, showHUD bool, querySuffix string) bool {
+	raw, err := os.ReadFile(runtimeMetaPath(dataDir))
 	if err != nil {
 		return false
 	}
@@ -279,11 +284,77 @@ func appendQueryParam(rawURL, key, value string) string {
 	return u.String()
 }
 
+type relaunchOptions struct {
+	Headless     bool
+	DataDir      string
+	UpdateURL    string
+	NoAutoUpdate bool
+}
+
+// buildRelaunchArgs constructs CLI flags for /api/elevate and updater OnRelaunch.
+// It preserves all runtime flags (--data-dir, --headless, --update-url, --no-auto-update, --hud)
+// and ONLY passes --room/--pin when there is an unpersisted forced handoff (hexaram:// or CLI --room),
+// so persisted bindings in cloud_binding.json keep their PIN and per-account isolation intact.
+func buildRelaunchArgs(eng *engine.Engine, actualPort int, cfg relaunchOptions, reopenWindow bool, isUpdater bool) []string {
+	snap := eng.Snapshot()
+	args := []string{"--relaunch", "--port", strconv.Itoa(actualPort)}
+	if isUpdater && !reopenWindow && !cfg.Headless {
+		if !eng.HasActiveUI() {
+			args = append(args, "--silent-relaunch")
+		} else {
+			args = append(args, "--wait-ui-reconnect")
+		}
+	}
+	if cfg.Headless {
+		args = append(args, "--headless")
+	}
+	if dir := strings.TrimSpace(cfg.DataDir); dir != "" {
+		args = append(args, "--data-dir", dir)
+	}
+	if updURL := strings.TrimSpace(cfg.UpdateURL); updURL != "" {
+		args = append(args, "--update-url", updURL)
+	}
+	if cfg.NoAutoUpdate {
+		args = append(args, "--no-auto-update")
+	}
+	if pending, ok := eng.PendingForcedCloudBind(); ok {
+		srvURL := strings.TrimSpace(pending.ServerURL)
+		if srvURL == "" {
+			srvURL = snap.ServerURL
+		}
+		if srvURL != "" {
+			args = append(args, "--server", srvURL)
+		}
+		args = append(args, "--room", pending.RoomCode)
+		if strings.TrimSpace(pending.Pin) != "" {
+			args = append(args, "--pin", strings.TrimSpace(pending.Pin))
+		}
+	} else if snap.ServerURL != "" {
+		args = append(args, "--server", snap.ServerURL)
+	}
+	if snap.HUDVisible {
+		args = append(args, "--hud")
+	}
+	return args
+}
+
 func buildHandler(ctx context.Context, eng *engine.Engine, actualPort int, cancel context.CancelFunc) http.Handler {
-	return buildHandlerWithUIHook(ctx, eng, actualPort, cancel, nil)
+	return buildHandlerWithOptions(ctx, eng, actualPort, cancel, nil, relaunchOptions{}, nil)
 }
 
 func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort int, cancel context.CancelFunc, onUIConnect func()) http.Handler {
+	return buildHandlerWithOptions(ctx, eng, actualPort, cancel, onUIConnect, relaunchOptions{}, nil)
+}
+
+func buildHandlerWithOptions(
+	ctx context.Context,
+	eng *engine.Engine,
+	actualPort int,
+	cancel context.CancelFunc,
+	onUIConnect func(),
+	relaunchCfg relaunchOptions,
+	onBeforeRelaunch func(),
+) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
@@ -1511,20 +1582,13 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
 			return
 		}
-		snap := eng.Snapshot()
-		args := []string{"--relaunch", "--port", fmt.Sprintf("%d", actualPort)}
-		if snap.ServerURL != "" {
-			args = append(args, "--server", snap.ServerURL)
-		}
-		if snap.RoomCode != "" && snap.Account.Mode == engine.AccountModeManual {
-			args = append(args, "--room", snap.RoomCode)
-		}
-		if snap.HUDVisible {
-			args = append(args, "--hud")
-		}
+		args := buildRelaunchArgs(eng, actualPort, relaunchCfg, true, false)
 		if err := lcu.RelaunchElevated(args); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 			return
+		}
+		if onBeforeRelaunch != nil {
+			onBeforeRelaunch()
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 		go func() {
@@ -1795,6 +1859,7 @@ func main() {
 	// CLI demo-push mode (headless E2E test & verification)
 	if *flagDemoPush {
 		eng := engine.New(engine.Options{
+			ConfigDir:     strings.TrimSpace(*flagDataDir),
 			InitialServer: initServer,
 			InitialRoom:   initRoom,
 			InitialPin:    initPin,
@@ -1827,7 +1892,7 @@ func main() {
 	isDemoLaunch := *flagDemo || *flagDemo22 || *flagDemoSolo || *flagDemo10
 
 	// Single-instance handoff when user clicks hexaram:// link or reopens app normally
-	if !*flagHeadless && !*flagRelaunch && !isDemoLaunch && tryHandoffToRunningInstance(rawURI, initServer, initRoom, initPin, *flagHUD, querySuffix) {
+	if !*flagHeadless && !*flagRelaunch && !isDemoLaunch && tryHandoffToRunningInstance(strings.TrimSpace(*flagDataDir), rawURI, initServer, initRoom, initPin, *flagHUD, querySuffix) {
 		return
 	}
 
@@ -1903,14 +1968,27 @@ func main() {
 
 	if !*flagHeadless {
 		metaBytes, _ := json.Marshal(runtimeMeta{Port: actualPort, PID: os.Getpid()})
-		_ = damage.AtomicWriteFile(runtimeMetaPath(), metaBytes, 0o600)
-		defer removeRuntimeMetaIfOwned()
+		_ = damage.AtomicWriteFile(runtimeMetaPath(strings.TrimSpace(*flagDataDir)), metaBytes, 0o600)
+		defer removeRuntimeMetaIfOwned(strings.TrimSpace(*flagDataDir))
 	}
 
+	relaunchCfg := relaunchOptions{
+		Headless:     *flagHeadless,
+		DataDir:      strings.TrimSpace(*flagDataDir),
+		UpdateURL:    strings.TrimSpace(*flagUpdateURL),
+		NoAutoUpdate: *flagNoAutoUpdate,
+	}
+	var relaunching atomic.Bool
 	var uiConnected atomic.Bool
-	srv := &http.Server{Handler: buildHandlerWithUIHook(ctx, eng, actualPort, cancel, func() {
-		uiConnected.Store(true)
-	})}
+	srv := &http.Server{Handler: buildHandlerWithOptions(
+		ctx,
+		eng,
+		actualPort,
+		cancel,
+		func() { uiConnected.Store(true) },
+		relaunchCfg,
+		func() { relaunching.Store(true) },
+	)}
 	go func() {
 		_ = srv.Serve(ln)
 	}()
@@ -1988,39 +2066,13 @@ func main() {
 	// Wire updater lifecycle hooks now that actualPort and tray are ready, then start background loops.
 	eng.Updater().SetLifecycleHooks(
 		func(newExePath string, reopenWindow bool) error {
-			snap := eng.Snapshot()
-			args := []string{"--relaunch", "--port", strconv.Itoa(actualPort)}
-			if !reopenWindow && !*flagHeadless {
-				if !eng.HasActiveUI() {
-					args = append(args, "--silent-relaunch")
-				} else {
-					args = append(args, "--wait-ui-reconnect")
-				}
-			}
-			if *flagHeadless {
-				args = append(args, "--headless")
-			}
-			if strings.TrimSpace(*flagDataDir) != "" {
-				args = append(args, "--data-dir", strings.TrimSpace(*flagDataDir))
-			}
-			if strings.TrimSpace(*flagUpdateURL) != "" {
-				args = append(args, "--update-url", strings.TrimSpace(*flagUpdateURL))
-			}
-			if *flagNoAutoUpdate {
-				args = append(args, "--no-auto-update")
-			}
-			if snap.ServerURL != "" {
-				args = append(args, "--server", snap.ServerURL)
-			}
-			if snap.RoomCode != "" {
-				args = append(args, "--room", snap.RoomCode)
-			}
-			if snap.HUDVisible {
-				args = append(args, "--hud")
-			}
+			args := buildRelaunchArgs(eng, actualPort, relaunchCfg, reopenWindow, true)
 			return updater.LaunchNewInstance(newExePath, args)
 		},
-		func() { cancel() },
+		func() {
+			relaunching.Store(true)
+			cancel()
+		},
 		func(snap updater.UpdateSnapshot) {
 			if tr != nil && snap.UpdateAvailable && snap.LatestVersion != "" {
 				msg := snap.Highlights
@@ -2043,6 +2095,9 @@ func main() {
 	}
 
 	cancel() // ends open /api/events streams so Shutdown does not wait on them
+	if !relaunching.Load() {
+		eng.NotifyShutdownDisconnect()
+	}
 	shutCtx, shutCancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer shutCancel()
 	_ = srv.Shutdown(shutCtx)

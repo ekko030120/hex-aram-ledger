@@ -15,6 +15,7 @@ import {
   STORAGE_KEY,
   appendPersistentHooksDeduplicated,
   applyCheckoutPaymentsToRoom,
+  applyPersistentHookPatch,
   buildBatchHooksForChallenger,
   hasActiveHookForPair,
   loadInitialAppStateFromStorage,
@@ -797,5 +798,99 @@ describe('UI render regression checks for 1v4 hook button & checked-out rooms', 
     expect(htmlLedger).toContain('已暂停');
     expect(htmlLedger).toContain('分数已对平');
     expect(htmlLedger).not.toContain('NaN');
+  });
+
+  it('v2.5.8 BUG-8 & BUG-7: blocks Pause->Create->Resume duplicate active hooks and defaults mode_212 hook stake to half team stake', () => {
+    const h1: PersistentHook = {
+      id: 'h1',
+      playerAId: 'demo_p1',
+      playerBId: 'demo_p2',
+      stakeCents: 1000,
+      metric: 'inherit',
+      active: false, // paused
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+    const h2: PersistentHook = {
+      id: 'h2',
+      playerAId: 'demo_p2',
+      playerBId: 'demo_p1', // reversed pair, active!
+      stakeCents: 1000,
+      metric: 'inherit',
+      active: true,
+      createdAt: '2026-01-01T00:05:00.000Z',
+    };
+    const hooks = [h1, h2];
+
+    // Attempting to resume h1 while h2 is active for the same pair MUST be blocked!
+    const blocked = applyPersistentHookPatch(hooks, 'h1', { active: true });
+    expect(blocked).toBe(hooks);
+    expect(blocked.filter((h) => h.active)).toHaveLength(1);
+
+    // Pausing h2 first, then resuming h1 succeeds cleanly!
+    const pausedH2 = applyPersistentHookPatch(hooks, 'h2', { active: false });
+    const resumedH1 = applyPersistentHookPatch(pausedH2, 'h1', { active: true });
+    expect(resumedH1.find((h) => h.id === 'h1')?.active).toBe(true);
+    expect(resumedH1.find((h) => h.id === 'h2')?.active).toBe(false);
+
+    // Self-hook patch blocked
+    const selfBlocked = applyPersistentHookPatch(hooks, 'h1', { playerBId: 'demo_p1' });
+    expect(selfBlocked).toBe(hooks);
+
+    // RoomSettingsTab disables "恢复" button for conflicting paused hook AND defaults mode_212 hook stake to half team stake (1000 -> 10)
+    const demo212: Room = {
+      ...createDemoRoom(),
+      defaultRules: {
+        ...createDemoRoom().defaultRules,
+        main: {
+          ...createDemoRoom().defaultRules.main,
+          mode: 'mode_212',
+          baseStakeCents: 2000, // 20 per team => 10 per member
+        },
+      },
+      persistentHooks: hooks,
+    };
+    const settingsHtml = renderToStaticMarkup(
+      <RoomSettingsTab
+        room={demo212}
+        rooms={[demo212]}
+        displayMode="numeric"
+        onRenameRoom={() => {}}
+        onDeleteRoom={() => {}}
+        onLoadDemoRoom={() => {}}
+        onUpdateUnitPreset={() => {}}
+        onUpsertPlayer={() => {}}
+        onRemovePlayer={() => {}}
+        onAddHook={() => {}}
+        onAddHooks={() => {}}
+        onUpdateHook={() => {}}
+        onDeleteHook={() => {}}
+      />
+    );
+    expect(settingsHtml).toContain('该组玩家已有生效中的把挂，请先暂停或删除另一条');
+    expect(settingsHtml).toContain('value="10"');
+
+    // RecordRoundTab labels custom_10p dual_212 stake as "每队" (matching mode_212 team-stake unit)
+    const demoDual212: Room = {
+      ...createDemoRoom(),
+      defaultRules: {
+        ...createDemoRoom().defaultRules,
+        main: {
+          ...createDemoRoom().defaultRules.main,
+          mode: 'custom_10p',
+          custom10pVariant: 'dual_212',
+          baseStakeCents: 2000,
+        },
+      },
+    };
+    const recordHtml = renderToStaticMarkup(
+      <RecordRoundTab
+        room={demoDual212}
+        displayMode="numeric"
+        editingRound={null}
+        onCancelEdit={() => {}}
+        onSaveRound={() => {}}
+      />
+    );
+    expect(recordHtml).toContain('每队 ');
   });
 });

@@ -147,6 +147,8 @@
         const body = document.getElementById('hBody');
 
         const isPostGame = ['WaitingForStats', 'PreEndOfGame', 'EndOfGame'].includes(d.phase || '');
+        const isLobbyPrep = ['Lobby', 'Matchmaking', 'ReadyCheck'].includes(d.phase || '');
+        const setupHtml = buildSetupHtml(dmg);
         if (d.account && d.account.mode === 'offline_checkout') {
           badge.textContent = '离线清分';
           const who = d.account.name ? ('「' + esc(d.account.name) + '」') : '当前账号';
@@ -155,6 +157,7 @@
         } else if (!isPostGame && d.liveTelemetry && d.liveTelemetry.active && d.liveTelemetry.players && d.liveTelemetry.players.length) {
           const t = d.liveTelemetry;
           const is10p = t.players.length > 5;
+          const hiddenCount = Math.max(0, t.players.length - 5);
           const soloLocalTag = d.liveTelemetryCloudPaused ? ' · 仅本机' : '';
           if (t.phase === 'ChampSelect') {
             badge.textContent = (is10p ? '10人选人' : '选人 1F-5F') + soloLocalTag;
@@ -162,7 +165,9 @@
               t.players.slice(0, 5).map((p, i) => {
                 const prefix = is10p ? (p.team10p === 'blue' ? '[蓝] ' : p.team10p === 'red' ? '[红] ' : '') : ((p.floor || (i + 1)) + 'F ');
                 return '<tr><td>' + prefix + esc(shortName(p.summonerName)) + (p.championName ? ' · ' + esc(p.championName) : '') + '</td><td class="num accent">已锁楼层</td></tr>';
-              }).join('') + '</tbody></table>';
+              }).join('') +
+              (hiddenCount > 0 ? '<tr><td colspan="2" style="color:#8C887D;font-size:11px;text-align:center;">其余 ' + hiddenCount + ' 名玩家可在主面板查看</td></tr>' : '') +
+              '</tbody></table>';
           } else {
             badge.textContent = (t.isDemo ? '演示 ' : '') + (is10p ? '10人 ' : '') + fmtTime(t.gameTimeSec) + soloLocalTag;
             const col = t.damageAvailable ? '实时伤害' : '装备经济';
@@ -172,12 +177,17 @@
                 const label = shortName(p.summonerName) + (p.championName ? ' (' + p.championName + ')' : '');
                 return '<tr><td>' + prefix + esc(label) + '</td><td class="num">' + p.kills + '/' + p.deaths + '/' + p.assists + '</td><td class="num accent">' +
                   ((t.damageAvailable && typeof p.damageDealtToChampions === 'number') ? p.damageDealtToChampions.toLocaleString() : (p.itemGold || 0).toLocaleString() + 'g') + '</td></tr>';
-              }).join('') + '</tbody></table>';
+              }).join('') +
+              (hiddenCount > 0 ? '<tr><td colspan="3" style="color:#8C887D;font-size:11px;text-align:center;">其余 ' + hiddenCount + ' 名玩家可在主面板查看</td></tr>' : '') +
+              '</tbody></table>';
           }
         } else if (d.phase === 'Reconnect') {
           badge.textContent = '重连中';
           body.innerHTML = '<div style="padding:4px 0 6px;color:#E3B35B;font-weight:700;">对局断线重连中</div>' +
             '<div style="color:#BDB9AE;line-height:1.5;">检测到对局断线重连中，重回战场后将自动恢复实时追踪...</div>';
+        } else if (isLobbyPrep && setupHtml && !d.modeNotice) {
+          badge.textContent = d.phase === 'Matchmaking' ? '匹配中' : (d.phase === 'ReadyCheck' ? '确认对局' : '大厅备战');
+          body.innerHTML = setupHtml;
         } else if (dmg && dmg.activeRound && dmg.activeRound.isRemake) {
           badge.textContent = '提前重开 · 作废';
           body.innerHTML = '<div style="padding:4px 0 6px;color:#F4F2EC;font-weight:700;">本局已判定提前重开 · 自动作废</div>' +
@@ -219,7 +229,6 @@
             : (d.lcuStatus === 'connected'
               ? ((d.summoner && d.summoner.name) ? d.summoner.name : 'LOL 已连接')
               : '待机中');
-          const setupHtml = buildSetupHtml(dmg);
           if (d.lcuStatus === 'elevation_required') {
             body.textContent = '检测到 WeGame 管理员运行，请在主界面点击「管理员重启」';
           } else if (d.phase === 'Reconnect') {

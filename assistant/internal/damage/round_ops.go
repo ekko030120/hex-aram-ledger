@@ -57,6 +57,9 @@ type IngestOptions struct {
 	// UseLiveGroupsIfMatching honors Tab 0's locked/manual teams when pulling the just-finished match
 	// whose active players match Tab 0, even while keeping Tab 0 untouched (KeepLiveRoster=true).
 	UseLiveGroupsIfMatching bool
+	// PreserveLiveSetup protects Tab 0's live floors and locked groups when a delayed match settles
+	// after Tab 0 has already moved on to a newer ChampSelect / InProgress match.
+	PreserveLiveSetup bool
 }
 
 func (e *Engine) now() time.Time {
@@ -99,11 +102,15 @@ func (e *Engine) ResolveDisplayAndPersonKey(puuid, rawName string) (string, stri
 	}
 	e.mu.RLock()
 	alias := e.recallAliasLocked(Player{ID: pu, PUUID: pu, GameName: clean, Name: clean})
+	remarked := e.remarkedNamesLocked()
 	e.mu.RUnlock()
 	if alias != "" {
 		return alias, "name:" + normName(alias)
 	}
 	display := clean
+	if nk := normName(clean); nk != "" && remarked[nk] {
+		return display, "name:" + nk
+	}
 	if pu != "" {
 		return display, "puuid:" + pu
 	}
@@ -154,10 +161,18 @@ func (e *Engine) ContinueOvernightLedger() {
 }
 
 func personKeyForLivePlayer(p Player) string {
+	return personKeyForLivePlayerWithRemarks(p, nil)
+}
+
+func personKeyForLivePlayerWithRemarks(p Player, remarkedNames map[string]bool) string {
 	name := strings.TrimSpace(p.Name)
 	game := strings.TrimSpace(p.GameName)
+	nk := normName(name)
 	if name != "" && game != "" && !strings.EqualFold(name, game) {
-		return "name:" + normName(name)
+		return "name:" + nk
+	}
+	if nk != "" && remarkedNames[nk] {
+		return "name:" + nk
 	}
 	if pu := lcu.CleanPUUID(p.PUUID); pu != "" {
 		return "puuid:" + pu
@@ -165,7 +180,7 @@ func personKeyForLivePlayer(p Player) string {
 	if id := strings.TrimSpace(p.ID); id != "" && !isLocalOnlyPlayerID(id) {
 		return "id:" + id
 	}
-	if nk := normName(name); nk != "" {
+	if nk != "" {
 		return "name:" + nk
 	}
 	return "id:" + strings.TrimSpace(p.ID)
@@ -206,10 +221,12 @@ func (e *Engine) computeTableSwitchLocked() *TableSwitchInfo {
 		return nil
 	}
 
+	remarked := e.remarkedNamesLocked()
+	blocked := roundRemarkCollisions(*lastRound, remarked)
 	prevSet := make(map[string]string)
 	prevOrder := make([]string, 0, 8)
 	for _, sp := range roundPlayersOf(*lastRound) {
-		k := personKey(sp)
+		k := personKeyWithRemarks(sp, remarked, blocked)
 		if _, ok := prevSet[k]; !ok {
 			prevSet[k] = sp.Name
 			prevOrder = append(prevOrder, k)
@@ -223,7 +240,7 @@ func (e *Engine) computeTableSwitchLocked() *TableSwitchInfo {
 	currKeys := make([]string, 0, len(active))
 	currNames := make([]string, 0, len(active))
 	for _, p := range active {
-		k := personKeyForLivePlayer(p)
+		k := personKeyForLivePlayerWithRemarks(p, remarked)
 		if _, ok := currSet[k]; !ok {
 			currSet[k] = p.Name
 			currKeys = append(currKeys, k)

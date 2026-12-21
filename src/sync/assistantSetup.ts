@@ -1,6 +1,8 @@
 import {
+  Custom10pVariant,
   Grab1PayoutStyle,
   MainMode,
+  MainRuleConfig,
   MetricConfig,
   Player,
   RoundPlayerStats,
@@ -51,28 +53,51 @@ export function assistantModeToMainMode(
 }
 
 /**
+ * Returns the per-member stake corresponding to a mode's `baseStakeCents`:
+ * in `mode_212` and `custom_10p (dual_212)`, `baseStakeCents` is per team (= 2× per duo member),
+ * while 1v1 hooks, fines, and side-bets are per member.
+ */
+export function defaultPerMemberStakeCents(
+  mainRules: Pick<MainRuleConfig, 'mode' | 'baseStakeCents' | 'custom10pVariant'>,
+  fallbackCents = 10000
+): number {
+  const raw =
+    Number.isFinite(mainRules.baseStakeCents) && mainRules.baseStakeCents > 0
+      ? mainRules.baseStakeCents
+      : fallbackCents;
+  const isTeam212Stake =
+    mainRules.mode === 'mode_212' ||
+    (mainRules.mode === 'custom_10p' && mainRules.custom10pVariant === 'dual_212');
+  return isTeam212Stake ? Math.max(1, Math.round(raw / 2)) : Math.max(1, Math.round(raw));
+}
+
+/**
  * Keeps the per-member stake consistent when the desktop assistant switches between
- * `mode_212` (where web `baseStakeCents` is per team = 2× per duo member) and a
- * per-player mode (`grab_1` per_winner, `grab_2`, `custom_10p`, `vote_culprit`).
+ * team-stake 212 modes (`mode_212`, or `custom_10p` with `dual_212`, where web `baseStakeCents`
+ * is per team = 2× per duo member) and per-player modes (`grab_1` per_winner, `grab_2`,
+ * standard `custom_10p`, `vote_culprit`).
  */
 export function adjustBaseStakeForModeSwitch(
   baseStakeCents: number,
   prevMode: MainMode,
   nextMode: MainMode,
-  grab1PayoutStyle?: Grab1PayoutStyle
+  grab1PayoutStyle?: Grab1PayoutStyle,
+  custom10pVariant?: Custom10pVariant
 ): number {
   if (prevMode === nextMode || !Number.isFinite(baseStakeCents) || baseStakeCents <= 0) {
     return baseStakeCents;
   }
+  const isTeam212StakeMode = (m: MainMode) =>
+    m === 'mode_212' || (m === 'custom_10p' && custom10pVariant === 'dual_212');
   const isPerPlayerMode = (m: MainMode) =>
     m === 'grab_2' ||
-    m === 'custom_10p' ||
+    (m === 'custom_10p' && custom10pVariant !== 'dual_212') ||
     m === 'vote_culprit' ||
     (m === 'grab_1' && (!grab1PayoutStyle || grab1PayoutStyle === 'per_winner'));
-  if (prevMode === 'mode_212' && isPerPlayerMode(nextMode)) {
+  if (isTeam212StakeMode(prevMode) && isPerPlayerMode(nextMode)) {
     return Math.max(1, Math.round(baseStakeCents / 2));
   }
-  if (isPerPlayerMode(prevMode) && nextMode === 'mode_212') {
+  if (isPerPlayerMode(prevMode) && isTeam212StakeMode(nextMode)) {
     return Math.round(baseStakeCents * 2);
   }
   return baseStakeCents;
@@ -206,9 +231,14 @@ export function alignStatsWithAssistantSetup(
 
   const is212 = setup.mode === '2+2+1' || setup.mode === '2+2';
   const is10 = setup.mode === 'custom10';
+  const moveUnmatchedToOut =
+    byPlayerId.size > 0 &&
+    (setup.mode === '2+2' || (setup.mode === '2+2+1' && unmatchedNames.length === 0));
   const playerStats = stats.map((s) => {
     const m = byPlayerId.get(s.playerId);
-    if (!m) return s;
+    if (!m) {
+      return moveUnmatchedToOut ? { ...s, team212: 'OUT' as Team212Id } : s;
+    }
     const g = m.assistantGroup;
     const team212: Team212Id | undefined =
       is212 && (g === 'A' || g === 'B' || g === 'C' || g === 'OUT') ? g : s.team212;

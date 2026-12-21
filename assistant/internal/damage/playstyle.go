@@ -651,6 +651,7 @@ func (e *Engine) SetAccountRemark(puuid, gameName, remark string) (string, error
 	e.rememberAliasLocked(account)
 
 	display := clean
+	updatedLive := make(map[string]string)
 	for i := range e.players {
 		p := &e.players[i]
 		if !isAccount(p.PUUID, p.ID, p.GameName) {
@@ -663,7 +664,32 @@ func (e *Engine) SetAccountRemark(puuid, gameName, remark string) (string, error
 			p.Name = p.GameName
 		}
 		display = p.Name
+		updatedLive[p.ID] = p.Name
 		e.rememberAliasLocked(*p)
+	}
+	if len(updatedLive) > 0 {
+		if e.playModeLocked() == ModeSolo {
+			for gi := range e.groups {
+				if len(e.groups[gi].PlayerIDs) == 1 {
+					if nm, ok := updatedLive[e.groups[gi].PlayerIDs[0]]; ok {
+						e.groups[gi].Label = nm
+					}
+				}
+			}
+		}
+		if e.activeVote != nil {
+			if nm, ok := updatedLive[e.activeVote.TargetPlayerID]; ok {
+				e.activeVote.TargetName = nm
+			}
+			if nm, ok := updatedLive[e.activeVote.ExcludedPlayerID]; ok {
+				e.activeVote.ExcludedName = nm
+			}
+			for vi := range e.activeVote.Voters {
+				if nm, ok := updatedLive[e.activeVote.Voters[vi].PlayerID]; ok {
+					e.activeVote.Voters[vi].Name = nm
+				}
+			}
+		}
 	}
 
 	nameFor := func(sp *SettledPlayer) string {

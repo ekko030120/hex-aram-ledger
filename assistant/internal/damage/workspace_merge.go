@@ -127,6 +127,7 @@ func (e *Engine) absorbWorkspacesLocked(sources []WorkspaceSource, absorbed map[
 	var srcNights []ArchivedNight
 	var bestRule *LedgerRule
 	var bestRuleAt int64
+	memoriesChanged := false
 	for _, src := range sources {
 		if p := strings.TrimSpace(src.SessionPath); p != "" && !samePath(p, dstSessionPath) {
 			if raw, rErr := os.ReadFile(p); rErr == nil {
@@ -159,7 +160,9 @@ func (e *Engine) absorbWorkspacesLocked(sources []WorkspaceSource, absorbed map[
 						}
 						rounds = append(rounds, incoming{r: r, night: roundNightOf(r, ps.SessionDate), at: at})
 					}
-					e.absorbMemoriesLocked(ps)
+					if e.absorbMemoriesLocked(ps) {
+						memoriesChanged = true
+					}
 					if ps.LedgerRule != nil && newestNew > 0 && newestNew >= bestRuleAt {
 						rule := *ps.LedgerRule
 						bestRule = &rule
@@ -299,10 +302,12 @@ func (e *Engine) absorbWorkspacesLocked(sources []WorkspaceSource, absorbed map[
 		e.lastRoundAt = last.CreatedAt
 		res.TonightRounds += len(add)
 	}
-	if !res.Changed() && !ruleChanged {
+	if !res.Changed() && !ruleChanged && !memoriesChanged {
 		return res, nil
 	}
-	e.renumberHistoryLocked()
+	if res.Changed() || ruleChanged {
+		e.renumberHistoryLocked()
+	}
 
 	if archiveChanged {
 		if err := e.writeArchiveLocked(af); err != nil {
@@ -372,15 +377,19 @@ func (e *Engine) renumberHistoryLocked() {
 
 // absorbMemoriesLocked adds another workspace's factors, nicknames and crew memories where this one
 // has none, so people keep their factor and name after their account's ledger is folded in.
-func (e *Engine) absorbMemoriesLocked(ps persistedSession) {
+// Reports whether any memory map changed.
+func (e *Engine) absorbMemoriesLocked(ps persistedSession) bool {
+	changed := false
 	for k, v := range ps.FactorMemory {
 		if _, ok := e.factorMemory[k]; !ok {
 			e.factorMemory[k] = v
+			changed = true
 		}
 	}
 	for k, v := range ps.AliasMemory {
 		if _, ok := e.aliasMemory[k]; !ok && strings.TrimSpace(v) != "" {
 			e.aliasMemory[k] = v
+			changed = true
 			if e.remarksPath != "" && IsSharedAliasKey(k) {
 				e.remarksDirty = true // shared nicknames live in remarks.json
 			}
@@ -390,14 +399,17 @@ func (e *Engine) absorbMemoriesLocked(ps persistedSession) {
 		if v {
 			if _, ok := e.excludedMemory[k]; !ok {
 				e.excludedMemory[k] = true
+				changed = true
 			}
 		}
 	}
 	for k, v := range ps.KnownCrew {
 		if _, ok := e.knownCrew[k]; !ok {
 			e.knownCrew[k] = v
+			changed = true
 		}
 	}
+	return changed
 }
 
 // roundNightOf is the gaming night a settled game belongs to.

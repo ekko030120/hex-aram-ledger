@@ -1973,4 +1973,80 @@ describe('Multi-device real-time sync server (HTTP + SSE + persistence + PIN + i
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('v2.5.8 NEW-1: re-broadcasts assistant_setup and assistant_client keepalives after interval so web never expires mid-game', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hex-aram-keepalive-'));
+    tempDirs.push(tmpDir);
+    const { instance, baseUrl } = await startTestServer({
+      dataDir: tmpDir,
+      assistantSetupKeepaliveMs: 80,
+      assistantClientKeepaliveMs: 80,
+    } as Parameters<typeof startTestServer>[0]);
+    activeServers.push(instance);
+
+    const created = await createRemoteRoom(baseUrl, {
+      room: createDemoRoom(),
+      roomCode: 'KEEP01',
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+
+    const sse = connectSseClient(
+      `${baseUrl}/api/rooms/KEEP01/events?clientId=web1&nickname=房主&role=editor`
+    );
+    const payload = {
+      active: true,
+      mode: '2+2+1',
+      modeLabel: '212',
+      groupsLocked: true,
+      rosterSource: 'lcu',
+      rev: 1,
+      senderName: '房主',
+      players: [
+        { name: '甲', group: 'A', multiplier: 1, factorPct: 100, isHost: true },
+        { name: '乙', group: 'A', multiplier: 1, factorPct: 100 },
+        { name: '丙', group: 'B', multiplier: 2, factorPct: 100 },
+        { name: '丁', group: 'C', multiplier: 1, factorPct: 100 },
+        { name: '戊', group: 'C', multiplier: 1, factorPct: 100 },
+      ],
+      hooks: [],
+    };
+    const postSetup = () =>
+      fetch(`${baseUrl}/api/rooms/KEEP01/assistant-setup`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Assistant-Version': '2.5.8',
+        },
+        body: JSON.stringify(payload),
+      });
+
+    try {
+      await sse.waitForEvent('snapshot');
+
+      // 1. Initial push -> SSE #1
+      expect((await postSetup()).status).toBe(200);
+      const ev1 = await sse.waitForEvent('assistant_setup', 1);
+      const cli1 = await sse.waitForEvent('assistant_client', 1);
+      const ts1 = (ev1.data as { setup: { updatedAt: string } }).setup.updatedAt;
+      const seen1 = (cli1.data as { client: { seenAt: string } }).client.seenAt;
+
+      // 2. Immediate duplicate push (< keepaliveMs) -> changed=false, suppressed
+      const dupRes = await postSetup();
+      expect(((await dupRes.json()) as { changed: boolean }).changed).toBe(false);
+
+      // 3. Heartbeat after keepaliveMs -> MUST re-broadcast assistant_setup & assistant_client with fresh timestamps!
+      await new Promise((r) => setTimeout(r, 110));
+      const hbRes = await postSetup();
+      expect(((await hbRes.json()) as { changed: boolean }).changed).toBe(false);
+      const ev2 = await sse.waitForEvent('assistant_setup', 2);
+      const cli2 = await sse.waitForEvent('assistant_client', 2);
+      const ts2 = (ev2.data as { setup: { updatedAt: string } }).setup.updatedAt;
+      const seen2 = (cli2.data as { client: { seenAt: string } }).client.seenAt;
+      expect(Date.parse(ts2)).toBeGreaterThan(Date.parse(ts1));
+      expect(Date.parse(seen2)).toBeGreaterThan(Date.parse(seen1));
+    } finally {
+      sse.close();
+    }
+  });
 });

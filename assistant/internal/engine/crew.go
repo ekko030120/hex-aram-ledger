@@ -2141,6 +2141,8 @@ func (e *Engine) ResolvePendingCrewConfirm(ctx context.Context, gameID string, a
 	srv := e.cfg.ServerURL
 	code := e.cfg.RoomCode
 	pin := e.cfg.Pin
+	curPhase := e.phase
+	curActiveGID := e.lastActiveGameID
 	e.mu.RUnlock()
 
 	for _, ref := range pending.crewEval.SuspectedRefs {
@@ -2153,12 +2155,17 @@ func (e *Engine) ResolvePendingCrewConfirm(ctx context.Context, gameID string, a
 		}
 	}
 
+	inNewMatch := curPhase == "ChampSelect" ||
+		((curPhase == "GameStart" || curPhase == "InProgress" || curPhase == "Reconnect") &&
+			(curActiveGID == "" || curActiveGID != pending.payload.GameID))
 	opts := damage.IngestOptions{
-		KeepLiveRoster: true,
-		CrewPUUIDs:     crewPUUIDs,
-		CrewNames:      crewNames,
-		CrewSummary:    fmt.Sprintf("%d人车队 · 已确认车友", 1+len(pending.crewEval.SuspectedRefs)),
-		CrewSource:     "confirm_banner",
+		KeepLiveRoster:          true,
+		UseLiveGroupsIfMatching: !inNewMatch,
+		PreserveLiveSetup:       inNewMatch,
+		CrewPUUIDs:              crewPUUIDs,
+		CrewNames:               crewNames,
+		CrewSummary:             fmt.Sprintf("%d人车队 · 已确认车友", 1+len(pending.crewEval.SuspectedRefs)),
+		CrewSource:              "confirm_banner",
 	}
 	rr, err := e.damage.ApplyMatchIngestWithOptions(pending.payload, opts)
 	if err != nil {
@@ -2216,10 +2223,19 @@ func (e *Engine) AcceptLastSoloSkip(ctx context.Context, gameID string) (*damage
 	e.crew.lastSoloSkipPayload = nil
 	e.crew.mu.Unlock()
 
+	e.mu.RLock()
+	curPhase := e.phase
+	curActiveGID := e.lastActiveGameID
+	e.mu.RUnlock()
+	inNewMatch := curPhase == "ChampSelect" ||
+		((curPhase == "GameStart" || curPhase == "InProgress" || curPhase == "Reconnect") &&
+			(curActiveGID == "" || curActiveGID != payload.GameID))
 	opts := damage.IngestOptions{
-		KeepLiveRoster: true,
-		CrewSummary:    "手动确认开黑",
-		CrewSource:     "solo_accept",
+		KeepLiveRoster:          true,
+		UseLiveGroupsIfMatching: !inNewMatch,
+		PreserveLiveSetup:       inNewMatch,
+		CrewSummary:             "手动确认开黑",
+		CrewSource:              "solo_accept",
 	}
 	rr, err := e.damage.ApplyMatchIngestWithOptions(payload, opts)
 	if err != nil {

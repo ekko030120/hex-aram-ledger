@@ -25,6 +25,7 @@ import {
   STORAGE_KEY,
   appendPersistentHooksDeduplicated,
   applyCheckoutPaymentsToRoom,
+  applyPersistentHookPatch,
   loadInitialAppStateFromStorage,
   mergeCrossTabStatePreservingCloudRoom,
   subscribeToCrossTabSync,
@@ -331,10 +332,16 @@ export function useLedgerStore(options?: {
 
   const addPersistentHook = useCallback(
     (hook: PersistentHook) => {
-      updateActiveRoom((r) => ({
-        ...r,
-        persistentHooks: [...r.persistentHooks, hook],
-      }));
+      updateActiveRoom((r) => {
+        const nextHooks = appendPersistentHooksDeduplicated(r.persistentHooks, [
+          hook,
+        ]);
+        if (nextHooks === r.persistentHooks) return r;
+        return {
+          ...r,
+          persistentHooks: nextHooks,
+        };
+      });
     },
     [updateActiveRoom]
   );
@@ -359,12 +366,18 @@ export function useLedgerStore(options?: {
 
   const updatePersistentHook = useCallback(
     (hookId: string, patch: Partial<PersistentHook>) => {
-      updateActiveRoom((r) => ({
-        ...r,
-        persistentHooks: r.persistentHooks.map((h) =>
-          h.id === hookId ? { ...h, ...patch } : h
-        ),
-      }));
+      updateActiveRoom((r) => {
+        const nextHooks = applyPersistentHookPatch(
+          r.persistentHooks,
+          hookId,
+          patch
+        );
+        if (nextHooks === r.persistentHooks) return r;
+        return {
+          ...r,
+          persistentHooks: nextHooks,
+        };
+      });
     },
     [updateActiveRoom]
   );

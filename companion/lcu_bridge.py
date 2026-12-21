@@ -1755,6 +1755,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 print("[提示] 与 LCU 客户端断开连接，准备重新探测...")
                 cached_creds = None
                 last_phase = None
+                seeded_baseline = False
+                active_game_id = None
             else:
                 print(f"[警告] 轮询 LCU 临时异常（将自动重试）: {exc}")
 

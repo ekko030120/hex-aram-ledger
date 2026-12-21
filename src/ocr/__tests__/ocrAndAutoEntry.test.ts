@@ -491,4 +491,79 @@ describe('Screenshot OCR scoreboard parser & LCU JSON importer', () => {
       '五号位',
     ]);
   });
+
+  it('v2.5.8 BUG-3: drops unmapped zero-stat absent seats in grab_1/solo, custom_10p, non-assistant 212, and excludeUnmappedSeats mode', () => {
+    const demo = createDemoRoom();
+    const blank5: RoundPlayerStats[] = demo.players
+      .filter((p) => p.role === 'player')
+      .map((p, idx) => ({
+        playerId: p.id,
+        damage: 0,
+        damageTaken: 0,
+        gold: 0,
+        kills: 0,
+        deaths: 0,
+        assists: 0,
+        healing: 0,
+        heartsteelStacks: 0,
+        customScore: 0,
+        pentakills: 0,
+        forcedBottom: false,
+        team212: idx < 2 ? 'A' : idx === 2 ? 'B' : 'C',
+        team10p: idx < 3 ? 'blue' : 'red',
+      }));
+
+    // 1. Non-assistant grab_1/solo or custom_10p: 4 mapped players -> absent Seat 5 (demo_p5) dropped (never damage=0 loser!)
+    const fourMapped = [
+      { rowId: 'r1', sourceName: '炫神', targetPlayerId: 'demo_p1', matchScore: 1, kills: 10, deaths: 4, assists: 12, damage: 45000, damageTaken: 10000, gold: 12000, healing: 500, pentakills: 0 },
+      { rowId: 'r2', sourceName: '龙神', targetPlayerId: 'demo_p2', matchScore: 1, kills: 8, deaths: 5, assists: 14, damage: 38000, damageTaken: 11000, gold: 11000, healing: 500, pentakills: 0 },
+      { rowId: 'r3', sourceName: '阿伟', targetPlayerId: 'demo_p3', matchScore: 1, kills: 6, deaths: 6, assists: 16, damage: 32000, damageTaken: 12000, gold: 10500, healing: 500, pentakills: 0 },
+      { rowId: 'r4', sourceName: '老陈', targetPlayerId: 'demo_p4', matchScore: 1, kills: 5, deaths: 7, assists: 18, damage: 29000, damageTaken: 13000, gold: 10000, healing: 500, pentakills: 0 },
+    ];
+    const soloApplied = applyMappedRowsToRoundStats(blank5, fourMapped, demo.players, {
+      applyFloorTo212: false,
+      useAssistantGroups: false,
+    });
+    expect(soloApplied.playerStats.map((s) => s.playerId)).toEqual([
+      'demo_p1',
+      'demo_p2',
+      'demo_p3',
+      'demo_p4',
+    ]);
+
+    // 2. Assistant 2+2 with excludeUnmappedSeats: true -> absent Seat 5 dropped cleanly while real OUT player stays!
+    const four22WithOut = [
+      { ...fourMapped[0], assistantGroup: 'A' as const },
+      { ...fourMapped[1], assistantGroup: 'A' as const },
+      { ...fourMapped[2], assistantGroup: 'B' as const },
+      { ...fourMapped[3], assistantGroup: 'B' as const },
+    ];
+    const asstExcluded = applyMappedRowsToRoundStats(blank5, four22WithOut, demo.players, {
+      applyFloorTo212: true,
+      useAssistantGroups: true,
+      excludeUnmappedSeats: true,
+    });
+    expect(asstExcluded.playerStats.map((s) => s.playerId)).toEqual([
+      'demo_p1',
+      'demo_p2',
+      'demo_p3',
+      'demo_p4',
+    ]);
+
+    // 3. Real 5th OUT player WITH real match stats stays in playerStats with team212='OUT'
+    const fiveWithRealOut = [
+      ...four22WithOut,
+      { rowId: 'r5', sourceName: '小胖', targetPlayerId: 'demo_p5', matchScore: 1, kills: 9, deaths: 4, assists: 10, damage: 41000, damageTaken: 9000, gold: 12000, healing: 200, pentakills: 0, assistantGroup: 'OUT' as const },
+    ];
+    const withRealOut = applyMappedRowsToRoundStats(blank5, fiveWithRealOut, demo.players, {
+      applyFloorTo212: true,
+      useAssistantGroups: true,
+      excludeUnmappedSeats: true,
+    });
+    expect(withRealOut.playerStats).toHaveLength(5);
+    expect(withRealOut.playerStats.find((s) => s.playerId === 'demo_p5')).toMatchObject({
+      team212: 'OUT',
+      damage: 41000,
+    });
+  });
 });
