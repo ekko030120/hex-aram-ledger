@@ -291,4 +291,37 @@ describe('desktop assistant ↔ web mode / group correspondence', () => {
     expect(adjustBaseStakeForModeSwitch(0, 'mode_212', 'grab_1', 'per_winner')).toBe(0);
     expect(adjustBaseStakeForModeSwitch(1, 'mode_212', 'grab_1', 'per_winner')).toBe(1);
   });
+
+  it('includes setup.hooks changes in assistantSetupSignature', () => {
+    const baseSig = assistantSetupSignature(setup22);
+    const withHook: AssistantSetupPayload = {
+      ...setup22,
+      hooks: [
+        {
+          playerA: '炫神',
+          playerB: 'Deft',
+          ratioA: 100,
+          ratioB: 150,
+          ratioLabel: '1 : 1.5',
+          usePersonalFactor: false,
+          singleRound: false,
+          active: true,
+        },
+      ],
+    };
+    const withHookSig = assistantSetupSignature(withHook);
+    expect(withHookSig).not.toBe(baseSig);
+
+    const toggledSingle: AssistantSetupPayload = {
+      ...withHook,
+      hooks: [{ ...withHook.hooks[0], singleRound: true }],
+    };
+    expect(assistantSetupSignature(toggledSingle)).not.toBe(withHookSig);
+
+    const inactiveHook: AssistantSetupPayload = {
+      ...withHook,
+      hooks: [{ ...withHook.hooks[0], active: false }],
+    };
+    expect(assistantSetupSignature(inactiveHook)).not.toBe(withHookSig);
+  });
 });

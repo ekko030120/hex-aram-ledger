@@ -9,16 +9,55 @@ import (
 	"hex-aram-assistant/internal/lcu"
 )
 
+func canonicalGroupOrderRank(gid string) int {
+	switch strings.ToUpper(strings.TrimSpace(gid)) {
+	case "A", "BLUE":
+		return 0
+	case "B", "RED":
+		return 1
+	case "C":
+		return 2
+	case "OUT":
+		return 3
+	default:
+		return 10
+	}
+}
+
+func hasTeamGroupIDs(groups []Group) bool {
+	if len(groups) == 0 {
+		return false
+	}
+	for _, g := range groups {
+		if canonicalGroupOrderRank(g.ID) >= 10 {
+			return false
+		}
+	}
+	return true
+}
+
+func canonicalizeGroupOrder(groups []Group) []Group {
+	out := cloneGroupsSlice(groups)
+	if len(out) <= 1 || !hasTeamGroupIDs(out) {
+		return out
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		return canonicalGroupOrderRank(out[i].ID) < canonicalGroupOrderRank(out[j].ID)
+	})
+	return out
+}
+
 func groupsFollowFloorsSlice(groups []Group, active []Player) bool {
 	if !completeFloors(active) {
 		return false
 	}
+	ordered := canonicalizeGroupOrder(groups)
 	floor := make(map[string]int, len(active))
 	for _, p := range active {
 		floor[p.ID] = p.Floor
 	}
 	last := 0
-	for _, g := range groups {
+	for _, g := range ordered {
 		for _, id := range g.PlayerIDs {
 			f, ok := floor[id]
 			if !ok {
@@ -79,7 +118,7 @@ func normalizeGroupsForMode(groups []Group, mode Mode, active []Player, customiz
 	if mode == ModeSolo || len(groups) == 0 {
 		return groups
 	}
-	out := cloneGroupsSlice(groups)
+	out := canonicalizeGroupOrder(groups)
 	switch mode {
 	case Mode221:
 		floorOrdered := !customized && len(active) == 5 && len(out) == 3 &&
@@ -526,6 +565,7 @@ func (e *Engine) recomputeRoundWithLayoutLocked(rIdx int, layout []Group, custom
 	savedGroups := cloneGroupsSlice(e.groups)
 	savedHooks := append([]SideHook(nil), e.hooks...)
 	savedLocked := e.groupsLocked
+	savedSwapped := e.groupsSwapped
 
 	e.mode = roundMode
 	e.players = roundPlayers
@@ -536,6 +576,7 @@ func (e *Engine) recomputeRoundWithLayoutLocked(rIdx int, layout []Group, custom
 		e.groups = savedGroups
 		e.hooks = savedHooks
 		e.groupsLocked = savedLocked
+		e.groupsSwapped = savedSwapped
 		return nil, fmt.Errorf("分队数据与本局参战名单不一致")
 	}
 	e.groups = normalizedLayout
@@ -565,6 +606,7 @@ func (e *Engine) recomputeRoundWithLayoutLocked(rIdx int, layout []Group, custom
 	e.groups = savedGroups
 	e.hooks = savedHooks
 	e.groupsLocked = savedLocked
+	e.groupsSwapped = savedSwapped
 
 	e.persistLocked()
 	cp := rebuilt

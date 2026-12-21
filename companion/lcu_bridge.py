@@ -927,7 +927,15 @@ def normalize_match_detail(
         if pid > 0 and isinstance(player_info, dict):
             identities[pid] = player_info
 
-    participants = game.get("participants") or []
+    raw_participants = list(game.get("participants") or [])
+    participants = sorted(
+        raw_participants,
+        key=lambda p: (
+            (0, _safe_int(p.get("participantId", 0)))
+            if isinstance(p, dict) and _safe_int(p.get("participantId", 0)) > 0
+            else (1, 0)
+        ),
+    )
     local_team_id: Optional[int] = None
 
     for p in participants:

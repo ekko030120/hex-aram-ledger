@@ -411,6 +411,7 @@ type Engine struct {
 	isDemo                  bool
 	demoPreset              string
 	groupsLocked            bool
+	groupsSwapped           bool
 	players                 []Player
 	groups                  []Group
 	hooks                   []SideHook
@@ -1827,6 +1828,7 @@ func (e *Engine) groupsValidForLocked(groups []Group) bool {
 }
 
 func (e *Engine) buildDefaultGroupsLocked(shuffle bool) {
+	e.groupsSwapped = false
 	active := e.activePlayersLocked()
 	pByID := make(map[string]Player, len(active))
 	ids := make([]string, 0, len(active))
@@ -2011,6 +2013,9 @@ func (e *Engine) ShuffleGroups() error {
 	}
 	e.buildDefaultGroupsLocked(true)
 	e.groupsLocked = true
+	if e.playModeLocked() == ModeCustom10 {
+		e.syncPlayerTeamIDsFromGroupsLocked()
+	}
 	e.persistLocked()
 	return nil
 }
@@ -2053,6 +2058,7 @@ func (e *Engine) SwapPlayers(idA, idB string) error {
 		return fmt.Errorf("未找到指定的玩家")
 	}
 	e.groups[giA].PlayerIDs[piA], e.groups[giB].PlayerIDs[piB] = e.groups[giB].PlayerIDs[piB], e.groups[giA].PlayerIDs[piA]
+	e.groupsSwapped = true
 	play := e.playModeLocked()
 	if play == ModeCustom10 {
 		e.syncPlayerTeamIDsFromGroupsLocked()
@@ -2263,9 +2269,11 @@ func (e *Engine) RenamePlayer(playerID, newName string) error {
 		if changed && !e.history[hi].IsRemake {
 			if e.history[hi].Mode == ModeSolo {
 				winners := make([]string, 0, 1)
-				for _, g := range e.history[hi].Groups {
-					if g.IsWinner {
-						winners = append(winners, g.Label)
+				if len(e.history[hi].Groups) >= 2 {
+					for _, g := range e.history[hi].Groups {
+						if g.IsWinner {
+							winners = append(winners, g.Label)
+						}
 					}
 				}
 				e.history[hi].WinnerLabels = winners
@@ -3245,7 +3253,7 @@ func (e *Engine) ApplyMatchIngestWithOptions(ing cloud.MatchIngestPayload, opts 
 	if !opts.Historical && !opts.KeepLiveRoster && len(e.activePlayersLocked()) >= 2 && !e.isUntouchedDefaultSlotRosterLocked() {
 		if isManualNonPlaceholder {
 			useLiveRoster = true
-		} else if e.rosterSource == "lcu" && liveActiveRosterMatchesIngest(e.players, ing.Players) {
+		} else if e.rosterSource == "lcu" && liveActiveRosterMatchesIngest(e.players, ing.Players) && !liveRosterMissingConfirmedCrew(e.players, ing.Players, opts) {
 			useLiveRoster = true
 		}
 	}
@@ -3485,7 +3493,7 @@ func (e *Engine) settleDecoupledIngestLocked(ing cloud.MatchIngestPayload, queue
 		}
 		p.Factor = e.recallFactorLocked(p)
 		if applyCrewFilter {
-			p.Excluded = !inCrew[i]
+			p.Excluded = !inCrew[i] || (!opts.Historical && e.recallExcludedLocked(p))
 		} else if !opts.Historical {
 			p.Excluded = e.recallExcludedLocked(p)
 		}
@@ -3625,6 +3633,7 @@ func (e *Engine) settleDecoupledIngestLocked(ing cloud.MatchIngestPayload, queue
 	savedGroups := cloneGroupsSlice(e.groups)
 	savedHooks := append([]SideHook(nil), e.hooks...)
 	savedLocked := e.groupsLocked
+	savedSwapped := e.groupsSwapped
 
 	e.mode = targetMode
 	e.players = players
@@ -3655,6 +3664,7 @@ func (e *Engine) settleDecoupledIngestLocked(ing cloud.MatchIngestPayload, queue
 	e.players = savedPlayers
 	e.groups = savedGroups
 	e.hooks = savedHooks
+	e.groupsSwapped = savedSwapped
 
 	if !opts.Historical {
 		e.completeSingleRoundHooksLocked(rr.HookResults)
@@ -3875,6 +3885,41 @@ func liveActiveRosterMatchesIngest(roster []Player, ingPlayers []cloud.MatchInge
 		}
 	}
 	return activeCnt >= 2
+}
+
+// liveRosterMissingConfirmedCrew reports whether any confirmed teammate in opts.CrewPUUIDs / opts.CrewNames
+// who played in ingPlayers is absent from the live LCU roster (for example, a 5th friend left the post-game
+// lobby before EOG finished, shrinking Tab 0 from 5 players to 4). Players explicitly present in roster
+// with Excluded=true are already matched by matchRosterToIngest and are NOT treated as missing.
+func liveRosterMissingConfirmedCrew(roster []Player, ingPlayers []cloud.MatchIngestPlayer, opts IngestOptions) bool {
+	if len(opts.CrewPUUIDs) == 0 && len(opts.CrewNames) == 0 {
+		return false
+	}
+	_, usedIngestIdx := matchRosterToIngest(roster, ingPlayers, false)
+	puuidClaimedNames := make(map[string]bool, len(ingPlayers))
+	for _, ip := range ingPlayers {
+		pu := lcu.CleanPUUID(ip.PUUID)
+		if pu != "" && opts.CrewPUUIDs[pu] {
+			if nk := normName(ip.SummonerName); nk != "" {
+				puuidClaimedNames[nk] = true
+			}
+		}
+	}
+	for idx, ip := range ingPlayers {
+		if usedIngestIdx[idx] {
+			continue
+		}
+		pu := lcu.CleanPUUID(ip.PUUID)
+		if pu != "" && opts.CrewPUUIDs[pu] {
+			return true
+		}
+		if pu == "" || len(opts.CrewPUUIDs) == 0 {
+			if nk := normName(ip.SummonerName); nk != "" && opts.CrewNames[nk] && !puuidClaimedNames[nk] {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func attributeIngestBannedAugments(
@@ -4131,6 +4176,7 @@ func (e *Engine) RecomputeRound(roundID string, mode Mode, syncLiveMode bool, sy
 	origLiveMode := e.mode
 	origLiveGroups := cloneGroupsSlice(e.groups)
 	origLiveLocked := e.groupsLocked
+	origLiveSwapped := e.groupsSwapped
 	if syncLiveMode && e.mode != mode {
 		e.mode = mode
 		e.groupsLocked = false
@@ -4192,7 +4238,7 @@ func (e *Engine) RecomputeRound(roundID string, mode Mode, syncLiveMode bool, sy
 			if sp.PersonalFactor > 0 {
 				cp.Factor = clampFactor(sp.PersonalFactor)
 			}
-			if cp.TeamID == 0 && teamID != 0 {
+			if teamID != 0 {
 				cp.TeamID = teamID
 			}
 			roundPlayers = append(roundPlayers, cp)
@@ -4225,18 +4271,22 @@ func (e *Engine) RecomputeRound(roundID string, mode Mode, syncLiveMode bool, sy
 		}
 	}
 	for _, g := range orig.Groups {
-		tid := 0
+		baseTID := 0
 		if g.ID == "BLUE" {
-			tid = 100
+			baseTID = 100
 		} else if g.ID == "RED" {
-			tid = 200
+			baseTID = 200
 		}
 		for _, sp := range g.Players {
-			collectPlayer(sp, tid)
+			pTID := baseTID
+			if pTID == 0 {
+				pTID = sp.TeamID
+			}
+			collectPlayer(sp, pTID)
 		}
 	}
 	for _, sp := range orig.OutsidePlayers {
-		collectPlayer(sp, 0)
+		collectPlayer(sp, sp.TeamID)
 	}
 	if len(roundPlayers) == 0 {
 		return nil, fmt.Errorf("本局没有可重新结算的玩家数据")
@@ -4283,13 +4333,15 @@ func (e *Engine) RecomputeRound(roundID string, mode Mode, syncLiveMode bool, sy
 	savedPlayers := append([]Player(nil), e.players...)
 	savedGroups := cloneGroupsSlice(e.groups)
 	savedHooks := append([]SideHook(nil), e.hooks...)
+	savedSwapped := e.groupsSwapped
 
 	e.mode = mode
 	e.players = roundPlayers
 	e.hooks = evalHooks
-	// If live groups already match the target mode and cover the round's active players
-	// (either exact match OR clean projection after stripping round-excluded strangers), use them
-	// so host's custom draw/swap on Tab 0 is faithfully applied; otherwise build default groups.
+	// If live groups were intentionally customized (locked or manually swapped on a floorless lobby),
+	// match the target mode, and cover the round's active players (exact or clean projection), reuse
+	// and normalize them so host's custom draw/swap on Tab 0 is applied without ever leaking an
+	// unrelated unlocked ChampSelect seating or stale floor subtitles onto an older floorless round.
 	activeSaved := make([]Player, 0, len(savedPlayers))
 	for _, sp := range savedPlayers {
 		if !sp.Excluded {
@@ -4299,7 +4351,17 @@ func (e *Engine) RecomputeRound(roundID string, mode Mode, syncLiveMode bool, sy
 	playTarget := effectiveMode(mode, len(roundPlayers))
 	rebuiltCustomized := false
 	hasOwnFloors := completeFloors(roundPlayers)
+	hasOwnBlue, hasOwnRed := false, false
+	for _, rp := range roundPlayers {
+		if rp.TeamID == 100 {
+			hasOwnBlue = true
+		} else if rp.TeamID == 200 {
+			hasOwnRed = true
+		}
+	}
+	hasOwnTeams := hasOwnBlue && hasOwnRed
 	origSameModeLayout := layoutOfRound(orig)
+	origLiveCanBorrow := (origLiveLocked || (!completeFloors(activeSaved) && origLiveSwapped)) && origLiveMode == mode && mode != ModeSolo
 	if mode == orig.Mode && mode != ModeSolo && len(origSameModeLayout) > 0 && e.groupsValidForLocked(origSameModeLayout) && groupsFitMode(origSameModeLayout, playTarget) {
 		// Staying in the same mode (e.g. reapplying hooks or re-clicking current mode):
 		// always preserve this round's own layout (customized or floor-ordered) instead of
@@ -4311,14 +4373,19 @@ func (e *Engine) RecomputeRound(roundID string, mode Mode, syncLiveMode bool, sy
 		// seat it faithfully from THIS round's captured floors rather than Tab 0's lobby order.
 		e.buildDefaultGroupsLocked(false)
 		rebuiltCustomized = false
-	} else if origLiveMode == mode && samePlayerIDSet(activeSaved, roundPlayers) && e.groupsValidForLocked(origLiveGroups) && groupsFitMode(origLiveGroups, playTarget) {
-		e.groups = cloneGroupsSlice(origLiveGroups)
-		rebuiltCustomized = origLiveLocked && !groupsFollowFloorsSlice(e.groups, roundPlayers) && mode != ModeSolo
-	} else if origLiveMode == mode && len(origLiveGroups) > 0 {
+	} else if hasOwnTeams && playTarget == ModeCustom10 {
+		// Switching back to custom10 on a round that carries its own historical Blue/Red teams:
+		// restore THIS round's Blue/Red sides rather than borrowing Tab 0's unrelated live custom teams.
+		e.buildDefaultGroupsLocked(false)
+		rebuiltCustomized = false
+	} else if origLiveCanBorrow && samePlayerIDSet(activeSaved, roundPlayers) && e.groupsValidForLocked(origLiveGroups) && groupsFitMode(origLiveGroups, playTarget) {
+		rebuiltCustomized = !groupsFollowFloorsSlice(origLiveGroups, roundPlayers) && mode != ModeSolo
+		e.groups = normalizeGroupsForMode(origLiveGroups, playTarget, roundPlayers, rebuiltCustomized)
+	} else if origLiveCanBorrow && len(origLiveGroups) > 0 {
 		projected := projectGroupsToPlayers(origLiveGroups, roundPlayers, playTarget)
 		if len(projected) > 0 && e.groupsValidForLocked(projected) && groupsFitMode(projected, playTarget) {
-			e.groups = projected
-			rebuiltCustomized = origLiveLocked && !groupsFollowFloorsSlice(e.groups, roundPlayers) && mode != ModeSolo
+			rebuiltCustomized = !groupsFollowFloorsSlice(projected, roundPlayers) && mode != ModeSolo
+			e.groups = normalizeGroupsForMode(projected, playTarget, roundPlayers, rebuiltCustomized)
 		} else {
 			e.buildDefaultGroupsLocked(false)
 		}
@@ -4335,7 +4402,13 @@ func (e *Engine) RecomputeRound(roundID string, mode Mode, syncLiveMode bool, sy
 	rebuilt.FloorsKnown = hasOwnFloors
 	rebuilt.GroupsCustomized = rebuiltCustomized
 	rebuilt.ExcludedPlayers = append([]SettledPlayer(nil), orig.ExcludedPlayers...)
-	rebuilt.LayoutsBeforeExclude = cloneLayouts(orig.LayoutsBeforeExclude)
+	origPicked := orig.PickedMode
+	if origPicked == "" {
+		origPicked = orig.Mode
+	}
+	if mode == origPicked {
+		rebuilt.LayoutsBeforeExclude = cloneLayouts(orig.LayoutsBeforeExclude)
+	}
 	rebuilt.CrewSummary = orig.CrewSummary
 	rebuilt.CrewSource = orig.CrewSource
 	rebuilt.ReportText = formatRoundReport(rebuilt)
@@ -4346,6 +4419,7 @@ func (e *Engine) RecomputeRound(roundID string, mode Mode, syncLiveMode bool, sy
 	e.players = savedPlayers
 	e.groups = savedGroups
 	e.hooks = savedHooks
+	e.groupsSwapped = savedSwapped
 	if syncCurrentHooks {
 		e.completeSingleRoundHooksLocked(rebuilt.HookResults)
 	}
@@ -4503,7 +4577,7 @@ func (e *Engine) ExcludePlayerFromRound(roundID, playerID string) (*RoundResult,
 			if sp.PersonalFactor > 0 {
 				cp.Factor = clampFactor(sp.PersonalFactor)
 			}
-			if cp.TeamID == 0 && teamID != 0 {
+			if teamID != 0 {
 				cp.TeamID = teamID
 			}
 			roundPlayers = append(roundPlayers, cp)
@@ -4536,18 +4610,22 @@ func (e *Engine) ExcludePlayerFromRound(roundID, playerID string) (*RoundResult,
 		}
 	}
 	for _, g := range orig.Groups {
-		tid := 0
+		baseTID := 0
 		if g.ID == "BLUE" {
-			tid = 100
+			baseTID = 100
 		} else if g.ID == "RED" {
-			tid = 200
+			baseTID = 200
 		}
 		for _, sp := range g.Players {
-			collectRemaining(sp, tid)
+			pTID := baseTID
+			if pTID == 0 {
+				pTID = sp.TeamID
+			}
+			collectRemaining(sp, pTID)
 		}
 	}
 	for _, sp := range orig.OutsidePlayers {
-		collectRemaining(sp, 0)
+		collectRemaining(sp, sp.TeamID)
 	}
 
 	// Reconstruct the round's historical groups minus the excluded player
@@ -4626,6 +4704,7 @@ func (e *Engine) ExcludePlayerFromRound(roundID, playerID string) (*RoundResult,
 	savedPlayers := append([]Player(nil), e.players...)
 	savedGroups := cloneGroupsSlice(e.groups)
 	savedHooks := append([]SideHook(nil), e.hooks...)
+	savedSwapped := e.groupsSwapped
 
 	e.mode = histMode
 	e.players = roundPlayers
@@ -4684,6 +4763,7 @@ func (e *Engine) ExcludePlayerFromRound(roundID, playerID string) (*RoundResult,
 	e.players = savedPlayers
 	e.groups = savedGroups
 	e.hooks = savedHooks
+	e.groupsSwapped = savedSwapped
 
 	e.persistLocked()
 	cp := rebuilt
@@ -4971,7 +5051,7 @@ func (e *Engine) buildSettledRoundLocked(
 	for i := range settledGroups {
 		settledGroups[i].RawBarPct = round1(math.Min(100, settledGroups[i].RawSharePct/scaleMax*100.0))
 		settledGroups[i].ScoredBarPct = round1(math.Min(100, settledGroups[i].ScoredSharePct/scaleMax*100.0))
-		if topScored > 0 && settledGroups[i].ScoredDamage == topScored {
+		if len(settledGroups) >= 2 && topScored > 0 && settledGroups[i].ScoredDamage == topScored {
 			settledGroups[i].IsWinner = true
 			winnerLabels = append(winnerLabels, settledGroups[i].Label)
 		}
@@ -5364,7 +5444,7 @@ func (e *Engine) computeLeaderboardLocked() LeaderboardSummary {
 					a.profileIconID = p.ProfileIconID
 				}
 				a.games++
-				if g.IsWinner {
+				if len(r.Groups) >= 2 && g.IsWinner {
 					a.wins++
 				}
 				a.totalRaw += int64(p.RawDamage)

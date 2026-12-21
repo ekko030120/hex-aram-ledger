@@ -583,6 +583,7 @@ func (e *Engine) applyCurrentSummonerLocked(ctx context.Context, client *lcu.Cli
 			e.capturedGameIDs = make(map[string]bool)
 			e.inFlightEog = make(map[string]bool)
 			e.lastActiveGameID = ""
+			e.lastActiveGIDReachedInGame = false
 			e.gameIDQueriedForMatch = false
 			e.postGameSettled = false
 		}
@@ -592,6 +593,7 @@ func (e *Engine) applyCurrentSummonerLocked(ctx context.Context, client *lcu.Cli
 		e.lastIngestPushed = false
 		e.liveTelemetry = nil
 		e.floors = nil
+		e.floorsGameID = ""
 		e.lastChampSelectSig = ""
 		e.lobbySkipLabel = ""
 		e.sessionSkipLabel = ""

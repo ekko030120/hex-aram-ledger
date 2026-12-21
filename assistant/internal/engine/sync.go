@@ -768,6 +768,48 @@ func buildCloudRoomPayload(ds damage.StateSnapshot, roomName, hostName string, n
 			}
 			return fi < fj
 		})
+	} else if len(realPlayers) >= 2 && ds.GroupsLocked && len(ds.Groups) > 0 {
+		// Order initial cloud room seats following host's locked groups (A->B->C, A->B->OUT, BLUE->RED)
+		// so web 212 / 2+2 / custom10 seats immediately match the host's manual teams.
+		groupRank := func(gid string) int {
+			switch strings.ToUpper(strings.TrimSpace(gid)) {
+			case "A", "BLUE":
+				return 0
+			case "B", "RED":
+				return 1
+			case "C":
+				return 2
+			case "OUT":
+				return 3
+			default:
+				return 10
+			}
+		}
+		orderedGroups := append([]damage.Group(nil), ds.Groups...)
+		sort.SliceStable(orderedGroups, func(i, j int) bool {
+			return groupRank(orderedGroups[i].ID) < groupRank(orderedGroups[j].ID)
+		})
+		seatRank := make(map[string]int, len(realPlayers))
+		nextRank := 0
+		for _, g := range orderedGroups {
+			for _, pid := range g.PlayerIDs {
+				if _, seen := seatRank[pid]; !seen {
+					seatRank[pid] = nextRank
+					nextRank++
+				}
+			}
+		}
+		sort.SliceStable(realPlayers, func(i, j int) bool {
+			ri, oki := seatRank[realPlayers[i].ID]
+			rj, okj := seatRank[realPlayers[j].ID]
+			if !oki {
+				ri = nextRank
+			}
+			if !okj {
+				rj = nextRank
+			}
+			return ri < rj
+		})
 	}
 	if len(realPlayers) > 10 {
 		realPlayers = realPlayers[:10]

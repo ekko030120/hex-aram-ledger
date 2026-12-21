@@ -724,14 +724,18 @@ func (e *Engine) RestorePlayerToRound(roundID, playerID string) (*RoundResult, e
 	}
 
 	for _, g := range orig.Groups {
-		tid := 0
+		baseTID := 0
 		if g.ID == "BLUE" {
-			tid = 100
+			baseTID = 100
 		} else if g.ID == "RED" {
-			tid = 200
+			baseTID = 200
 		}
 		for _, sp := range g.Players {
-			addSP(sp, tid)
+			pTID := baseTID
+			if pTID == 0 {
+				pTID = sp.TeamID
+			}
+			addSP(sp, pTID)
 		}
 	}
 	for _, sp := range orig.OutsidePlayers {
@@ -784,16 +788,23 @@ func (e *Engine) RestorePlayerToRound(roundID, playerID string) (*RoundResult, e
 	savedPlayers := append([]Player(nil), e.players...)
 	savedGroups := cloneGroupsSlice(e.groups)
 	savedHooks := append([]SideHook(nil), e.hooks...)
+	savedSwapped := e.groupsSwapped
 
 	e.mode = histMode
 	e.players = roundPlayers
 	e.hooks = histHooks
-	if before, ok := orig.LayoutsBeforeExclude[restoredSP.PlayerID]; ok && e.groupsValidForLocked(before) {
-		e.groups = cloneGroupsSlice(before) // exactly as the game was before this player was excluded
-	} else if extended, ok := buildRestoredGroupsFromOrig(orig, restoredSP, histMode); ok && e.groupsValidForLocked(extended) {
-		e.groups = extended
+	playTarget := effectiveMode(histMode, len(roundPlayers))
+	hasOwnFloors := completeFloors(roundPlayers)
+	rebuiltCustomized := false
+	if before, ok := orig.LayoutsBeforeExclude[restoredSP.PlayerID]; ok && e.groupsValidForLocked(before) && groupsFitMode(before, playTarget) {
+		rebuiltCustomized = orig.GroupsCustomized || (hasOwnFloors && playTarget != ModeSolo && !groupsFollowFloorsSlice(before, roundPlayers))
+		e.groups = normalizeGroupsForMode(before, playTarget, roundPlayers, rebuiltCustomized)
+	} else if extended, ok := buildRestoredGroupsFromOrig(orig, restoredSP, playTarget); ok && e.groupsValidForLocked(extended) && groupsFitMode(extended, playTarget) {
+		rebuiltCustomized = orig.GroupsCustomized || (hasOwnFloors && playTarget != ModeSolo && !groupsFollowFloorsSlice(extended, roundPlayers))
+		e.groups = normalizeGroupsForMode(extended, playTarget, roundPlayers, rebuiltCustomized)
 	} else {
 		e.buildDefaultGroupsLocked(false)
+		rebuiltCustomized = false
 	}
 
 	rebuilt := e.buildSettledRoundLocked(orig.GameID, orig.QueueName, orig.DurationSec, inputs, bannedByPID, allBanned, extraExcludedNames)
@@ -804,8 +815,8 @@ func (e *Engine) RestorePlayerToRound(roundID, playerID string) (*RoundResult, e
 	rebuilt.SessionDate = orig.SessionDate
 	rebuilt.CrewSummary = orig.CrewSummary
 	rebuilt.CrewSource = orig.CrewSource
-	rebuilt.FloorsKnown = completeFloors(roundPlayers)
-	rebuilt.GroupsCustomized = orig.GroupsCustomized
+	rebuilt.FloorsKnown = hasOwnFloors
+	rebuilt.GroupsCustomized = rebuiltCustomized
 	rebuilt.ExcludedPlayers = remainingExPlayers
 	rebuilt.LayoutsBeforeExclude = cloneLayouts(orig.LayoutsBeforeExclude)
 	delete(rebuilt.LayoutsBeforeExclude, restoredSP.PlayerID)
@@ -820,6 +831,7 @@ func (e *Engine) RestorePlayerToRound(roundID, playerID string) (*RoundResult, e
 	e.players = savedPlayers
 	e.groups = savedGroups
 	e.hooks = savedHooks
+	e.groupsSwapped = savedSwapped
 
 	e.persistLocked()
 	cp := rebuilt

@@ -262,7 +262,7 @@ func (e *Engine) buildArchivedNightLocked() ArchivedNight {
 			for _, sp := range g.Players {
 				p := person(sp)
 				p.Games++
-				if g.IsWinner {
+				if len(r.Groups) >= 2 && g.IsWinner {
 					p.Wins++
 				}
 				p.TotalRaw += int64(sp.RawDamage)

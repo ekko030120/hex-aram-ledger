@@ -567,9 +567,11 @@ func (e *Engine) syncHistoryRemarksLocked() {
 		}
 		if !r.IsRemake && r.Mode == ModeSolo {
 			winners := make([]string, 0, 1)
-			for _, g := range r.Groups {
-				if g.IsWinner {
-					winners = append(winners, g.Label)
+			if len(r.Groups) >= 2 {
+				for _, g := range r.Groups {
+					if g.IsWinner {
+						winners = append(winners, g.Label)
+					}
 				}
 			}
 			r.WinnerLabels = winners
@@ -740,9 +742,11 @@ func (e *Engine) SetAccountRemark(puuid, gameName, remark string) (string, error
 		}
 		if !r.IsRemake && r.Mode == ModeSolo {
 			winners := make([]string, 0, 1)
-			for _, g := range r.Groups {
-				if g.IsWinner {
-					winners = append(winners, g.Label)
+			if len(r.Groups) >= 2 {
+				for _, g := range r.Groups {
+					if g.IsWinner {
+						winners = append(winners, g.Label)
+					}
 				}
 			}
 			r.WinnerLabels = winners
@@ -760,13 +764,62 @@ func (e *Engine) SetAccountRemark(puuid, gameName, remark string) (string, error
 }
 
 // groupsFitMode reports whether groups suit the style being played: 各自为战 needs one group per
-// player; 212 and 2+2 need real teams (a layout of lone players is left over from 各自为战).
+// player (without team IDs); 212 requires A/B/C; 2+2 requires A/B/OUT (non-doubled main teams);
+// custom10 requires BLUE/RED.
 func groupsFitMode(groups []Group, mode Mode) bool {
+	if len(groups) == 0 {
+		return false
+	}
 	switch mode {
 	case ModeSolo:
-		return allSingleGroups(groups)
-	case Mode221, Mode22:
-		return len(groups) == 0 || !allSingleGroups(groups)
+		if !allSingleGroups(groups) {
+			return false
+		}
+		for _, g := range groups {
+			if g.OutsideMain || isValidGroupIDForMode(Mode221, g.ID) || isValidGroupIDForMode(Mode22, g.ID) || isValidGroupIDForMode(ModeCustom10, g.ID) {
+				return false
+			}
+		}
+		return true
+	case Mode221:
+		if allSingleGroups(groups) {
+			return false
+		}
+		seen := make(map[string]bool, len(groups))
+		for _, g := range groups {
+			if g.OutsideMain || !isValidGroupIDForMode(Mode221, g.ID) || seen[g.ID] {
+				return false
+			}
+			seen[g.ID] = true
+		}
+		return true
+	case Mode22:
+		if allSingleGroups(groups) {
+			return false
+		}
+		seen := make(map[string]bool, len(groups))
+		for _, g := range groups {
+			if !isValidGroupIDForMode(Mode22, g.ID) || seen[g.ID] {
+				return false
+			}
+			if g.ID == "OUT" && !g.OutsideMain {
+				return false
+			}
+			if g.ID != "OUT" && (g.OutsideMain || g.Multiplier > 1) {
+				return false
+			}
+			seen[g.ID] = true
+		}
+		return true
+	case ModeCustom10:
+		seen := make(map[string]bool, len(groups))
+		for _, g := range groups {
+			if g.OutsideMain || !isValidGroupIDForMode(ModeCustom10, g.ID) || seen[g.ID] {
+				return false
+			}
+			seen[g.ID] = true
+		}
+		return true
 	}
 	return true
 }
@@ -792,7 +845,7 @@ func layoutOfRound(r RoundResult) []Group {
 			ID: "OUT", Label: "场外把挂位", Subtitle: "不计 2+2 主局 · 可独立把挂", Multiplier: 1, OutsideMain: true, PlayerIDs: ids,
 		})
 	}
-	return out
+	return canonicalizeGroupOrder(out)
 }
 
 func cloneLayouts(src map[string][]Group) map[string][]Group {

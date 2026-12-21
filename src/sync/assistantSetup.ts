@@ -385,5 +385,15 @@ export function assistantSetupSignature(setup: AssistantSetupPayload | null | un
     l: setup.groupsLocked,
     fo: Boolean(setup.floorOrdered),
     p: setup.players.map((p) => [p.name, p.group || '', p.floor || 0, p.factorPct, p.excluded]),
+    h: (setup.hooks || []).map((h) => [
+      h.playerA,
+      h.playerB,
+      h.ratioA,
+      h.ratioB,
+      h.ratioLabel || '',
+      Boolean(h.usePersonalFactor),
+      Boolean(h.singleRound),
+      Boolean(h.active),
+    ]),
   });
 }

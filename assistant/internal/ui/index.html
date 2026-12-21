@@ -2692,7 +2692,7 @@
           <span class="sub-tag" id="sideUpdateStatusTag">检测中</span>
         </div>
         <div style="font-size:12px;color:var(--text-sec);" id="sideUpdateSummary">
-          当前版本 v2.5.6 · 支持内置校验与一键热更新
+          当前版本 v2.5.7 · 支持内置校验与一键热更新
         </div>
         <div class="btn-row">
           <button type="button" class="btn btn-sm" id="sideCheckUpdateBtn" onclick="checkForUpdates(true)">检查更新</button>
@@ -2712,7 +2712,7 @@
       <div class="side-sec">
         <div class="side-sec-title">
           <span>客户端连接诊断</span>
-          <span class="sub-tag" id="verTag">v2.5.6</span>
+          <span class="sub-tag" id="verTag">v2.5.7</span>
         </div>
         <div class="diag-row"><span>本机客户端 (LCU)</span><strong id="diagLcu">检测中</strong></div>
         <div class="diag-row"><span>WebSocket 实时流</span><strong id="diagWs">待机</strong></div>
@@ -4037,7 +4037,7 @@
               : isOutside
               ? `<div class="solo-perk-box" style="background:var(--bg-recess);border-color:var(--border-strong);">
                    <span>不计入 A/B 组主局，可在下方绑定任意把挂</span>
-                   <button type="button" class="btn btn-sm" style="height:24px;padding:0 8px;font-size:11px;" onclick="openHookFormForPlayer('${esc(players[0]?.id || '')}')">+ 绑定把挂</button>
+                   <button type="button" class="btn btn-sm" style="height:24px;padding:0 8px;font-size:11px;" data-action="quick-hook" data-pid="${esc(players[0]?.id || '')}">+ 绑定把挂</button>
                  </div>`
               : '';
 
@@ -4669,19 +4669,20 @@
       if (r.mode === 'solo' && r.soloRanking && r.soloRanking.length) {
         const winners = r.soloRanking.filter(sr => sr.isWinner);
         const top = winners[0] || r.soloRanking[0];
-        const heroAvatars = winners.map(sr =>
+        const heroDisplay = winners.length > 0 ? winners : (top ? [top] : []);
+        const heroAvatars = heroDisplay.map(sr =>
           renderAvatar(sr.player, 'avatar-lg', sr.player.championName, sr.player.championId)
         ).join('');
-        const winnerNames = winners.map(sr =>
+        const winnerNames = heroDisplay.map(sr =>
           `${sr.player.name}${sr.player.championName ? '(' + sr.player.championName + ')' : ''}`
         ).join(' · ');
 
-        const heroHtml = `
+        const heroHtml = top ? `
           <div class="hero-winner">
             <div class="hero-left">
               <div class="hero-avatars">${heroAvatars}</div>
               <div>
-                <div class="hero-kicker">🏆 第 1 名 · 各自为战共 ${r.soloRanking.length} 人</div>
+                <div class="hero-kicker">${winners.length > 0 ? `🏆 第 1 名 · 各自为战共 ${r.soloRanking.length} 人` : `未分胜负 · 各自为战共 ${r.soloRanking.length} 人`}</div>
                 <div class="hero-name">${esc(winnerNames)}</div>
                 <div class="hero-sub">原始伤害 ${fmtNum(top.player.rawDamage)}（占比 ${top.rawSharePct.toFixed(1)}%）× 系数 ${fmtFactor(top.player.personalFactor)} → 计分占比 ${top.scoredSharePct.toFixed(1)}%</div>
               </div>
@@ -4691,7 +4692,7 @@
               <div class="hero-score-num">${fmtNum(top.player.scoredDamage)}</div>
             </div>
           </div>
-        `;
+        ` : '';
 
         const legendHtml = `
           <div class="bar-legend" style="margin:8px 0;">
@@ -4759,11 +4760,15 @@
 
       const winners = (r.groups || []).filter(g => g.isWinner);
       const topGroup = winners[0] || r.groups[0];
-      const winnerTitle = winners.map(g => g.label + (g.multiplier > 1 ? ' · 单人双倍' : '')).join(' / ');
-      const heroAvatars = winners.flatMap(g => g.players || []).map(p =>
+      const hasWinner = winners.length > 0;
+      const heroGroups = hasWinner ? winners : (topGroup ? [topGroup] : []);
+      const winnerTitle = hasWinner
+        ? winners.map(g => g.label + (g.multiplier > 1 ? ' · 单人双倍' : '')).join(' / ')
+        : ((r.groups || []).length < 2 ? '有效对阵分组不足 2 组' : '本局暂无有效胜方');
+      const heroAvatars = heroGroups.flatMap(g => g.players || []).map(p =>
         renderAvatar(p, 'avatar-lg', p.championName, p.championId)
       ).join('');
-      const winnerNames = winners.flatMap(g => g.players || []).map(p =>
+      const winnerNames = heroGroups.flatMap(g => g.players || []).map(p =>
         `${p.name}${p.championName ? '(' + p.championName + ')' : ''}`
       ).join(' · ');
 
@@ -4772,7 +4777,7 @@
           <div class="hero-left">
             <div class="hero-avatars">${heroAvatars}</div>
             <div>
-              <div class="hero-kicker">🏆 本局获胜 · ${esc(winnerTitle)}</div>
+              <div class="hero-kicker">${hasWinner ? `🏆 本局获胜 · ${esc(winnerTitle)}` : `未分胜负 · ${esc(winnerTitle)}`}</div>
               <div class="hero-name">${esc(winnerNames)}</div>
               <div class="hero-sub">原始伤害 ${fmtNum(topGroup.rawDamage)}（占比 ${topGroup.rawSharePct.toFixed(1)}%）→ 最终计分占比 ${topGroup.scoredSharePct.toFixed(1)}%</div>
             </div>
@@ -5142,7 +5147,9 @@
               <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
                 <strong>第 ${r.roundNumber} 局</strong>
                 <span class="sub-tag">${esc(r.createdAt || '')} · ${modeTxt}</span>
-                <span class="factor-chip boosted">🏆 ${r.mode === 'solo' ? '#1 ' : ''}${esc((r.winnerLabels || []).join(' / '))}</span>
+                ${(r.winnerLabels || []).length > 0
+                  ? `<span class="factor-chip boosted">🏆 ${r.mode === 'solo' ? '#1 ' : ''}${esc((r.winnerLabels || []).join(' / '))}</span>`
+                  : `<span class="factor-chip" style="background:var(--warn-soft);color:var(--warn);">未分胜负</span>`}
                 ${teamTagHtml}
                 ${hkCount > 0 ? `<span class="ratio-badge">把挂/单挑×${hkCount}</span>` : ''}
               </div>
@@ -5358,7 +5365,7 @@
     function renderSideDiagnostics() {
       const sys = state.sys;
       if (!sys) return;
-      document.getElementById('verTag').textContent = 'v' + (sys.version || '2.5.6');
+      document.getElementById('verTag').textContent = 'v' + (sys.version || '2.5.7');
       const autoSoloChk = document.getElementById('autoRecordSoloChk');
       if (autoSoloChk) autoSoloChk.checked = Boolean(sys.autoRecordSolo);
       const sepLedgersChk = document.getElementById('separateLedgersChk');
@@ -6389,7 +6396,7 @@
         closeHookForm();
         if (applyToActiveRound && state.damage?.activeRound && !state.damage.activeRound.isRemake) {
           const r = state.damage.activeRound;
-          await recomputeActiveRound(r.id, state.damage?.mode || r.mode, true);
+          await recomputeActiveRound(r.id, r.pickedMode || r.mode || state.damage?.mode, true);
           switchTab(1);
           return;
         }
@@ -6463,14 +6470,10 @@
     async function recomputeActiveRound(roundId, mode, syncCurrentHooks = false) {
       try {
         state.roundSwapPick = null;
-        const dmg = state.damage;
-        const activeLiveCount = (dmg && !dmg.placeholder && !dmg.isDemo)
-          ? (dmg.players || []).filter(p => !p.excluded).length
-          : 0;
         state.damage = await postJSON('/api/damage/round/recompute', {
           roundId: roundId || state.damage?.activeRound?.id || '',
           mode: mode || state.damage?.mode || '2+2+1',
-          syncLiveMode: activeLiveCount >= 2,
+          syncLiveMode: false,
           syncCurrentHooks: Boolean(syncCurrentHooks)
         });
         syncKnownRoundFromDamage(state.damage);
@@ -6484,7 +6487,7 @@
     async function reapplyHooksToActiveRound() {
       const r = state.damage?.activeRound;
       if (!r || r.isRemake) return;
-      await recomputeActiveRound(r.id, state.damage?.mode || r.mode, true);
+      await recomputeActiveRound(r.id, r.pickedMode || r.mode || state.damage?.mode, true);
       switchTab(1);
     }
 
@@ -7432,7 +7435,7 @@
         }
       }
       if (sideSum) {
-        const curV = u.currentVersion || sys.version || '2.5.6';
+        const curV = u.currentVersion || sys.version || '2.5.7';
         const checked = u.checkedAt ? ` · 上次检查 ${u.checkedAt}` : '';
         if (u.updateAvailable && u.latestVersion) {
           sideSum.textContent = `当前 v${curV} → 最新 v${u.latestVersion}${u.downloadSize ? ' (' + fmtMB(u.downloadSize) + ')' : ''}${checked}`;
@@ -7572,7 +7575,7 @@
         } else if (res.phase === 'error') {
           showToast('检查更新失败：' + (res.error || '网络异常'));
         } else {
-          showToast(`当前 v${res.currentVersion || state.sys?.version || '2.5.6'} 已是最新版本`);
+          showToast(`当前 v${res.currentVersion || state.sys?.version || '2.5.7'} 已是最新版本`);
         }
       } catch (e) {
         showToast('检查更新失败：' + e.message);

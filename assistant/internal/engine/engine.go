@@ -24,7 +24,7 @@ import (
 )
 
 // AppVersion is the semantic version of this binary (overridable via -ldflags -X).
-var AppVersion = "2.5.6"
+var AppVersion = "2.5.7"
 
 // SavedConfig persists non-sensitive assistant settings under %LOCALAPPDATA%\HexAramAssistant.
 type SavedConfig struct {
@@ -213,8 +213,9 @@ type Engine struct {
 	lastLobbyPoll         time.Time
 	summonerProfileCache  map[string]cachedProfile
 	assetCache            map[string]cachedAsset
-	lastActiveGameID      string
-	gameIDQueriedForMatch bool
+	lastActiveGameID           string
+	lastActiveGIDReachedInGame bool
+	gameIDQueriedForMatch      bool
 	postGameInFlight      bool
 	postGameSettled       bool
 	inFlightEog           map[string]bool
@@ -1383,8 +1384,6 @@ func (e *Engine) PullLatestMatch(ctx context.Context) (*cloud.MatchIngestPayload
 	sid := e.localSummonerID
 	curPhase := e.phase
 	lastGID := e.lastActiveGameID
-	// Restrict live EOG telemetry strictly to friendly team unless in 10p custom mode.
-	includeAllEog := e.damage.Mode() == damage.ModeCustom10
 	e.mu.RUnlock()
 
 	var payload *cloud.MatchIngestPayload
@@ -1405,12 +1404,15 @@ func (e *Engine) PullLatestMatch(ctx context.Context) (*cloud.MatchIngestPayload
 			continue
 		}
 		eogGID := lcu.AsIDString(unwrapped["gameId"])
-		isLiveMatchEog := curPhase != "ChampSelect" && (eogGID == "" || lastGID == "" || eogGID == lastGID)
+		if eogGID == "0" {
+			eogGID = ""
+		}
+		isLiveMatchEog := e.canBindUnboundLiveFloors(eogGID)
 		floors := e.floorsForGame(eogGID, isLiveMatchEog)
-		if eogGID != "" && eogGID != "0" && floors != nil {
+		if eogGID != "" && floors != nil {
 			e.recordGameFloors(eogGID, floors)
 		}
-		p := lcu.NormalizeEogStatsBlockWithLocal(unwrapped, puuid, sid, floors, e.champs, includeAllEog)
+		p := lcu.NormalizeEogStatsBlockWithLocal(unwrapped, puuid, sid, floors, e.champs, false)
 		if len(p.Players) == 0 && p.MatchOutcome != "remake" {
 			continue
 		}
@@ -1841,6 +1843,7 @@ func (e *Engine) resetLCUSessionState() {
 	e.seenGameIDs = make(map[string]bool)
 	e.capturedGameIDs = make(map[string]bool)
 	e.lastActiveGameID = ""
+	e.lastActiveGIDReachedInGame = false
 	e.gameIDQueriedForMatch = false
 	e.postGameSettled = false
 	e.inFlightEog = make(map[string]bool)
@@ -2406,7 +2409,35 @@ func (e *Engine) onPhaseTransition(ctx context.Context, client *lcu.Client, phas
 	case "ReadyCheck":
 		e.latchLobbyForMatch(prev == "Lobby" || prev == "Matchmaking")
 		e.mu.Lock()
+		if prev != "ReadyCheck" {
+			if !e.lastActiveGIDReachedInGame && isPreGameAbortablePhase(prev) {
+				e.lastActiveGameID = ""
+				e.lastActiveGIDReachedInGame = false
+			}
+			e.gameIDQueriedForMatch = false
+			e.floors = nil
+			e.floorsGameID = ""
+			e.lastChampSelectSig = ""
+			e.sessionModeKnown = false
+			e.sessionModeGID = ""
+			e.sessionFetchTried = ""
+		}
 		e.postGameSettled = false
+		e.mu.Unlock()
+	case "FailedToLaunch", "TerminatedInError":
+		e.mu.Lock()
+		if !e.lastActiveGIDReachedInGame {
+			e.lastActiveGameID = ""
+			e.lastActiveGIDReachedInGame = false
+		}
+		e.gameIDQueriedForMatch = false
+		e.postGameSettled = false
+		e.floors = nil
+		e.floorsGameID = ""
+		e.lastChampSelectSig = ""
+		e.sessionModeKnown = false
+		e.sessionModeGID = ""
+		e.sessionFetchTried = ""
 		e.mu.Unlock()
 	case "ChampSelect":
 		if prev != "ChampSelect" {
@@ -2442,10 +2473,18 @@ func (e *Engine) onPhaseTransition(ctx context.Context, client *lcu.Client, phas
 	case "GameStart", "InProgress", "Reconnect":
 		e.latchLobbyForMatch(false)
 		e.mu.Lock()
+		if isStartedMatchPhase(phase) && e.lastActiveGameID != "" && e.gameIDQueriedForMatch {
+			e.lastActiveGIDReachedInGame = true
+		}
 		e.postGameSettled = false
 		e.mu.Unlock()
 		e.captureActiveGameID(ctx, client)
 	case "WaitingForStats", "PreEndOfGame", "EndOfGame":
+		e.mu.Lock()
+		if e.lastActiveGameID != "" && e.gameIDQueriedForMatch {
+			e.lastActiveGIDReachedInGame = true
+		}
+		e.mu.Unlock()
 		// Ensure we captured the latest active gameId even if assistant started mid-game
 		e.captureActiveGameID(ctx, client)
 		// Trigger post-game fetch when entering any end-of-game phase if not already in flight
@@ -2489,19 +2528,24 @@ func (e *Engine) onPhaseTransition(ctx context.Context, client *lcu.Client, phas
 			e.clearCloudLiveTelemetry(ctx, prev != phase && prev != "" && prev != "None" && prev != "Lobby" && prev != "Matchmaking")
 		}
 		e.mu.Lock()
-		// NOTE: Do NOT clear e.lastActiveGameID here — keep it until overwritten by a newer positive gameId
-		// so fast Lobby transitions never lose Game 2's expected gameId.
+		// NOTE: Do NOT clear e.lastActiveGameID here on normal post-game Lobby return so fast
+		// transitions never lose the just-finished match's gameId; DO clear it when returning
+		// from a dodged ChampSelect / aborted launch that never reached InProgress.
+		if !e.lastActiveGIDReachedInGame && isPreGameAbortablePhase(prev) {
+			e.lastActiveGameID = ""
+			e.lastActiveGIDReachedInGame = false
+		}
 		e.gameIDQueriedForMatch = false
 		e.postGameSettled = false
 		e.floors = nil
 		e.floorsGameID = ""
 		e.lastChampSelectSig = ""
+		e.sessionModeKnown = false
+		e.sessionModeGID = ""
+		e.sessionFetchTried = ""
 		if phase == "None" {
 			e.lobbySkipLabel = ""
 			e.sessionSkipLabel = ""
-			e.sessionModeKnown = false
-			e.sessionModeGID = ""
-			e.sessionFetchTried = ""
 		}
 		shouldPollLobby := phase == "Lobby" && (prev != "Lobby" || time.Since(e.lastLobbyPoll) >= 5*time.Second)
 		if shouldPollLobby {
@@ -2581,12 +2625,81 @@ func (e *Engine) applyCurrentFloorsToDamage() {
 	}
 }
 
+func isStartedMatchPhase(phase string) bool {
+	switch phase {
+	case "InProgress", "Reconnect", "WaitingForStats", "PreEndOfGame", "EndOfGame":
+		return true
+	}
+	return false
+}
+
+func isPreGameAbortablePhase(phase string) bool {
+	switch phase {
+	case "ChampSelect", "GameStart", "FailedToLaunch", "TerminatedInError":
+		return true
+	}
+	return false
+}
+
+// canBindUnboundLiveFloors reports whether currently unbound live e.floors (floorsGameID=="")
+// may safely be bound to gameID. Never steals ChampSelect floors, never binds a mismatched fresh
+// match, and never binds a lingering pre-ChampSelect gameID when gameIDQueriedForMatch is false.
+func (e *Engine) canBindUnboundLiveFloors(gameID string) bool {
+	clean := strings.TrimSpace(gameID)
+	if clean == "0" {
+		clean = ""
+	}
+	e.mu.RLock()
+	curPhase := e.phase
+	queriedForMatch := e.gameIDQueriedForMatch
+	freshLastGID := e.lastActiveGameID
+	if freshLastGID != "" && (e.seenGameIDs[freshLastGID] || e.capturedGameIDs[freshLastGID]) {
+		freshLastGID = ""
+	}
+	e.mu.RUnlock()
+	if curPhase == "ChampSelect" {
+		return false
+	}
+	return clean == "" || freshLastGID == "" || (clean == freshLastGID && queriedForMatch)
+}
+
+func champSelectRosterChanged(prev *lcu.FloorSnapshot, session map[string]any) bool {
+	if prev == nil || len(prev.Entries) < 2 || session == nil {
+		return false
+	}
+	cur := lcu.ExtractChampSelectFloors(session, nil)
+	if cur == nil || len(cur.Entries) < 2 {
+		return false
+	}
+	if len(prev.Entries) != len(cur.Entries) {
+		return true
+	}
+	for i := range prev.Entries {
+		a, b := prev.Entries[i], cur.Entries[i]
+		if a.PUUID != "" && b.PUUID != "" && a.PUUID != b.PUUID {
+			return true
+		}
+		if a.SummonerID > 0 && b.SummonerID > 0 && a.SummonerID != b.SummonerID {
+			return true
+		}
+	}
+	return false
+}
+
 func (e *Engine) captureGameIDFromSession(sess map[string]any) {
 	e.captureGameIDFromSessionWithClient(context.Background(), nil, sess)
 }
 
 func (e *Engine) captureGameIDFromSessionWithClient(ctx context.Context, client *lcu.Client, sess map[string]any) {
 	if sess == nil {
+		return
+	}
+	sessPhase, _ := sess["phase"].(string)
+	sessPhase = strings.TrimSpace(sessPhase)
+	// Non-in-game sessions (Lobby/Matchmaking/ReadyCheck/None/FailedToLaunch/TerminatedInError)
+	// frequently retain the dodged or previous match's residual gameData.gameId in LCU;
+	// never let them re-poison sessionModeGID, lastActiveGameID, or floorsGameID.
+	if sessPhase != "" && !inGamePhase(sessPhase) {
 		return
 	}
 	gd, ok := sess["gameData"].(map[string]any)
@@ -2600,7 +2713,13 @@ func (e *Engine) captureGameIDFromSessionWithClient(ctx context.Context, client 
 		e.bindHandoffGameID(gid)
 		var floorsToSave *lcu.FloorSnapshot
 		e.mu.Lock()
-		e.lastActiveGameID = gid
+		reachedInGame := isStartedMatchPhase(sessPhase) || (sessPhase == "" && isStartedMatchPhase(e.phase))
+		if e.lastActiveGameID != gid {
+			e.lastActiveGameID = gid
+			e.lastActiveGIDReachedInGame = reachedInGame
+		} else if reachedInGame {
+			e.lastActiveGIDReachedInGame = true
+		}
 		if !e.seenGameIDs[gid] && !e.capturedGameIDs[gid] {
 			e.gameIDQueriedForMatch = true
 			e.postGameSettled = false
@@ -2617,14 +2736,13 @@ func (e *Engine) captureGameIDFromSessionWithClient(ctx context.Context, client 
 
 	// Fallback floor recovery when assistant starts mid-game (GameStart / InProgress / Reconnect / post-game)
 	// and missed ChampSelect: never overrides true ChampSelect cellId floors and never runs in Lobby/ChampSelect.
-	sessPhase, _ := sess["phase"].(string)
 	e.mu.RLock()
 	curPhase := e.phase
 	needFallbackFloors := e.floors == nil || len(e.floors.Entries) == 0
 	localPUUID := e.localPUUID
 	localSID := e.localSummonerID
 	e.mu.RUnlock()
-	effectivePhase := strings.TrimSpace(sessPhase)
+	effectivePhase := sessPhase
 	if effectivePhase == "" {
 		effectivePhase = curPhase
 	}
@@ -2686,7 +2804,7 @@ func (e *Engine) captureActiveGameID(ctx context.Context, client *lcu.Client) {
 	e.mu.Lock()
 	hasFloors := e.floors != nil && len(e.floors.Entries) >= 2
 	freshGID := e.lastActiveGameID != "" && !e.seenGameIDs[e.lastActiveGameID] && !e.capturedGameIDs[e.lastActiveGameID]
-	if hasFloors && freshGID && e.floorsGameID == "" {
+	if hasFloors && e.gameIDQueriedForMatch && freshGID && e.floorsGameID == "" {
 		e.floorsGameID = e.lastActiveGameID
 		bindGID = e.lastActiveGameID
 		bindFloors = e.floors
@@ -2710,6 +2828,27 @@ func (e *Engine) captureActiveGameID(ctx context.Context, client *lcu.Client) {
 }
 
 func (e *Engine) captureChampSelect(ctx context.Context, client *lcu.Client, session map[string]any) {
+	csGIDPre := lcu.AsIDString(session["gameId"])
+	if csGIDPre == "0" {
+		csGIDPre = ""
+	}
+	if csGIDPre == "" {
+		e.mu.Lock()
+		if champSelectRosterChanged(e.floors, session) {
+			// Direct ChampSelect -> ChampSelect jump with a different lobby/floor order:
+			// invalidate any stale session cache from the previous dodged ChampSelect.
+			e.sessionModeKnown = false
+			e.sessionModeGID = ""
+			e.sessionFetchTried = ""
+			e.floorsGameID = ""
+			if !e.lastActiveGIDReachedInGame {
+				e.lastActiveGameID = ""
+				e.lastActiveGIDReachedInGame = false
+				e.gameIDQueriedForMatch = false
+			}
+		}
+		e.mu.Unlock()
+	}
 	if e.champSelectSkipped(ctx, client, session) {
 		return // not ARAM / Hextech ARAM: no floors, nothing shown or pushed
 	}
@@ -3379,14 +3518,16 @@ func (e *Engine) deliverNormalizedMatchDetail(ctx context.Context, client *lcu.C
 	}
 
 	detailGID := lcu.AsIDString(detail["gameId"])
+	if detailGID == "0" {
+		detailGID = ""
+	}
 	e.mu.RLock()
 	puuid := e.localPUUID
 	sid := e.localSummonerID
-	// Restrict live in-game telemetry strictly to friendly team unless in 10p custom mode.
-	includeAll := e.damage.Mode() == damage.ModeCustom10
 	e.mu.RUnlock()
-	floors := e.floorsForGame(detailGID, true)
-	if detailGID != "" && detailGID != "0" && floors != nil {
+	allowUnboundLive := e.canBindUnboundLiveFloors(detailGID)
+	floors := e.floorsForGame(detailGID, allowUnboundLive)
+	if detailGID != "" && floors != nil {
 		e.recordGameFloors(detailGID, floors)
 	}
 
@@ -3396,7 +3537,9 @@ func (e *Engine) deliverNormalizedMatchDetail(ctx context.Context, client *lcu.C
 		}
 		e.recordCoplayRecord(rec)
 	}
-	payload := lcu.NormalizeMatchDetail(detail, puuid, sid, floors, e.champs, includeAll)
+	// Never pass includeAll=true just because Tab 0 is in custom10: real custom matches are
+	// auto-detected via gameType=="CUSTOM_GAME" inside NormalizeMatchDetail.
+	payload := lcu.NormalizeMatchDetail(detail, puuid, sid, floors, e.champs, false)
 	e.deliverMatchIngestFull(ctx, client, payload, false, lcu.ExtractGameCreationMs(detail))
 }
 
@@ -3515,10 +3658,9 @@ func (e *Engine) processEogPayload(ctx context.Context, client *lcu.Client, eog 
 	e.mu.RLock()
 	puuid := e.localPUUID
 	sid := e.localSummonerID
-	// Restrict live in-game telemetry strictly to friendly team unless in 10p custom mode.
-	includeAll := e.damage.Mode() == damage.ModeCustom10
 	e.mu.RUnlock()
-	floors := e.floorsForGame(gid, true)
+	allowUnboundLive := e.canBindUnboundLiveFloors(gid)
+	floors := e.floorsForGame(gid, allowUnboundLive)
 	if gid != "" && gid != "0" && floors != nil {
 		e.recordGameFloors(gid, floors)
 	}
@@ -3532,7 +3674,9 @@ func (e *Engine) processEogPayload(ctx context.Context, client *lcu.Client, eog 
 		e.recordCoplayRecord(rec)
 	}
 
-	payload := lcu.NormalizeEogStatsBlockWithLocal(eog, puuid, sid, floors, e.champs, includeAll)
+	// Never pass includeAll=true just because Tab 0 is in custom10: real custom matches are
+	// auto-detected via gameType/queueType=="CUSTOM_GAME" inside NormalizeEogStatsBlockWithLocal.
+	payload := lcu.NormalizeEogStatsBlockWithLocal(eog, puuid, sid, floors, e.champs, false)
 	if len(payload.Players) == 0 && payload.MatchOutcome != "remake" {
 		return false
 	}

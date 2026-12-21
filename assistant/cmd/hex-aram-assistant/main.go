@@ -829,7 +829,7 @@ func buildHandlerWithUIHook(ctx context.Context, eng *engine.Engine, actualPort 
 		if targetMode == "" {
 			targetMode = eng.Damage().Mode()
 		}
-		syncLive := true
+		syncLive := false
 		if body.SyncLiveMode != nil {
 			syncLive = *body.SyncLiveMode
 		}

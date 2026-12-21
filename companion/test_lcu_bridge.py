@@ -666,6 +666,35 @@ class TestLcuCompanionHardening(unittest.TestCase):
             r"D:\wegame\英雄联盟(26)",
         )
 
+    def test_normalize_match_detail_sorts_by_participant_id_ascending(self) -> None:
+        game = {
+            "gameId": 778899,
+            "queueId": 2400,
+            "gameMode": "KIWI",
+            "mapId": 12,
+            "gameDuration": 900,
+            "participantIdentities": [
+                {"participantId": i, "player": {"puuid": f"p{i}", "summonerId": 100 + i, "gameName": f"玩家{i}"}}
+                for i in range(1, 6)
+            ],
+            # Deliberately shuffled participant order
+            "participants": [
+                {"participantId": 4, "teamId": 100, "championId": 99, "stats": {"win": True, "totalDamageDealtToChampions": 14000}},
+                {"participantId": 2, "teamId": 100, "championId": 145, "stats": {"win": True, "totalDamageDealtToChampions": 12000}},
+                {"participantId": 5, "teamId": 100, "championId": 126, "stats": {"win": True, "totalDamageDealtToChampions": 15000}},
+                {"participantId": 1, "teamId": 100, "championId": 103, "stats": {"win": True, "totalDamageDealtToChampions": 11000}},
+                {"participantId": 3, "teamId": 100, "championId": 222, "stats": {"win": True, "totalDamageDealtToChampions": 13000}},
+            ],
+        }
+        orig_order = [p["participantId"] for p in game["participants"]]
+        norm = lcu_bridge.normalize_match_detail(game, local_puuid="p1")
+        self.assertEqual(
+            [p["summonerName"] for p in norm["players"]],
+            ["玩家1", "玩家2", "玩家3", "玩家4", "玩家5"],
+        )
+        # Input payload must not be mutated in place
+        self.assertEqual([p["participantId"] for p in game["participants"]], orig_order)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -156,6 +156,7 @@ func (e *Engine) applySummonerSharedLocked(ctx context.Context, info summonerInf
 		e.capturedGameIDs = make(map[string]bool)
 		e.inFlightEog = make(map[string]bool)
 		e.lastActiveGameID = ""
+		e.lastActiveGIDReachedInGame = false
 		e.gameIDQueriedForMatch = false
 		e.postGameSettled = false
 		e.seenSeeded = false
@@ -166,6 +167,7 @@ func (e *Engine) applySummonerSharedLocked(ctx context.Context, info summonerInf
 		e.lastIngestPushed = false
 		e.liveTelemetry = nil
 		e.floors = nil
+		e.floorsGameID = ""
 		e.lastChampSelectSig = ""
 		e.lobbySkipLabel = ""
 		e.sessionSkipLabel = ""

@@ -37,7 +37,7 @@ try {
   $env:GOARCH = "amd64"
   $env:CGO_ENABLED = "0"
   $ldflags = "-s -w -H=windowsgui -X hex-aram-assistant/internal/engine.AppVersion=$appVersion"
-  go build -trimpath -ldflags $ldflags -o $outExe ./cmd/hex-aram-assistant
+  go build -buildvcs=false -trimpath -ldflags $ldflags -o $outExe ./cmd/hex-aram-assistant
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   Write-Host "[3/4] Computing SHA-256 checksum..."

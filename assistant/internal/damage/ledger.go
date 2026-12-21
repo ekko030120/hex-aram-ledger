@@ -151,33 +151,37 @@ func computeRoundLedger(rr RoundResult, rule LedgerRule) (lines []LedgerLine, no
 		}
 	}
 	// rr.Groups is ordered best → worst by scored damage.
-	if rule.MainStake > 0 && len(groups) >= 2 {
-		top, bottom := groups[0], groups[len(groups)-1]
-		switch {
-		case top.ScoredDamage == bottom.ScoredDamage:
-			note = "全员计分相同，本局主局作废"
-		case rr.Mode == ModeSolo:
-			if groups[len(groups)-2].ScoredDamage == bottom.ScoredDamage {
-				note = "垫底并列，本局主局作废（单挑照常）"
-				break
+	if rule.MainStake > 0 {
+		if len(groups) < 2 {
+			note = "有效对阵分组不足 2 组，本局主局暂不计分（单挑照常）"
+		} else {
+			top, bottom := groups[0], groups[len(groups)-1]
+			switch {
+			case top.ScoredDamage == bottom.ScoredDamage:
+				note = "全员计分相同，本局主局作废"
+			case rr.Mode == ModeSolo:
+				if groups[len(groups)-2].ScoredDamage == bottom.ScoredDamage {
+					note = "垫底并列，本局主局作废（单挑照常）"
+					break
+				}
+				loser := bottom.Players[0]
+				for _, g := range groups[:len(groups)-1] {
+					add(ledgerKindMain, loser, g.Players[0], rule.MainStake, "主局 · 垫底")
+				}
+			default:
+				if groups[1].ScoredDamage == top.ScoredDamage {
+					note = "第一名组并列，本局主局作废（单挑照常）"
+					break
+				}
+				if groups[len(groups)-2].ScoredDamage == bottom.ScoredDamage {
+					note = "最后一名组并列，本局主局作废（单挑照常）"
+					break
+				}
+				why := fmt.Sprintf("主局 · %s 输给 %s", bottom.Label, top.Label)
+				payTeam(bottom.Players, top.Players, rule.MainStake, func(from, to SettledPlayer, amount int) {
+					add(ledgerKindMain, from, to, amount, why)
+				})
 			}
-			loser := bottom.Players[0]
-			for _, g := range groups[:len(groups)-1] {
-				add(ledgerKindMain, loser, g.Players[0], rule.MainStake, "主局 · 垫底")
-			}
-		default:
-			if groups[1].ScoredDamage == top.ScoredDamage {
-				note = "第一名组并列，本局主局作废（单挑照常）"
-				break
-			}
-			if groups[len(groups)-2].ScoredDamage == bottom.ScoredDamage {
-				note = "最后一名组并列，本局主局作废（单挑照常）"
-				break
-			}
-			why := fmt.Sprintf("主局 · %s 输给 %s", bottom.Label, top.Label)
-			payTeam(bottom.Players, top.Players, rule.MainStake, func(from, to SettledPlayer, amount int) {
-				add(ledgerKindMain, from, to, amount, why)
-			})
 		}
 	}
 

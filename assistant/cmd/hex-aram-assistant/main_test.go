@@ -19,6 +19,7 @@ import (
 	"hex-aram-assistant/internal/damage"
 	"hex-aram-assistant/internal/engine"
 	"hex-aram-assistant/internal/lcu"
+	"hex-aram-assistant/internal/ui"
 )
 
 func TestLocalSecurityGuardBlocksCrossOriginCSRFAndBadHost(t *testing.T) {
@@ -1030,5 +1031,102 @@ func TestV256_ManualTeamSelectionAndRoundTeamHTTPAPI(t *testing.T) {
 	_ = json.Unmarshal(recConfirm.Body.Bytes(), &confirmSnap)
 	if confirmSnap.ActiveRound == nil || !confirmSnap.ActiveRound.GroupsCustomized {
 		t.Fatalf("expected GroupsCustomized=true after /api/damage/round/confirm-groups, got %+v", confirmSnap.ActiveRound)
+	}
+}
+
+// HIGH-2 & LOW-2 regression: Switching a round's mode on Tab 1 MUST NOT overwrite Tab 0's mode or wipe
+// Tab 0's locked manual 212 teams, and index.html MUST NOT interpolate esc() inside inline JS onclick strings.
+func TestV257_RecomputeModePreservesTab0LockedTeamsAndUISafety(t *testing.T) {
+	eng := engine.New(engine.Options{ConfigDir: t.TempDir(), DisableAutoUpdate: true})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	handler := buildHandler(ctx, eng, 24680, cancel)
+
+	post := func(path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:24680"+path, strings.NewReader(body))
+		req.Host = "127.0.0.1:24680"
+		req.Header.Set("Origin", "http://127.0.0.1:24680")
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	if err := eng.Damage().SetManualRoster([]string{"甲", "乙", "丙", "丁", "戊"}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.Damage().SetMode(damage.Mode221); err != nil {
+		t.Fatal(err)
+	}
+	s0 := eng.Damage().Snapshot()
+	// Host locks custom 212 teams on Tab 0: pick slot_5 as B (x2)
+	if err := eng.Damage().AssignPlayerToGroup(s0.Players[4].ID, "B"); err != nil {
+		t.Fatal(err)
+	}
+	// Settle a historical round in Mode221
+	rHist, err := eng.Damage().ApplyMatchIngestWithOptions(cloud.MatchIngestPayload{
+		GameID: "HIST-HIGH2", QueueName: "海克斯大乱斗", MatchOutcome: "win",
+		Players: []cloud.MatchIngestPlayer{
+			{PUUID: "h1", SummonerName: "甲", Damage: 25000},
+			{PUUID: "h2", SummonerName: "乙", Damage: 22000},
+			{PUUID: "h3", SummonerName: "丙", Damage: 20000},
+			{PUUID: "h4", SummonerName: "丁", Damage: 18000},
+			{PUUID: "h5", SummonerName: "戊", Damage: 30000},
+		},
+	}, damage.IngestOptions{Historical: true, KeepLiveRoster: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Switch the round to solo on Tab 1 (omitting syncLiveMode AND explicitly passing syncLiveMode:false)
+	rec := post("/api/damage/round/recompute", fmt.Sprintf(`{"roundId":%q,"mode":"solo","syncLiveMode":false}`, rHist.ID))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("round/recompute failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var snap damage.StateSnapshot
+	_ = json.Unmarshal(rec.Body.Bytes(), &snap)
+	if snap.ActiveRound == nil || snap.ActiveRound.Mode != damage.ModeSolo {
+		t.Fatalf("expected activeRound recomputed to solo, got %+v", snap.ActiveRound)
+	}
+	if snap.Mode != damage.Mode221 || !snap.GroupsLocked {
+		t.Fatalf("Tab 1 recompute wiped Tab 0 mode/lock! mode=%s locked=%v", snap.Mode, snap.GroupsLocked)
+	}
+	// Verify Tab 0's locked B=[slot_5] stayed intact
+	foundB := false
+	for _, g := range snap.Groups {
+		if g.ID == "B" && len(g.PlayerIDs) == 1 && g.PlayerIDs[0] == s0.Players[4].ID {
+			foundB = true
+		}
+	}
+	if !foundB {
+		t.Fatalf("Tab 1 recompute wiped Tab 0 locked B=[%s], got groups=%+v", s0.Players[4].ID, snap.Groups)
+	}
+
+	// Also verify default (omitted syncLiveMode) does NOT mutate Tab 0
+	recDefault := post("/api/damage/round/recompute", fmt.Sprintf(`{"roundId":%q,"mode":"2+2"}`, rHist.ID))
+	if recDefault.Code != http.StatusOK {
+		t.Fatalf("round/recompute default failed: %d %s", recDefault.Code, recDefault.Body.String())
+	}
+	if cur := eng.Damage().Snapshot(); cur.Mode != damage.Mode221 || !cur.GroupsLocked {
+		t.Fatalf("default omitted syncLiveMode mutated Tab 0! mode=%s locked=%v", cur.Mode, cur.GroupsLocked)
+	}
+
+	// Static UI checks: LOW-2 (no inline onclick esc() interpolation) & HIGH-2 (syncLiveMode: false)
+	rawHTML, err := ui.Files.ReadFile("index.html")
+	if err != nil {
+		t.Fatalf("failed reading embedded index.html: %v", err)
+	}
+	html := string(rawHTML)
+	if strings.Contains(html, `onclick="openHookFormForPlayer('`) {
+		t.Fatalf("index.html still contains unsafe inline onclick interpolation for openHookFormForPlayer")
+	}
+	if strings.Contains(html, `syncLiveMode: activeLiveCount >= 2`) {
+		t.Fatalf("index.html still sends syncLiveMode: activeLiveCount >= 2 in recomputeActiveRound")
+	}
+	if strings.Contains(html, `recomputeActiveRound(r.id, state.damage?.mode || r.mode, true)`) {
+		t.Fatalf("index.html reapplyHooksToActiveRound / saveHookForm still overwrites round mode with Tab 0 mode")
+	}
+	if !strings.Contains(html, `有效对阵分组不足 2 组`) {
+		t.Fatalf("index.html missing degenerate 1-team no-winner hero guard")
 	}
 }
