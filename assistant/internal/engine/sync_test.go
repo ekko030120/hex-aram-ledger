@@ -552,6 +552,9 @@ func TestCreateAndBindCloudRoomMapsRosterModeAndUnit(t *testing.T) {
 	if len(players) != 5 {
 		t.Fatalf("expected 5 real players, got %d", len(players))
 	}
+	if roomObj["scoreSource"] != "desktop" {
+		t.Fatalf("the web must know from the start who keeps score, got %v", roomObj["scoreSource"])
+	}
 
 	// Verify fresh/placeholder engine pads with 5 default seats and uses custom unit for 分
 	emptyEng := New(Options{ConfigDir: t.TempDir(), DisableAutoUpdate: true})

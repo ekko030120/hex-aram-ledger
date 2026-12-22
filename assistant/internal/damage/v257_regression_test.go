@@ -161,7 +161,7 @@ func TestV257_PostGameFriendLeaveRacePreservesFivePlayer212Crew(t *testing.T) {
 			{PUUID: "p5", SummonerName: "戊", Floor: 5, Damage: 22000},
 		},
 	}, IngestOptions{
-		CrewPUUIDs: map[string]bool{"p1": true, "p2": true, "p3": true, "p4": true, "p5": true},
+		CrewPUUIDs:  map[string]bool{"p1": true, "p2": true, "p3": true, "p4": true, "p5": true},
 		CrewSummary: "5人开黑车队",
 		CrewSource:  "L1_lobby",
 	})

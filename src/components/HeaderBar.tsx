@@ -45,6 +45,8 @@ interface HeaderBarProps {
   liveRole?: SyncRole;
   liveTableSettled?: boolean;
   isViewingSyncedRoom?: boolean;
+  /** 只看分的朋友、桌面助手自动算分的桌：换成更贴切的页签名 */
+  tabLabels?: Partial<Record<AppTabKey, string>>;
   onOpenLiveSync?: () => void;
   downloadArtifacts?: DownloadArtifactInfo[];
   desktopRelease?: DesktopReleaseInfo | null;
@@ -74,6 +76,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   liveRole,
   liveTableSettled = false,
   isViewingSyncedRoom = true,
+  tabLabels = {},
   onOpenLiveSync,
   downloadArtifacts = [],
   desktopRelease = null,
@@ -209,7 +212,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
               >
                 {rooms.map((r) => (
                   <option key={r.id} value={r.id} className="bg-[#12151d] text-zinc-100">
-                    {r.name} ({r.rounds.length}局)
+                    {r.name} ({r.id === activeRoom.id ? roundCount : r.rounds.length}局)
                   </option>
                 ))}
               </select>
@@ -248,7 +251,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
                 }`}
               >
                 {t.icon}
-                <span>{t.label}</span>
+                <span>{tabLabels[t.key] ?? t.label}</span>
                 {t.key === 'record' && pendingIngestCount > 0 && (
                   <span
                     className="px-1 sm:px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-emerald-400 text-[#0b0d12] tabular-nums shrink-0"

@@ -727,7 +727,7 @@ export const AutoEntryModal: React.FC<AutoEntryModalProps> = ({
 
                 {pendingIngests.length === 0 ? (
                   <div className="text-zinc-500 py-2">
-                    暂无待处理的战绩。电脑上打开桌面助手并绑定本桌后，每局大乱斗结束会自动弹到这里。
+                    暂无待处理的战绩。电脑上开着桌面助手并绑定本桌时，总分会自动出现在「结算」；只有改用网页手记，才需要在这里逐局填入。
                   </div>
                 ) : (
                   <div className="space-y-2">
@@ -819,7 +819,7 @@ export const AutoEntryModal: React.FC<AutoEntryModalProps> = ({
                         点右边「一键拉起并绑定」；或在助手右上角「管理 → 云端多设备同步」填房号
                         {liveRoomCode ? <> <strong className="text-[#f5e3b3]">{liveRoomCode}</strong></> : null}。
                       </li>
-                      <li>助手里选好 212 / 2+2 / 各自为战，本页会自动跟着变；每局结束战绩自动弹到这里核对。</li>
+                      <li>助手里选好 212 / 2+2 / 各自为战；每局打完，总分和清分方案自动出现在「结算」，不用逐局填。</li>
                     </ol>
                   </div>
 

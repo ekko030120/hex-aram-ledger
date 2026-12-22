@@ -2184,22 +2184,24 @@ func (e *Engine) ResolvePendingCrewConfirm(ctx context.Context, gameID string, a
 	e.syncHUD()
 
 	if protocol.IsValidRoomCode(code) && annotated.MatchOutcome != "remake" {
-		pCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-		defer cancel()
-		resp, pushErr := e.cloudClient.PushMatchIngest(pCtx, srv, code, pin, annotated)
-		if pushErr != nil {
-			e.addLog("error", fmt.Sprintf("云端战绩同步失败（可点「重推最近战绩」重试）: %v", pushErr))
-		} else {
-			e.mu.Lock()
-			if annotated.GameID != "" {
-				e.seenGameIDs[annotated.GameID] = true
+		if err := e.showTotalsFirst(ctx); !e.skipPostGameIngest(err) {
+			pCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+			defer cancel()
+			resp, pushErr := e.cloudClient.PushMatchIngest(pCtx, srv, code, pin, annotated)
+			if pushErr != nil {
+				e.addLog("error", fmt.Sprintf("这一局的战绩没有推到网页（可点「重新同步到网页」重试）: %v", pushErr))
+			} else {
+				e.mu.Lock()
+				if annotated.GameID != "" {
+					e.seenGameIDs[annotated.GameID] = true
+				}
+				e.lastIngestPushed = true
+				if resp != nil && !resp.Duplicate {
+					e.pushedCount++
+				}
+				e.mu.Unlock()
+				e.addLog("ok", fmt.Sprintf("已同步至云端房间 %s（%s）", code, opts.CrewSummary))
 			}
-			e.lastIngestPushed = true
-			if resp != nil && !resp.Duplicate {
-				e.pushedCount++
-			}
-			e.mu.Unlock()
-			e.addLog("ok", fmt.Sprintf("已同步至云端房间 %s（%s）", code, opts.CrewSummary))
 		}
 	}
 	e.notifyUI()
@@ -2259,22 +2261,24 @@ func (e *Engine) AcceptLastSoloSkip(ctx context.Context, gameID string) (*damage
 	e.syncHUD()
 
 	if protocol.IsValidRoomCode(code) && annotated.MatchOutcome != "remake" {
-		pCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-		defer cancel()
-		resp, pushErr := e.cloudClient.PushMatchIngest(pCtx, srv, code, pin, annotated)
-		if pushErr != nil {
-			e.addLog("error", fmt.Sprintf("云端战绩同步失败（可点「重推最近战绩」重试）: %v", pushErr))
-		} else {
-			e.mu.Lock()
-			if annotated.GameID != "" {
-				e.seenGameIDs[annotated.GameID] = true
+		if err := e.showTotalsFirst(ctx); !e.skipPostGameIngest(err) {
+			pCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+			defer cancel()
+			resp, pushErr := e.cloudClient.PushMatchIngest(pCtx, srv, code, pin, annotated)
+			if pushErr != nil {
+				e.addLog("error", fmt.Sprintf("这一局的战绩没有推到网页（可点「重新同步到网页」重试）: %v", pushErr))
+			} else {
+				e.mu.Lock()
+				if annotated.GameID != "" {
+					e.seenGameIDs[annotated.GameID] = true
+				}
+				e.lastIngestPushed = true
+				if resp != nil && !resp.Duplicate {
+					e.pushedCount++
+				}
+				e.mu.Unlock()
+				e.addLog("ok", fmt.Sprintf("已同步该局战绩至云端房间 %s", code))
 			}
-			e.lastIngestPushed = true
-			if resp != nil && !resp.Duplicate {
-				e.pushedCount++
-			}
-			e.mu.Unlock()
-			e.addLog("ok", fmt.Sprintf("已补推该局战绩至云端房间 %s", code))
 		}
 	}
 	e.notifyUI()

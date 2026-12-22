@@ -24,7 +24,7 @@ import (
 )
 
 // AppVersion is the semantic version of this binary (overridable via -ldflags -X).
-var AppVersion = "2.5.9"
+var AppVersion = "2.6.0"
 
 // SavedConfig persists non-sensitive assistant settings under %LOCALAPPDATA%\HexAramAssistant.
 type SavedConfig struct {
@@ -38,6 +38,9 @@ type SavedConfig struct {
 	AutoInstallUpdate         bool   `json:"autoInstallUpdate,omitempty"`
 	SkippedUpdateVersion      string `json:"skippedUpdateVersion,omitempty"`
 	AcceptedDisclaimerVersion string `json:"acceptedDisclaimerVersion,omitempty"`
+	// NightSource is a random id made once per installation. The cloud room uses it to tell two
+	// computers apart, so they never overwrite each other's result.
+	NightSource string `json:"nightSource,omitempty"`
 	// SeparateAccountLedgers gives every logged-in LOL account its own ledger. Off by default: one
 	// ledger for every account on this computer, because who played is read from the room, not from
 	// which account happens to be logged in here.
@@ -62,6 +65,7 @@ type Snapshot struct {
 	PinSet             bool                        `json:"pinSet"`
 	CloudStatus        string                      `json:"cloudStatus"` // unbound, connected, error
 	CloudError         string                      `json:"cloudError,omitempty"`
+	CloudProblem       string                      `json:"cloudProblem,omitempty"` // unreachable, gone, refused
 	IncludeAllTeams    bool                        `json:"includeAllTeams"`
 	LCUStatus          lcu.DiscoveryStatus         `json:"lcuStatus"`
 	LCUPort            int                         `json:"lcuPort,omitempty"`
@@ -88,6 +92,8 @@ type Snapshot struct {
 	Summoner  *LocalSummoner `json:"summoner,omitempty"`
 	Account   AccountContext `json:"account"`
 	SetupSync string         `json:"setupSync,omitempty"`
+	// NightSync reports what the web page of the bound room currently shows of tonight's result.
+	NightSync *NightSyncStatus `json:"nightSync,omitempty"`
 	// ModeNotice explains that the running game / current lobby is not ARAM and is ignored.
 	ModeNotice string `json:"modeNotice,omitempty"`
 	// Update exposes current version check / self-update progress and preferences.
@@ -170,73 +176,74 @@ type cachedProfile struct {
 }
 
 type Engine struct {
-	mu                    sync.RWMutex
-	cfg                   SavedConfig
-	configPath            string
-	damage                *damage.Engine
-	cloudClient           *cloud.Client
-	liveClient            *liveclient.Client
-	champs                *lcu.ChampionLookup
-	items                 *lcu.ItemPriceLookup
-	hudCtrl               *hud.Controller
-	discoverOpts          lcu.DiscoverOptions
-	roomName              string
-	hasPin                bool
-	cloudStatus           string
-	cloudError            string
-	telemetryPausedReason string
-	lcuStatus             lcu.DiscoveryStatus
-	lcuPort               int
-	lcuSource             string
-	isElevated            bool
-	processFound          bool
-	processPID            int
-	phase                 string
-	wsConnected           bool
-	liveActive            bool
-	liveSkipLabel         string // running game is not ARAM / Hextech ARAM (e.g. 召唤师峡谷): nothing shown or pushed
-	lobbySkipLabel        string // current lobby is not ARAM / Hextech ARAM: roster left alone
-	sessionSkipLabel      string // queue of the client's current game session is not ARAM / Hextech ARAM
-	sessionModeKnown      bool   // sessionSkipLabel comes from a real gameflow session
-	sessionModeGID        string // game id that session belonged to ("" while still in the lobby)
-	sessionFetchTried     string // champ select whose session was already read once (no retry storm)
-	cloudTelemetryActive  bool
-	livePushMu            sync.Mutex
-	liveTelemetrySeq      uint64
-	cancelChampPush       context.CancelFunc
-	protoRegistered       bool
-	floors                *lcu.FloorSnapshot
-	floorsGameID          string
-	floorHistory          map[string]floorHistoryEntry
-	lastChampSelectSig    string
-	lastChampSelectPush   time.Time
-	lastLobbyPoll         time.Time
-	summonerProfileCache  map[string]cachedProfile
-	assetCache            map[string]cachedAsset
+	mu                         sync.RWMutex
+	cfg                        SavedConfig
+	configPath                 string
+	damage                     *damage.Engine
+	cloudClient                *cloud.Client
+	liveClient                 *liveclient.Client
+	champs                     *lcu.ChampionLookup
+	items                      *lcu.ItemPriceLookup
+	hudCtrl                    *hud.Controller
+	discoverOpts               lcu.DiscoverOptions
+	roomName                   string
+	hasPin                     bool
+	cloudStatus                string
+	cloudError                 string
+	cloudProblem               string // why cloudStatus is "error": roomUnreachable, roomGone, roomRefused
+	telemetryPausedReason      string
+	lcuStatus                  lcu.DiscoveryStatus
+	lcuPort                    int
+	lcuSource                  string
+	isElevated                 bool
+	processFound               bool
+	processPID                 int
+	phase                      string
+	wsConnected                bool
+	liveActive                 bool
+	liveSkipLabel              string // running game is not ARAM / Hextech ARAM (e.g. 召唤师峡谷): nothing shown or pushed
+	lobbySkipLabel             string // current lobby is not ARAM / Hextech ARAM: roster left alone
+	sessionSkipLabel           string // queue of the client's current game session is not ARAM / Hextech ARAM
+	sessionModeKnown           bool   // sessionSkipLabel comes from a real gameflow session
+	sessionModeGID             string // game id that session belonged to ("" while still in the lobby)
+	sessionFetchTried          string // champ select whose session was already read once (no retry storm)
+	cloudTelemetryActive       bool
+	livePushMu                 sync.Mutex
+	liveTelemetrySeq           uint64
+	cancelChampPush            context.CancelFunc
+	protoRegistered            bool
+	floors                     *lcu.FloorSnapshot
+	floorsGameID               string
+	floorHistory               map[string]floorHistoryEntry
+	lastChampSelectSig         string
+	lastChampSelectPush        time.Time
+	lastLobbyPoll              time.Time
+	summonerProfileCache       map[string]cachedProfile
+	assetCache                 map[string]cachedAsset
 	lastActiveGameID           string
 	lastActiveGIDReachedInGame bool
 	gameIDQueriedForMatch      bool
-	postGameInFlight      bool
-	postGameSettled       bool
-	inFlightEog           map[string]bool
-	championsHydrated     bool
-	itemsHydrated         bool
-	seenSeeded            bool
-	liveTelemetry         *cloud.LiveTelemetryPayload
-	lastIngest            *cloud.MatchIngestPayload
-	lastIngestAt          string
-	lastIngestPushed      bool
-	pushedCount           int
-	seenGameIDs           map[string]bool
-	capturedGameIDs       map[string]bool
-	logs                  []LogEntry
-	lcuClient             *lcu.Client
-	localPUUID            string
-	localSummonerID       int64
-	localGameName         string
-	localTagLine          string
-	localProfileIconID    int
-	localLevel            int
+	postGameInFlight           bool
+	postGameSettled            bool
+	inFlightEog                map[string]bool
+	championsHydrated          bool
+	itemsHydrated              bool
+	seenSeeded                 bool
+	liveTelemetry              *cloud.LiveTelemetryPayload
+	lastIngest                 *cloud.MatchIngestPayload
+	lastIngestAt               string
+	lastIngestPushed           bool
+	pushedCount                int
+	seenGameIDs                map[string]bool
+	capturedGameIDs            map[string]bool
+	logs                       []LogEntry
+	lcuClient                  *lcu.Client
+	localPUUID                 string
+	localSummonerID            int64
+	localGameName              string
+	localTagLine               string
+	localProfileIconID         int
+	localLevel                 int
 
 	// Per-PUUID account isolation & three-state workspace context
 	accountMu          sync.Mutex
@@ -252,6 +259,7 @@ type Engine struct {
 	ui         uiHub
 	statusSeq  uint64
 	setup      setupSyncState
+	night      nightSyncState
 	crew       crewState
 	fanoutStop chan struct{}
 	closeOnce  sync.Once
@@ -326,6 +334,7 @@ func New(opts Options) *Engine {
 			cfg.AutoInstallUpdate = loaded.AutoInstallUpdate
 			cfg.SkippedUpdateVersion = strings.TrimSpace(loaded.SkippedUpdateVersion)
 			cfg.AcceptedDisclaimerVersion = strings.TrimSpace(loaded.AcceptedDisclaimerVersion)
+			cfg.NightSource = strings.TrimSpace(loaded.NightSource)
 		}
 	}
 
@@ -721,12 +730,17 @@ func (e *Engine) ClearLastIngestForGame(gameID string) {
 // Snapshot returns a thread-safe copy of engine status for the local UI.
 func (e *Engine) Snapshot() Snapshot {
 	setupView := e.setupSyncSnapshot()
+	nightView := e.nightSyncSnapshot()
 	seq := e.StatusSeq()
 	pendingCrew := e.getPendingCrewConfirm()
 	lastSoloSkip, lastSoloSkipGID, liveCloudPaused, livePauseReason := e.getCrewStatusFlags()
 	crewStats := e.crewCacheSummary()
 	e.mu.RLock()
 	defer e.mu.RUnlock()
+	cloudProblem := ""
+	if e.cloudStatus == "error" {
+		cloudProblem = e.cloudProblem
+	}
 	var summoner *LocalSummoner
 	if e.lcuStatus == lcu.StatusConnected && strings.TrimSpace(e.localGameName) != "" {
 		summoner = &LocalSummoner{
@@ -752,6 +766,7 @@ func (e *Engine) Snapshot() Snapshot {
 		PinSet:                        strings.TrimSpace(e.cfg.Pin) != "",
 		CloudStatus:                   e.cloudStatus,
 		CloudError:                    e.cloudError,
+		CloudProblem:                  cloudProblem,
 		IncludeAllTeams:               e.cfg.IncludeAllTeams,
 		LCUStatus:                     e.lcuStatus,
 		LCUPort:                       e.lcuPort,
@@ -775,6 +790,7 @@ func (e *Engine) Snapshot() Snapshot {
 		Summoner:                      summoner,
 		Account:                       e.accountContextLocked(),
 		SetupSync:                     setupSyncLabel(setupView, e.cfg.RoomCode, e.cloudStatus == "connected"),
+		NightSync:                     nightView.statusFor(e.cfg.ServerURL, e.cfg.RoomCode, e.cloudStatus == "connected"),
 		ModeNotice:                    e.modeNoticeLocked(),
 		Update:                        e.upd.Snapshot(),
 		AcceptedDisclaimerVersion:     e.cfg.AcceptedDisclaimerVersion,
@@ -908,10 +924,12 @@ func (e *Engine) BindRoom(ctx context.Context, serverURL, roomInput, pin string,
 	}
 
 	if curCode == "" {
+		e.resetSetupSyncForRebind()
 		e.mu.Lock()
 		if e.activeAccountID == targetAccountID || (e.activeAccountID == "" && targetAccountID == ManualAccountID) {
 			e.cloudStatus = "unbound"
 			e.cloudError = ""
+			e.cloudProblem = ""
 			e.roomName = ""
 			e.hasPin = false
 			e.cloudTelemetryActive = false
@@ -933,9 +951,7 @@ func (e *Engine) BindRoom(ctx context.Context, serverURL, roomInput, pin string,
 	if err != nil {
 		e.mu.Lock()
 		if e.activeAccountID == targetAccountID || (e.activeAccountID == "" && targetAccountID == ManualAccountID) {
-			e.cloudStatus = "error"
-			e.cloudError = err.Error()
-			e.telemetryPausedReason = err.Error()
+			e.setRoomErrorLocked(err)
 		}
 		e.mu.Unlock()
 		e.addLog("error", fmt.Sprintf("绑定房间 %s 失败: %v", curCode, err))
@@ -949,6 +965,7 @@ func (e *Engine) BindRoom(ctx context.Context, serverURL, roomInput, pin string,
 	if stillSameAccount {
 		e.cloudStatus = "connected"
 		e.cloudError = ""
+		e.cloudProblem = ""
 		e.telemetryPausedReason = ""
 		e.roomName = summary.Room.Name
 		e.hasPin = summary.HasPin
@@ -973,13 +990,15 @@ func (e *Engine) BindRoom(ctx context.Context, serverURL, roomInput, pin string,
 	}
 	e.addLog("ok", fmt.Sprintf("已绑定云端房间 %s「%s」(%s)", curCode, summary.Room.Name, curSrv))
 	e.syncHUD()
-	e.resetSetupSyncForRebind()
-	e.scheduleSetupPush(0)
+	e.startRoomSync(curSrv, curCode, summary.Status)
 	return nil
 }
 
 // RepushLastIngest pushes the most recently captured post-game stats to the currently bound room.
 func (e *Engine) RepushLastIngest(ctx context.Context) error {
+	if e.IsOfflineCheckoutReadOnly() {
+		return fmt.Errorf("当前处于「离线清分」只读模式，不能同步到网页房间")
+	}
 	e.mu.RLock()
 	ing := e.lastIngest
 	srv := e.cfg.ServerURL
@@ -989,13 +1008,13 @@ func (e *Engine) RepushLastIngest(ctx context.Context) error {
 	e.mu.RUnlock()
 
 	if ing == nil || len(ing.Players) == 0 {
-		return fmt.Errorf("暂无可重推的最近战绩")
+		return fmt.Errorf("还没有打完的对局可以同步")
 	}
 	if ing.MatchOutcome == "remake" {
-		return fmt.Errorf("最近一局为提前重开作废局，无需补推至云端")
+		return fmt.Errorf("最近一局是重开局，不用同步到网页")
 	}
 	if !protocol.IsValidRoomCode(code) || status != "connected" {
-		return fmt.Errorf("请先成功绑定有效的云端房间码后再重推")
+		return fmt.Errorf("请先绑定网页房间，再同步")
 	}
 	payloadToPush := *ing
 	payloadToPush.Players = append([]cloud.MatchIngestPlayer(nil), ing.Players...)
@@ -1007,7 +1026,7 @@ func (e *Engine) RepushLastIngest(ctx context.Context) error {
 	defer cancel()
 	resp, err := e.cloudClient.PushMatchIngest(pCtx, srv, code, pin, payloadToPush)
 	if err != nil {
-		e.addLog("error", fmt.Sprintf("手动重推最近战绩失败: %v", err))
+		e.addLog("error", fmt.Sprintf("重新发送最近一局失败: %v", err))
 		return err
 	}
 	e.mu.Lock()
@@ -1022,7 +1041,7 @@ func (e *Engine) RepushLastIngest(ctx context.Context) error {
 		e.pushedCount++
 	}
 	e.mu.Unlock()
-	e.addLog("ok", fmt.Sprintf("已成功补推最近战绩到房号 %s（%d人）", code, len(payloadToPush.Players)))
+	e.addLog("ok", fmt.Sprintf("已重新发送最近一局到房间 %s（%d人）", code, len(payloadToPush.Players)))
 	return nil
 }
 
@@ -3156,7 +3175,7 @@ func (e *Engine) captureChampSelect(ctx context.Context, client *lcu.Client, ses
 					}
 					e.mu.Unlock()
 				} else {
-					e.handleTelemetryPushError(err)
+					e.handleTelemetryPushError(srv, code, err)
 				}
 			} else {
 				e.mu.Lock()
@@ -3169,28 +3188,42 @@ func (e *Engine) captureChampSelect(ctx context.Context, client *lcu.Client, ses
 	}
 }
 
-func (e *Engine) handleTelemetryPushError(err error) {
-	if err == nil {
+func (e *Engine) handleTelemetryPushError(srv, code string, err error) {
+	var httpErr *cloud.HTTPError
+	if !errors.As(err, &httpErr) {
 		return
 	}
-	var httpErr *cloud.HTTPError
-	if errors.As(err, &httpErr) {
-		switch httpErr.StatusCode {
-		case http.StatusForbidden, http.StatusNotFound, http.StatusLocked, http.StatusTooManyRequests:
-			e.mu.Lock()
-			firstPause := e.telemetryPausedReason == ""
-			e.telemetryPausedReason = httpErr.Error()
-			if httpErr.StatusCode == http.StatusForbidden || httpErr.StatusCode == http.StatusNotFound {
-				e.cloudStatus = "error"
-				e.cloudError = httpErr.Error()
-			}
-			e.mu.Unlock()
-			if firstPause {
-				e.addLog("warn", fmt.Sprintf("已暂停实时遥测推送（%s），请核对房间码/口令后重新绑定", httpErr.Error()))
-				e.syncHUD()
-			}
+	archived := httpErr.StatusCode == http.StatusLocked
+	switch httpErr.StatusCode {
+	case http.StatusLocked:
+		e.noteRoomArchived(srv, code, httpErr)
+	case http.StatusForbidden, http.StatusNotFound, http.StatusTooManyRequests:
+		if e.noteRoomLost(srv, code, httpErr) {
+			return
 		}
+	default:
+		return
 	}
+	// Not lost, only refused for now: resumeLivePush ends this pause.
+	e.mu.Lock()
+	firstPause := e.cfg.ServerURL == srv && e.cfg.RoomCode == code && e.telemetryPausedReason == ""
+	if firstPause {
+		e.telemetryPausedReason = httpErr.Error()
+	}
+	e.mu.Unlock()
+	if firstPause && !archived {
+		e.addLog("warn", fmt.Sprintf("网页暂时收不到实时对局画面（%s），稍后自动重试，总分不受影响", httpErr.Error()))
+	}
+}
+
+// resumeLivePush lets the live in-game data through again after the server refused it for a while.
+// A room that cannot be used at all has cloudStatus "error" and stays paused.
+func (e *Engine) resumeLivePush() {
+	e.mu.Lock()
+	if e.cloudStatus == "connected" {
+		e.telemetryPausedReason = ""
+	}
+	e.mu.Unlock()
 }
 
 func (e *Engine) applyLiveClientData(ctx context.Context, data *liveclient.AllGameData) {
@@ -3265,7 +3298,7 @@ func (e *Engine) applyLiveClientData(ctx context.Context, data *liveclient.AllGa
 		}
 		pCtx, pCancel := context.WithTimeout(ctx, 3*time.Second)
 		if err := e.cloudClient.PushLiveTelemetry(pCtx, srv, code, pin, tel); err != nil {
-			e.handleTelemetryPushError(err)
+			e.handleTelemetryPushError(srv, code, err)
 		} else {
 			e.mu.Lock()
 			// Always record cloudTelemetryActive=true when PushLiveTelemetry succeeded on the
@@ -4103,7 +4136,7 @@ func (e *Engine) deliverMatchIngestFullWithLiveGroups(ctx context.Context, clien
 	}
 
 	if !pushToCloud {
-		e.addLog("info", fmt.Sprintf("已导入历史战绩到本地算分板（%s · %d人，未自动推送至云端房；如需同步可点「补推最近战绩」）", payload.QueueName, len(payload.Players)))
+		e.addLog("info", fmt.Sprintf("已把历史战绩记进今晚（%s · %d人）", payload.QueueName, len(payload.Players)))
 		return nil
 	}
 
@@ -4112,13 +4145,16 @@ func (e *Engine) deliverMatchIngestFullWithLiveGroups(ctx context.Context, clien
 		return nil
 	}
 
+	if err := e.showTotalsFirst(ctx); e.skipPostGameIngest(err) {
+		return nil
+	}
 	pushPayload := payload
 	pushPayload.ForceRepush = allowAlreadySeen
 	pCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	resp, err := e.cloudClient.PushMatchIngest(pCtx, srv, code, pin, pushPayload)
 	if err != nil {
-		e.addLog("error", fmt.Sprintf("云端战绩同步失败（可点「重推最近战绩」重试）: %v", err))
+		e.addLog("error", fmt.Sprintf("这一局的战绩没有推到网页（可点「重新同步到网页」重试）: %v", err))
 		return nil
 	}
 

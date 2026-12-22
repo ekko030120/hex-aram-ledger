@@ -282,6 +282,13 @@ export function useLedgerStore(options?: {
     [updateActiveRoom]
   );
 
+  const setActiveRoomScoreSource = useCallback(
+    (source: 'desktop' | 'web') => {
+      updateActiveRoom((r) => ({ ...r, scoreSource: source }));
+    },
+    [updateActiveRoom]
+  );
+
   const updateUnitPreset = useCallback(
     (preset: UnitPreset) => {
       updateActiveRoom((r) => ({
@@ -530,6 +537,7 @@ export function useLedgerStore(options?: {
     loadDemoRoom,
     deleteRoom,
     renameActiveRoom,
+    setActiveRoomScoreSource,
     updateUnitPreset,
     updateDefaultRules,
     upsertHouseRuleProfile,

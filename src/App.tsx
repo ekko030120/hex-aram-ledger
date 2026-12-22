@@ -22,7 +22,13 @@ import { HistoryTab } from './components/HistoryTab';
 import { LedgerSettlementTab } from './components/LedgerSettlementTab';
 import { LiveSyncModal } from './components/LiveSyncModal';
 import { CreateCloudTableRequest, LobbyTab } from './components/LobbyTab';
+import {
+  AutoScoreNotice,
+  NightBoardGames,
+  NightBoardSummary,
+} from './components/NightBoardView';
 import { RecordRoundTab } from './components/RecordRoundTab';
+import { TableSealStrip } from './components/TableSealStrip';
 import {
   ReleaseNotesModal,
   UpdateNoticeBanner,
@@ -34,6 +40,7 @@ import { METRIC_META_MAP } from './engine/scoring';
 import { computeRoomLedger } from './engine/settlement';
 import { Room, RuleSnapshot, SettlementPayment, VoidScope } from './engine/types';
 import { useLedgerStore } from './store/useLedgerStore';
+import { isNightGame, isScoredByDesktop } from './sync/nightBoard';
 import {
   loadDismissedDesktopVersion,
   loadDismissedNoticeIds,
@@ -168,12 +175,17 @@ export function App() {
     setActiveTab(tab);
   }, [activeTab]);
 
-  // Friends who only watch (view-only link) or open a finished table want the scores, not
-  // the entry form: send them straight to 结算 (今晚总分 + 清分方案).
+  // Friends who only watch (view-only link), open a finished table or join a table the desktop
+  // assistant scores by itself want the scores, not the entry form: send them straight to 结算.
   const handleAutoJoinSuccess = useCallback(
-    (info: { roomCode: string; status: TableStatus; role: SyncRole }) => {
+    (info: {
+      roomCode: string;
+      status: TableStatus;
+      role: SyncRole;
+      autoScored: boolean;
+    }) => {
       setEditingRoundId(null);
-      if (info.status === 'settled' || info.role === 'viewer') {
+      if (info.status === 'settled' || info.role === 'viewer' || info.autoScored) {
         setActiveTab('ledger');
         setLedgerSubTab('summary');
       } else {
@@ -182,6 +194,9 @@ export function App() {
     },
     []
   );
+
+  // 旧链接打不开，或正看着的房间没了：要一直写在页面上，不能只弹几秒提示
+  const [lostRoom, setLostRoom] = useState<{ roomCode: string; gone: boolean } | null>(null);
 
   const handleCloseLiveSync = useCallback(() => setLiveSyncOpen(false), []);
 
@@ -205,7 +220,9 @@ export function App() {
     onApplyRemoteRoom: store.upsertSyncedRoom,
     onNotify: showToast,
     onAutoJoinSuccess: handleAutoJoinSuccess,
+    onRoomUnavailable: setLostRoom,
   });
+  if (lostRoom && liveSync.session) setLostRoom(null); // 已经连上别的房间，旧提示作废
 
   useEffect(() => {
     cloudSyncedRoomIdRef.current = liveSync.session?.localRoomId ?? null;
@@ -315,7 +332,7 @@ export function App() {
       setEditingRoundId(null);
       const res = await liveSync.joinRoom(opts);
       if (res.ok) {
-        if (res.status === 'settled' || opts.role === 'viewer') {
+        if (res.status === 'settled' || opts.role === 'viewer' || res.autoScored) {
           setActiveTab('ledger');
           setLedgerSubTab('summary');
         } else {
@@ -339,6 +356,48 @@ export function App() {
     [showToast, store]
   );
 
+  // 桌面助手算好的今晚结果。默认以它为准；房主改成「网页手记」后，全桌跟着看手记。
+  const nightBoard = liveSync.isActiveRoomSynced ? liveSync.nightBoard : null;
+  const autoScored =
+    liveSync.isActiveRoomSynced &&
+    isScoredByDesktop(activeRoom, liveSync.nightBoard, liveSync.assistantSetup);
+  // 用看分链接进来的朋友：不摆他改不了的东西
+  const isWatching = liveSync.isActiveRoomSynced && liveSync.session?.role === 'viewer';
+  const canPickSource =
+    nightBoard !== null && (activeRoom.rounds.length > 0 || !autoScored);
+  const [pickedSource, setPickedSource] = useState<{
+    roomId: string;
+    source: 'desktop' | 'web';
+  } | null>(null);
+  const shownSource =
+    canPickSource && pickedSource?.roomId === activeRoom.id
+      ? pickedSource.source
+      : autoScored
+      ? 'desktop'
+      : 'web';
+  const shownBoard = shownSource === 'desktop' ? nightBoard : null;
+  const hasGames = shownBoard !== null || activeRoom.rounds.length > 0;
+  // 桌面助手已经算进总分的局不用再填一遍
+  const openIngests = useMemo(() => {
+    if (!liveSync.isActiveRoomSynced) return [];
+    return autoScored
+      ? liveSync.pendingIngests.filter((i) => !isNightGame(nightBoard, i.gameId))
+      : liveSync.pendingIngests;
+  }, [autoScored, liveSync.isActiveRoomSynced, liveSync.pendingIngests, nightBoard]);
+
+  const handleChangeScoreSource = useCallback(
+    (source: 'desktop' | 'web') => {
+      setPickedSource(null);
+      store.setActiveRoomScoreSource(source);
+      showToast(
+        source === 'web'
+          ? '已改用网页手记，桌面助手推来的局可以逐局填入'
+          : '已改回桌面助手自动算分'
+      );
+    },
+    [showToast, store]
+  );
+
   const ledgerSummary = useMemo(
     () => computeRoomLedger(activeRoom),
     [activeRoom]
@@ -355,6 +414,12 @@ export function App() {
         : activeRoom,
     [activeRoom, liveSync.session, state.rooms]
   );
+  // 联机的那一桌不一定是正在看的这一桌
+  const sessionAutoScored =
+    liveSync.session !== null &&
+    isScoredByDesktop(syncedRoom, liveSync.nightBoard, liveSync.assistantSetup);
+  // 不用谁来帮忙填分时，邀请只发看分链接；想让人一起改，分享弹窗里另有协作链接
+  const inviteViewOnly = sessionAutoScored || liveSync.session?.role === 'viewer';
 
   const primaryShareOrigin = useMemo(() => {
     const curOrigin =
@@ -374,28 +439,33 @@ export function App() {
     return buildShareRoomUrl({
       origin: primaryShareOrigin,
       roomCode: liveSync.session.roomCode,
-      role: 'editor',
+      role: inviteViewOnly ? 'viewer' : 'editor',
       syncServer: normalizeBaseUrl(liveSync.session.serverBaseUrl) || undefined,
     });
-  }, [liveSync.session, primaryShareOrigin]);
+  }, [inviteViewOnly, liveSync.session, primaryShareOrigin]);
 
   const handleCopyActiveInvite = useCallback(async () => {
     if (!liveSync.session || !activeShareUrl) return;
     const text = buildInviteMessage({
-      roomName: activeRoom.name,
+      roomName: syncedRoom.name,
       roomCode: liveSync.session.roomCode,
       shareUrl: activeShareUrl,
       hasPin: liveSync.session.hasPin,
+      viewOnly: inviteViewOnly,
     });
     const ok = await copyTextToClipboard(text);
     if (ok) {
       setInviteCopied(true);
-      showToast(`已复制房号 ${liveSync.session.roomCode} 邀请文案`);
+      showToast(
+        inviteViewOnly
+          ? '已复制看分链接，发到群里朋友点开就能看'
+          : `已复制房号 ${liveSync.session.roomCode} 邀请文案`
+      );
       setTimeout(() => setInviteCopied(false), 2000);
     } else {
       setLiveSyncOpen(true);
     }
-  }, [activeRoom.name, activeShareUrl, liveSync.session, showToast]);
+  }, [activeShareUrl, inviteViewOnly, liveSync.session, showToast, syncedRoom.name]);
 
   const handleQuickAddPlayer = useCallback(
     async (rawName: string): Promise<{ ok: boolean; error?: string }> => {
@@ -657,6 +727,8 @@ export function App() {
   const isAssistantConnected = Boolean(
     liveSync.isActiveRoomSynced && isSessionAssistantConnected
   );
+  // 助手连着但这桌选了网页手记：第一局之前也要能改回来
+  const switchedToWeb = isAssistantConnected && activeRoom.scoreSource === 'web';
   const activeConnectUri = useMemo(() => {
     if (!liveSync.session || !liveSync.isActiveRoomSynced) return '';
     const srv = resolveLcuServerUrl({
@@ -683,6 +755,21 @@ export function App() {
     liveSync.session,
   ]);
 
+  const tableSeal = {
+    liveRoomCode: liveSync.isActiveRoomSynced ? liveSync.session?.roomCode : undefined,
+    tableStatus: liveSync.isActiveRoomSynced ? liveSync.session?.status : undefined,
+    canToggleTableSettled: Boolean(
+      liveSync.isActiveRoomSynced &&
+        liveSync.session?.role === 'editor' &&
+        (!liveSync.needsPinVerification || liveSync.session?.hostToken) &&
+        // 桌面助手每晚自己换新，手动归档只会让后面的局进不来；已经归档的仍能重新开启
+        (!autoScored || liveSync.isTableSettled)
+    ),
+    onToggleTableSettled: async (nextStatus: TableStatus) => {
+      await liveSync.updateTableMeta({ status: nextStatus });
+    },
+  };
+
   return (
     <div className="min-h-screen flex flex-col">
       <a
@@ -703,18 +790,18 @@ export function App() {
         }}
         onNewTable={handleOpenCreateTable}
         zeroSumOk={zeroSumOk}
-        roundCount={activeRoom.rounds.length}
-        pendingIngestCount={
-          liveSync.isActiveRoomSynced && !liveSync.isEffectiveReadOnly
-            ? liveSync.pendingIngests.length
-            : 0
-        }
+        roundCount={shownBoard ? shownBoard.rounds : activeRoom.rounds.length}
+        pendingIngestCount={liveSync.isEffectiveReadOnly ? 0 : openIngests.length}
         liveSyncStatus={liveSync.status}
         liveRoomCode={liveSync.session?.roomCode}
         liveOnlineCount={liveSync.participants.length}
         liveRole={liveSync.session?.role}
         liveTableSettled={liveSync.isTableSettled}
         isViewingSyncedRoom={isViewingSyncedRoom}
+        tabLabels={{
+          ...(autoScored || isWatching ? { record: '本局' } : {}),
+          ...(isWatching ? { settings: '玩法' } : {}),
+        }}
         onOpenLiveSync={() => setLiveSyncOpen(true)}
         downloadArtifacts={liveSync.downloadArtifacts}
         desktopRelease={liveSync.releaseInfo?.desktop ?? null}
@@ -747,17 +834,16 @@ export function App() {
             Boolean(liveSync.assistantClient && !liveSync.assistantClient.outdated)
           }
         />
-        {liveSync.isActiveRoomSynced &&
-          !liveSync.isEffectiveReadOnly &&
+        {!liveSync.isEffectiveReadOnly &&
           activeTab !== 'record' &&
-          liveSync.pendingIngests.length > 0 && (
+          openIngests.length > 0 && (
             <div
               role="status"
               className="mb-3.5 px-3.5 py-2.5 rounded-xl bg-emerald-500/12 border border-emerald-400/40 text-emerald-100 text-xs flex flex-wrap items-center justify-between gap-2"
             >
               <span className="inline-flex items-center gap-1.5 font-medium">
                 <Zap className="w-4 h-4 text-emerald-300 shrink-0" aria-hidden="true" />
-                收到桌面助手推来的 {liveSync.pendingIngests.length} 局战绩待填入
+                收到桌面助手推来的 {openIngests.length} 局战绩待填入
               </span>
               <button
                 type="button"
@@ -776,6 +862,27 @@ export function App() {
           >
             <Loader2 className="w-4 h-4 text-[#e5c886] animate-spin shrink-0" aria-hidden="true" />
             <span>正在连接云端房间…</span>
+          </div>
+        )}
+        {lostRoom && (
+          <div
+            role="alert"
+            className="mb-4 px-4 py-3 rounded-xl bg-[#d8b56c]/12 border border-[#d8b56c]/40 text-[#f5e3b3] text-xs flex flex-wrap items-center justify-between gap-2"
+          >
+            <span className="font-medium">
+              {lostRoom.gone
+                ? `房间 ${lostRoom.roomCode} 已过期或被解散，要请开桌的人重新开一间、再发一次链接。`
+                : `暂时连不上房间 ${lostRoom.roomCode}，可能是网络不好，稍后再试。`}
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                lostRoom.gone ? setLostRoom(null) : window.location.reload()
+              }
+              className="px-3 py-1 rounded-lg btn-gold font-semibold cursor-pointer"
+            >
+              {lostRoom.gone ? '知道了' : '重试'}
+            </button>
           </div>
         )}
 
@@ -862,8 +969,17 @@ export function App() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2 text-zinc-400 tabular-nums">
                   <span>
-                    {liveSync.isTableSettled ? '已清分归档' : '云端协作中'} ·{' '}
-                    <strong className="text-zinc-200">{activePlayerCount}</strong>人上桌
+                    {liveSync.status === 'reconnecting'
+                      ? '连接断了，正在自动重连…'
+                      : liveSync.isTableSettled
+                      ? '已清分归档'
+                      : '云端协作中'}
+                    {!autoScored && (
+                      <>
+                        {' '}
+                        · <strong className="text-zinc-200">{activePlayerCount}</strong>人上桌
+                      </>
+                    )}
                   </span>
                   {isAssistantConnected ? (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] bg-emerald-500/12 border border-emerald-400/30 text-emerald-200">
@@ -899,7 +1015,7 @@ export function App() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {!liveSync.isEffectiveReadOnly && (
+                  {!liveSync.isEffectiveReadOnly && !autoScored && (
                     <button
                       type="button"
                       onClick={() => {
@@ -945,7 +1061,7 @@ export function App() {
                 </div>
               </div>
 
-              {seatPanelOpen && !liveSync.isEffectiveReadOnly && (
+              {seatPanelOpen && !liveSync.isEffectiveReadOnly && !autoScored && (
                 <form
                   onSubmit={handleQuickSeatSubmit}
                   className="pt-2.5 border-t border-white/[0.08] space-y-2"
@@ -1040,6 +1156,12 @@ export function App() {
             session={liveSync.session}
             activeRoom={activeRoom}
             syncedRoom={syncedRoom}
+            syncedRoundCount={
+              sessionAutoScored && liveSync.nightBoard
+                ? liveSync.nightBoard.rounds
+                : syncedRoom.rounds.length
+            }
+            inviteViewOnly={inviteViewOnly}
             participantsCount={liveSync.participants.length}
             recentTables={liveSync.recentTables}
             houseRuleProfiles={store.houseRuleProfiles}
@@ -1073,6 +1195,21 @@ export function App() {
         )}
 
         {/* TAB 2: RECORD ROUND */}
+        {activeTab === 'record' &&
+          (autoScored || (!isWatching && (nightBoard !== null || switchedToWeb))) && (
+          <AutoScoreNotice
+            rounds={nightBoard?.rounds ?? 0}
+            autoScored={autoScored}
+            canEdit={!liveSync.isEffectiveReadOnly}
+            pendingCount={!isWatching ? openIngests.length : 0}
+            onOpenLedger={() => {
+              setPickedSource(null);
+              setActiveTab('ledger');
+              setLedgerSubTab('summary');
+            }}
+            onChangeSource={handleChangeScoreSource}
+          />
+        )}
         {activeTab === 'record' && (
           <RecordRoundTab
             key={`${activeRoom.id}_${editingRound?.id ?? 'new'}_${ruleApplySeq}`}
@@ -1130,9 +1267,11 @@ export function App() {
             onAddHook={store.addPersistentHook}
             onUpdateHook={store.updatePersistentHook}
             onDeleteHook={store.deletePersistentHook}
-            pendingIngests={liveSync.isActiveRoomSynced ? liveSync.pendingIngests : []}
+            pendingIngests={openIngests}
             liveTelemetry={liveSync.isActiveRoomSynced ? liveSync.liveTelemetry : null}
             assistantSetup={liveSync.isActiveRoomSynced ? liveSync.assistantSetup : null}
+            autoScored={autoScored && openIngests.length === 0}
+            watchOnly={isWatching}
             assistantConnected={isAssistantConnected}
             downloadArtifacts={liveSync.downloadArtifacts}
             onDismissIngest={
@@ -1147,52 +1286,86 @@ export function App() {
         {/* TAB 3: SETTLEMENT + INTEGRATED ROUND HISTORY */}
         {activeTab === 'ledger' && (
           <div className="space-y-4">
-            <div className="inline-flex rounded-xl bg-[#12151d] p-1 border border-white/[0.08] text-xs">
-              <button
-                type="button"
-                onClick={() => setLedgerSubTab('summary')}
-                className={`px-3.5 py-1.5 rounded-lg font-medium transition-colors cursor-pointer ${
-                  ledgerSubTab === 'summary'
-                    ? 'bg-[#d8b56c]/18 text-[#f5e3b3]'
-                    : 'text-zinc-400 hover:text-zinc-200'
-                }`}
+            {nightBoard && canPickSource && (
+              <div
+                role="group"
+                aria-label="看哪一份记录"
+                className="flex flex-wrap items-center gap-2 text-xs"
               >
-                总分与清分
-              </button>
-              <button
-                type="button"
-                onClick={() => setLedgerSubTab('history')}
-                className={`px-3.5 py-1.5 rounded-lg font-medium transition-colors cursor-pointer ${
-                  ledgerSubTab === 'history'
-                    ? 'bg-[#d8b56c]/18 text-[#f5e3b3]'
-                    : 'text-zinc-400 hover:text-zinc-200'
-                }`}
-              >
-                对局流水 ({activeRoom.rounds.length})
-              </button>
-            </div>
+                {(
+                  [
+                    { source: 'desktop', label: `桌面自动 ${nightBoard.rounds} 局` },
+                    { source: 'web', label: `网页手记 ${activeRoom.rounds.length} 局` },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.source}
+                    type="button"
+                    aria-pressed={shownSource === opt.source}
+                    onClick={() =>
+                      setPickedSource({ roomId: activeRoom.id, source: opt.source })
+                    }
+                    className={`px-3 py-1.5 rounded-lg border font-medium tabular-nums cursor-pointer transition-colors ${
+                      shownSource === opt.source
+                        ? 'bg-emerald-500/14 border-emerald-400/40 text-emerald-100'
+                        : 'border-white/[0.1] text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+                <span className="text-[11px] text-zinc-500">两份记录各算各的，不会相加</span>
+              </div>
+            )}
+            {hasGames && (
+              <div className="inline-flex rounded-xl bg-[#12151d] p-1 border border-white/[0.08] text-xs">
+                <button
+                  type="button"
+                  onClick={() => setLedgerSubTab('summary')}
+                  className={`px-3.5 py-1.5 rounded-lg font-medium transition-colors cursor-pointer ${
+                    ledgerSubTab === 'summary'
+                      ? 'bg-[#d8b56c]/18 text-[#f5e3b3]'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  总分与清分
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLedgerSubTab('history')}
+                  className={`px-3.5 py-1.5 rounded-lg font-medium transition-colors cursor-pointer ${
+                    ledgerSubTab === 'history'
+                      ? 'bg-[#d8b56c]/18 text-[#f5e3b3]'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  对局流水 ({shownBoard ? shownBoard.games.length : activeRoom.rounds.length})
+                </button>
+              </div>
+            )}
 
-            {ledgerSubTab === 'summary' ? (
+            {shownBoard ? (
+              ledgerSubTab === 'summary' ? (
+                <>
+                  <TableSealStrip {...tableSeal} />
+                  <NightBoardSummary
+                    board={shownBoard}
+                    canEdit={!liveSync.isEffectiveReadOnly}
+                  />
+                </>
+              ) : (
+                <NightBoardGames board={shownBoard} />
+              )
+            ) : ledgerSubTab === 'summary' || !hasGames ? (
               <LedgerSettlementTab
                 state={state}
                 room={activeRoom}
                 displayMode={state.displayMode}
                 isReadOnlyView={liveSync.isEffectiveReadOnly}
                 needsPinUnlock={liveSync.needsPinVerification}
-                liveRoomCode={
-                  liveSync.isActiveRoomSynced ? liveSync.session?.roomCode : undefined
-                }
-                tableStatus={
-                  liveSync.isActiveRoomSynced ? liveSync.session?.status : undefined
-                }
-                canToggleTableSettled={Boolean(
-                  liveSync.isActiveRoomSynced &&
-                    liveSync.session?.role === 'editor' &&
-                    (!liveSync.needsPinVerification || liveSync.session?.hostToken)
-                )}
-                onToggleTableSettled={async (nextStatus) => {
-                  await liveSync.updateTableMeta({ status: nextStatus });
-                }}
+                autoScored={autoScored}
+                watchOnly={isWatching}
+                {...tableSeal}
                 onRecordCheckout={handleRecordCheckoutWithToast}
                 onDeletePayment={handleDeletePaymentWithToast}
                 onImportJson={handleImportJsonSafe}
@@ -1216,29 +1389,31 @@ export function App() {
         {/* TAB 4: SETTINGS + TOOLS + RULES */}
         {activeTab === 'settings' && (
           <div className="space-y-4">
-            <div className="inline-flex rounded-xl bg-[#12151d] p-1 border border-white/[0.08] text-xs">
-              {(
-                [
-                  { key: 'room', label: '房间与玩家' },
-                  { key: 'rules', label: '玩法说明' },
-                ] as Array<{ key: SettingsSubTab; label: string }>
-              ).map((sub) => (
-                <button
-                  key={sub.key}
-                  type="button"
-                  onClick={() => setSettingsSubTab(sub.key)}
-                  className={`px-3.5 py-1.5 rounded-lg font-medium transition-colors cursor-pointer ${
-                    settingsSubTab === sub.key
-                      ? 'bg-[#d8b56c]/18 text-[#f5e3b3]'
-                      : 'text-zinc-400 hover:text-zinc-200'
-                  }`}
-                >
-                  {sub.label}
-                </button>
-              ))}
-            </div>
+            {!isWatching && (
+              <div className="inline-flex rounded-xl bg-[#12151d] p-1 border border-white/[0.08] text-xs">
+                {(
+                  [
+                    { key: 'room', label: '房间与玩家' },
+                    { key: 'rules', label: '玩法说明' },
+                  ] as Array<{ key: SettingsSubTab; label: string }>
+                ).map((sub) => (
+                  <button
+                    key={sub.key}
+                    type="button"
+                    onClick={() => setSettingsSubTab(sub.key)}
+                    className={`px-3.5 py-1.5 rounded-lg font-medium transition-colors cursor-pointer ${
+                      settingsSubTab === sub.key
+                        ? 'bg-[#d8b56c]/18 text-[#f5e3b3]'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    {sub.label}
+                  </button>
+                ))}
+              </div>
+            )}
 
-            {settingsSubTab === 'room' && (
+            {settingsSubTab === 'room' && !isWatching && (
               <Suspense
                 fallback={
                   <div className="p-8 rounded-2xl surface-card text-center text-xs text-zinc-400">
@@ -1252,6 +1427,7 @@ export function App() {
                   displayMode={state.displayMode}
                   onDisplayModeChange={store.setDisplayMode}
                   isReadOnlyView={liveSync.isEffectiveReadOnly}
+                  autoScored={autoScored}
                   onRenameRoom={(name) => {
                     store.renameActiveRoom(name);
                     showToast(`已改名为「${name}」`);
@@ -1285,7 +1461,7 @@ export function App() {
               </Suspense>
             )}
 
-            {settingsSubTab === 'rules' && (
+            {(settingsSubTab === 'rules' || isWatching) && (
               <Suspense
                 fallback={
                   <div className="p-8 rounded-2xl surface-card text-center text-xs text-zinc-400">
@@ -1295,6 +1471,7 @@ export function App() {
               >
                 <RulesEncyclopediaTab
                   isReadOnlyView={liveSync.isEffectiveReadOnly}
+                  guideOnly={autoScored || isWatching}
                   onQuickApplyRule={handleQuickApplyRule}
                 />
               </Suspense>
@@ -1324,6 +1501,8 @@ export function App() {
         isViewingSyncedRoom={isViewingSyncedRoom}
         assistantClient={liveSync.assistantClient}
         assistantConnected={isSessionAssistantConnected}
+        autoScored={sessionAutoScored}
+        inviteViewOnly={inviteViewOnly}
         onSwitchToSyncedRoom={() => {
           if (liveSync.session) {
             setEditingRoundId(null);

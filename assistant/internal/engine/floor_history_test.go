@@ -491,7 +491,7 @@ func TestRepushLastIngestReflectsTab1ManualTeamEdit(t *testing.T) {
 		t.Fatalf("AssignRoundPlayerGroup failed: %v", err)
 	}
 
-	// Click 「补推最近战绩」 -> cloud room MUST receive ForceRepush=true with p5 in B (mult=2) & updated WinnerLabels
+	// Click 「重新同步到网页」 -> cloud room MUST receive ForceRepush=true with p5 in B (mult=2) & updated WinnerLabels
 	if err := eng.RepushLastIngest(context.Background()); err != nil {
 		t.Fatalf("RepushLastIngest failed: %v", err)
 	}

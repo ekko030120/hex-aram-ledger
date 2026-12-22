@@ -206,7 +206,16 @@ export function buildInviteMessage(options: {
   shareUrl: string;
   hasPin?: boolean;
   unitLabel?: string;
+  /** 朋友只要看分：链接改不了数据，文案也不提入座和口令 */
+  viewOnly?: boolean;
 }): string {
+  if (options.viewOnly) {
+    return [
+      `【海克斯大乱斗今晚总分】${options.roomName}`,
+      `看分链接：${options.shareUrl}`,
+      `（点开就能看总分和清分方案，每局自动更新，不用登录）`,
+    ].join('\n');
+  }
   const lines = [
     `【海克斯大乱斗开桌统计】${options.roomName}`,
     `房号：${options.roomCode}${options.hasPin ? '（需编辑口令）' : ''}`,
@@ -333,6 +342,14 @@ export async function createRemoteRoom(
       networkError: true,
     };
   }
+}
+
+/**
+ * 房间真的没了（过期或被解散）。只认自己服务器说「房间」没了的 404：
+ * 服务器重启时，代理自己返回的 404 页面不算，过一会儿还能连上。
+ */
+export function isRoomGone(res: { httpStatus?: number; error: string }): boolean {
+  return res.httpStatus === 404 && res.error.includes('房间');
 }
 
 export async function fetchRemoteRoom(

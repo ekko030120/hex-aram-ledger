@@ -1,4 +1,7 @@
 import type http from 'node:http';
+import type { NightBoard } from '../src/sync/types';
+
+type NightBoardContent = Omit<NightBoard, 'updatedAt'>;
 
 export interface SyncServerRateLimits {
   disabled?: boolean;
@@ -23,6 +26,8 @@ export interface SyncServerOptions {
   maxSseClientsPerRoom?: number;
   maxTotalSseClients?: number;
   rateLimits?: SyncServerRateLimits;
+  /** 另一台电脑接着算分之前，原来那台要安静多久（毫秒） */
+  nightBoardHoldMs?: number;
 }
 
 export interface SyncServerInstance {
@@ -52,6 +57,9 @@ export function getClientIp(
 ): string;
 export function validateRoomPayload(room: unknown): { ok: true } | { ok: false; error: string };
 export function validateMatchIngestPayload(raw: unknown): { ok: true; ingest: unknown } | { ok: false; error: string };
+export function validateNightBoardPayload(raw: unknown, nowMs?: number):
+  | { ok: true; source: string; cleared: boolean; takeOver: boolean; board: NightBoardContent }
+  | { ok: false; error: string };
 export function validateLiveTelemetryPayload(raw: unknown): { ok: true; telemetry: unknown } | { ok: false; error: string };
 export function scoreLanInterface(name: string, address: string): number;
 export function getLanIpv4Addresses(): Array<{ name: string; address: string }>;

@@ -23,6 +23,8 @@ interface AssistantSetupStripProps {
   canAlign: boolean;
   alignNote?: string | null;
   onAlign?: () => void;
+  /** 桌面助手自动算分的桌：网页不另外计算，不用提示两边模式是否一致 */
+  autoScored?: boolean;
 }
 
 /**
@@ -35,6 +37,7 @@ export function AssistantSetupStrip({
   canAlign,
   alignNote,
   onAlign,
+  autoScored = false,
 }: AssistantSetupStripProps) {
   const sections = groupAssistantSetup(setup);
   const targetWebMode = assistantModeToMainMode(setup.mode, webMode);
@@ -135,7 +138,7 @@ export function AssistantSetupStrip({
         </div>
       )}
 
-      {(modeMismatch || canAlign || alignNote) && (
+      {!autoScored && (modeMismatch || canAlign || alignNote) && (
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/[0.06]">
           <span className={`text-[11px] ${modeMismatch ? 'text-amber-200' : 'text-zinc-400'}`}>
             {modeMismatch

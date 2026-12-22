@@ -15,7 +15,7 @@ import (
 	"hex-aram-assistant/internal/protocol"
 )
 
-const defaultUserAgent = "HexAramAssistant/2.5.9 (OfficialReadOnly)"
+const defaultUserAgent = "HexAramAssistant/2.6.0 (OfficialReadOnly)"
 
 // HTTPError represents a non-2xx response from the cloud sync server.
 type HTTPError struct {
@@ -123,10 +123,85 @@ type AssistantSetupPayload struct {
 	RosterSource     string                 `json:"rosterSource,omitempty"`
 	Players          []AssistantSetupPlayer `json:"players"`
 	Hooks            []AssistantSetupHook   `json:"hooks,omitempty"`
+	AutoScore        bool                   `json:"autoScore,omitempty"` // finished games arrive as a total, nobody fills them in
 	Rev              uint64                 `json:"rev"`
 	SenderName       string                 `json:"senderName,omitempty"`
 	UpdatedAt        string                 `json:"updatedAt,omitempty"`
 	AssistantVersion string                 `json:"assistantVersion,omitempty"`
+}
+
+// NightBoardPerson is one person's total over the night. Points are in hundredths of a unit.
+type NightBoardPerson struct {
+	Name      string `json:"name"`
+	Games     int    `json:"games"`
+	Wins      int    `json:"wins"`
+	Lasts     int    `json:"lasts"`
+	Net       int    `json:"net"` // + receives, - gives
+	AvgDamage int    `json:"avgDamage,omitempty"`
+	MaxDamage int    `json:"maxDamage,omitempty"`
+}
+
+// NightBoardTransfer is one step of the end-of-night clearance.
+type NightBoardTransfer struct {
+	From   string `json:"from"`
+	To     string `json:"to"`
+	Amount int    `json:"amount"`
+}
+
+// NightBoardHook is the head-to-head score of one 把挂 pair over the night.
+type NightBoardHook struct {
+	A     string `json:"a"`
+	B     string `json:"b"`
+	WinsA int    `json:"winsA"`
+	WinsB int    `json:"winsB"`
+	Draws int    `json:"draws,omitempty"`
+	Ratio string `json:"ratio,omitempty"`
+}
+
+// NightBoardGamePlayer is one counted player of one game. Strangers are never listed.
+type NightBoardGamePlayer struct {
+	Name     string `json:"name"`
+	Champion string `json:"champion,omitempty"`
+	Group    string `json:"group,omitempty"` // A / B / C / OUT / BLUE / RED ("" in 各自为战)
+	Damage   int    `json:"damage"`
+	Score    int64  `json:"score,omitempty"` // damage after factor and doubled seat, when it differs
+	Net      int    `json:"net"`
+	Hook     int    `json:"hook,omitempty"` // the part of Net that comes from 单挑 / 把挂
+	Win      bool   `json:"win,omitempty"`
+}
+
+// NightBoardGame is one game of the night.
+type NightBoardGame struct {
+	No          int                    `json:"no"`
+	GameID      string                 `json:"gameId,omitempty"`
+	Time        string                 `json:"time,omitempty"`
+	DurationSec int                    `json:"durationSec,omitempty"`
+	Mode        string                 `json:"mode"`
+	QueueName   string                 `json:"queueName,omitempty"`
+	Remake      bool                   `json:"remake,omitempty"`
+	Winners     []string               `json:"winners,omitempty"`
+	Note        string                 `json:"note,omitempty"` // e.g. why the main pot was voided
+	Players     []NightBoardGamePlayer `json:"players,omitempty"`
+}
+
+// NightBoardPayload is posted to POST /api/rooms/:code/night-board: tonight's result exactly as this
+// assistant settled it, so the web only has to show it.
+type NightBoardPayload struct {
+	Source           string               `json:"source"`             // random id of this installation: two PCs never overwrite each other
+	TakeOver         bool                 `json:"takeOver,omitempty"` // the user asked for this computer's result
+	Cleared          bool                 `json:"cleared,omitempty"`  // the last game was deleted: the page must not show it any more
+	Date             string               `json:"date"`
+	Unit             string               `json:"unit"`
+	Rounds           int                  `json:"rounds"`
+	Remakes          int                  `json:"remakes,omitempty"`
+	LastGameAtMs     int64                `json:"lastGameAtMs,omitempty"`
+	People           []NightBoardPerson   `json:"people"`
+	Transfers        []NightBoardTransfer `json:"transfers"`
+	Hooks            []NightBoardHook     `json:"hooks,omitempty"`
+	Games            []NightBoardGame     `json:"games"`
+	Text             string               `json:"text,omitempty"` // ready-to-paste report
+	SenderName       string               `json:"senderName,omitempty"`
+	AssistantVersion string               `json:"assistantVersion,omitempty"`
 }
 
 // LiveTelemetryPlayer mirrors /api/rooms/:code/live-telemetry player schema.
@@ -355,7 +430,7 @@ func (c *Client) VerifyRoom(ctx context.Context, serverURL, roomCode, pin string
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("房间校验失败 (HTTP %d): %s", resp.StatusCode, extractErrText(raw))
+		return nil, fmt.Errorf("房间校验失败: %w", &HTTPError{StatusCode: resp.StatusCode, Message: extractErrText(raw)})
 	}
 
 	var summary RoomSummary
@@ -440,6 +515,38 @@ func (c *Client) PushAssistantSetup(
 		return err
 	}
 	endpoint := fmt.Sprintf("%s/api/rooms/%s/assistant-setup", base, url.PathEscape(code))
+	resp, err := c.doRequest(ctx, base, http.MethodPost, endpoint, bodyBytes, pin)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return &HTTPError{StatusCode: resp.StatusCode, Message: extractErrText(raw)}
+	}
+	return nil
+}
+
+// PushNightBoard posts tonight's result to /api/rooms/:code/night-board. The server stores it with the
+// room, so friends still see it after this computer is switched off.
+func (c *Client) PushNightBoard(
+	ctx context.Context,
+	serverURL, roomCode, pin string,
+	payload NightBoardPayload,
+) error {
+	base := protocol.NormalizeServerURL(serverURL)
+	code := protocol.NormalizeRoomCode(roomCode)
+	if !protocol.IsValidRoomCode(code) {
+		return fmt.Errorf("无效房间码: %q", roomCode)
+	}
+	if c != nil && c.appVersion != "" && payload.AssistantVersion == "" {
+		payload.AssistantVersion = c.appVersion
+	}
+	bodyBytes, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	endpoint := fmt.Sprintf("%s/api/rooms/%s/night-board", base, url.PathEscape(code))
 	resp, err := c.doRequest(ctx, base, http.MethodPost, endpoint, bodyBytes, pin)
 	if err != nil {
 		return err

@@ -141,7 +141,7 @@ export function generateWeChatReport(
   return lines.join('\n');
 }
 
-function drawRoundedRect(
+export function drawRoundedRect(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
@@ -162,7 +162,7 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
-function fitText(
+export function fitText(
   ctx: CanvasRenderingContext2D,
   text: string,
   maxWidth: number

@@ -806,6 +806,7 @@ func TestV250_OfflineCheckoutReadOnlyGuardsAllMutatingEndpoints(t *testing.T) {
 		{"/api/demo", `{}`},
 		{"/api/import-table", `{"gameIds":["123"]}`},
 		{"/api/pull-latest", `{"gameId":"123"}`},
+		{"/api/repush-last", `{}`},
 		{"/api/crew/confirm", `{"gameId":"123","action":"accept"}`},
 	}
 	for _, tc := range blockedEndpoints {

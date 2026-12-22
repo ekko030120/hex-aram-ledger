@@ -1497,9 +1497,12 @@ func buildHandlerWithOptions(
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
 			return
 		}
-		rCtx, rCancel := context.WithTimeout(ctx, 10*time.Second)
+		if rejectIfOfflineReadOnly(w) {
+			return
+		}
+		rCtx, rCancel := context.WithTimeout(ctx, 14*time.Second)
 		defer rCancel()
-		if err := eng.RepushLastIngest(rCtx); err != nil {
+		if err := eng.SyncRoomNow(rCtx); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 			return
 		}

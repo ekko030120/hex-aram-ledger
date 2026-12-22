@@ -648,6 +648,11 @@ export interface Room {
   defaultVariantTags?: string[];
   /** Squad custom special penalty/bounty 1-click presets available during round entry */
   customPenaltyPresets?: SpecialPenaltyPreset[];
+  /**
+   * 这桌以谁的分数为准，同桌所有人一致。'desktop' = 桌面助手（助手开的房自带这个标记）；
+   * 'web' = 房主选了网页手记（比如要用网页独有的玩法）；不填 = 有助手的结果就用助手的。
+   */
+  scoreSource?: 'desktop' | 'web';
 }
 
 export interface AppStateV1 {

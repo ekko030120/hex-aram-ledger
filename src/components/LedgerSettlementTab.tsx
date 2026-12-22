@@ -1,19 +1,16 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   Check,
-  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Copy,
   Download,
   Image as ImageIcon,
-  Lock,
   LogOut,
   RotateCcw,
   Share2,
   ShieldCheck,
-  Unlock,
   Upload,
   X,
 } from 'lucide-react';
@@ -45,6 +42,8 @@ import {
 import { TableStatus } from '../sync/types';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { AmountBadge } from './AmountBadge';
+import { ShareCardModal } from './ShareCardModal';
+import { TableSealStrip } from './TableSealStrip';
 
 interface LedgerSettlementTabProps {
   state: AppStateV1;
@@ -52,6 +51,10 @@ interface LedgerSettlementTabProps {
   displayMode: DisplayCurrencyMode;
   isReadOnlyView?: boolean;
   needsPinUnlock?: boolean;
+  /** 桌面助手自动算分，这里只是第一局打完之前的空页面 */
+  autoScored?: boolean;
+  /** 用看分链接进来的朋友：清分和导入他点不了，不摆出来 */
+  watchOnly?: boolean;
   liveRoomCode?: string;
   tableStatus?: TableStatus;
   canToggleTableSettled?: boolean;
@@ -70,6 +73,8 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
   displayMode,
   isReadOnlyView = false,
   needsPinUnlock = false,
+  autoScored = false,
+  watchOnly = false,
   liveRoomCode,
   tableStatus,
   canToggleTableSettled = false,
@@ -128,7 +133,6 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
   const [copyFallbackHint, setCopyFallbackHint] = useState(false);
   const [showReportPreview, setShowReportPreview] = useState(false);
   const [showCardModal, setShowCardModal] = useState(false);
-  const [cardImageUrl, setCardImageUrl] = useState<string>('');
   const [importFeedback, setImportFeedback] = useState<{
     ok: boolean;
     msg: string;
@@ -140,31 +144,20 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
     [room, displayMode]
   );
 
-  useEffect(() => {
-    if (!showCardModal || typeof document === 'undefined') return;
-    const canvas = document.createElement('canvas');
-    renderSettlementCardToCanvas(canvas, room, displayMode);
-    const timer = setTimeout(() => {
-      try {
-        setCardImageUrl(canvas.toDataURL('image/png'));
-      } catch {
-        setCardImageUrl('');
-      }
-    }, 0);
-    return () => clearTimeout(timer);
-  }, [showCardModal, room, displayMode]);
+  const drawCard = useCallback(
+    (canvas: HTMLCanvasElement) => renderSettlementCardToCanvas(canvas, room, displayMode),
+    [room, displayMode]
+  );
+  const closeCardModal = useCallback(() => setShowCardModal(false), []);
 
   useEffect(() => {
-    if (!checkoutTargetId && !showCardModal) return;
+    if (!checkoutTargetId) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setCheckoutTargetId(null);
-        setShowCardModal(false);
-      }
+      if (e.key === 'Escape') setCheckoutTargetId(null);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [checkoutTargetId, showCardModal]);
+  }, [checkoutTargetId]);
 
   const handleCopyReport = async () => {
     const ok = await copyTextToClipboard(reportText);
@@ -176,16 +169,6 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
       setShowReportPreview(true);
       setCopyFallbackHint(true);
     }
-  };
-
-  const handleDownloadCard = () => {
-    if (!cardImageUrl) return;
-    const link = document.createElement('a');
-    link.download = `${room.name}_结算战报_${new Date()
-      .toISOString()
-      .slice(0, 10)}.png`;
-    link.href = cardImageUrl;
-    link.click();
   };
 
   const handleExportJson = () => {
@@ -230,8 +213,6 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
     setCheckoutProxyId('');
   };
 
-  const [settledBusy, setSettledBusy] = useState(false);
-
   const readOnlyCheckoutTitle = isReadOnlyView
     ? needsPinUnlock
       ? '请先验证本桌编辑口令 PIN 后再操作'
@@ -240,66 +221,36 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
       : '只读观战模式已锁定清分操作'
     : undefined;
 
+  // 等第一局的时候，排行全是 0、也没有战报可发，只留一句话
+  if (
+    room.rounds.length === 0 &&
+    !hasMidGameCheckouts &&
+    (autoScored || (isReadOnlyView && !needsPinUnlock))
+  ) {
+    return (
+      <div className="space-y-4">
+        <TableSealStrip
+          liveRoomCode={liveRoomCode}
+          tableStatus={tableStatus}
+          canToggleTableSettled={canToggleTableSettled}
+          onToggleTableSettled={onToggleTableSettled}
+        />
+        <section className="rounded-2xl surface-hero px-4 py-8 text-center space-y-1.5">
+          <h2 className="text-base font-semibold text-[#f5efe0]">还没有对局</h2>
+          <p className="text-xs text-zinc-400">打完第一局，总分和清分方案会自动出现在这里。</p>
+        </section>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4">
-      {/* Cloud table seal / archive strip (shown when settled, or when user can seal the table) */}
-      {liveRoomCode && (tableStatus === 'settled' || canToggleTableSettled) && (
-        <div
-          className={`p-3.5 sm:p-4 rounded-2xl border flex flex-wrap items-center justify-between gap-3 text-xs ${
-            tableStatus === 'settled'
-              ? 'surface-hero text-[#f5efe0]'
-              : 'surface-card border-emerald-400/25 text-zinc-200'
-          }`}
-        >
-          <div className="flex flex-wrap items-center gap-2 font-medium">
-            {tableStatus === 'settled' ? (
-              <>
-                <CheckCircle2 className="w-4 h-4 text-[#e5c886]" aria-hidden="true" />
-                <span>云端桌 {liveRoomCode} 已完成清分归档（只读视图）</span>
-              </>
-            ) : (
-              <>
-                <ShieldCheck className="w-4 h-4 text-emerald-400" aria-hidden="true" />
-                <span>云端桌 {liveRoomCode} · 散场清分后可点右侧归档锁定</span>
-              </>
-            )}
-          </div>
-
-          {canToggleTableSettled && onToggleTableSettled && (
-            <button
-              type="button"
-              disabled={settledBusy}
-              onClick={async () => {
-                setSettledBusy(true);
-                try {
-                  await onToggleTableSettled(
-                    tableStatus === 'settled' ? 'open' : 'settled'
-                  );
-                } finally {
-                  setSettledBusy(false);
-                }
-              }}
-              className={`px-3.5 py-1.5 rounded-lg font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 ${
-                tableStatus === 'settled'
-                  ? 'btn-ghost border-[#d8b56c]/35 text-[#f2dfb0]'
-                  : 'btn-gold'
-              }`}
-            >
-              {tableStatus === 'settled' ? (
-                <>
-                  <Unlock className="w-3.5 h-3.5" aria-hidden="true" />
-                  {settledBusy ? '处理中…' : '重新开启算分'}
-                </>
-              ) : (
-                <>
-                  <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-                  {settledBusy ? '归档中…' : '清分归档'}
-                </>
-              )}
-            </button>
-          )}
-        </div>
-      )}
+      <TableSealStrip
+        liveRoomCode={liveRoomCode}
+        tableStatus={tableStatus}
+        canToggleTableSettled={canToggleTableSettled}
+        onToggleTableSettled={onToggleTableSettled}
+      />
 
       {/* 1. HERO: OPTIMAL MINIMAL TRANSFERS (Answer First!) */}
       <section className="rounded-2xl surface-hero p-4 sm:p-5 space-y-3.5">
@@ -352,7 +303,7 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
         ) : optimalPlan.transfers.length === 0 ? (
           <div className="p-5 rounded-xl surface-recessed text-center text-xs text-emerald-300 font-medium">
             {ledger.totalRounds === 0
-              ? '还没有记录对局，去「记一局」录完战绩后这里会自动算出最少步数清分方案。'
+              ? '还没有记录对局。电脑上开着桌面助手，打完会自动算好；没有助手就去「记一局」录一局。'
               : '全员待清积分均为 0，无需清分。'}
           </div>
         ) : (
@@ -485,7 +436,7 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
                     {p.roundsPlayed}局 · 第一{p.firstPlaceCount}次 · 垫底{p.lastPlaceCount}次
                     {p.avgDamage > 0 ? ` · 场均${p.avgDamage.toLocaleString()}` : ''}
                   </span>
-                  {p.unsettledCents !== 0 && (
+                  {p.unsettledCents !== 0 && !watchOnly && (
                     <button
                       type="button"
                       disabled={isReadOnlyView}
@@ -522,7 +473,9 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
                 )}
                 <th className="py-2 px-2 text-right font-medium">局数 / 第一 / 垫底</th>
                 <th className="py-2 px-2 text-right font-medium">场均伤害</th>
-                <th className="py-2 pl-2 text-right font-medium">中途下桌</th>
+                {!watchOnly && (
+                  <th className="py-2 pl-2 text-right font-medium">中途下桌</th>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.06]">
@@ -588,26 +541,28 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
                     <td className="py-2.5 px-2 text-right text-zinc-300 tabular-nums">
                       {p.avgDamage > 0 ? p.avgDamage.toLocaleString() : '-'}
                     </td>
-                    <td className="py-2.5 pl-2 text-right whitespace-nowrap">
-                      {p.unsettledCents !== 0 ? (
-                        <button
-                          type="button"
-                          disabled={isReadOnlyView}
-                          title={readOnlyCheckoutTitle}
-                          onClick={() => {
-                            setCheckoutTargetId(p.playerId);
-                            setCheckoutProxyId('');
-                            setCheckoutDeactivate(true);
-                          }}
-                          className="px-2.5 py-1 rounded-lg btn-ghost border-[#d8b56c]/30 text-[#f2dfb0] disabled:opacity-40 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <LogOut className="w-3 h-3" aria-hidden="true" />
-                          提前清分
-                        </button>
-                      ) : (
-                        <span className="text-[11px] text-zinc-600">-</span>
-                      )}
-                    </td>
+                    {!watchOnly && (
+                      <td className="py-2.5 pl-2 text-right whitespace-nowrap">
+                        {p.unsettledCents !== 0 ? (
+                          <button
+                            type="button"
+                            disabled={isReadOnlyView}
+                            title={readOnlyCheckoutTitle}
+                            onClick={() => {
+                              setCheckoutTargetId(p.playerId);
+                              setCheckoutProxyId('');
+                              setCheckoutDeactivate(true);
+                            }}
+                            className="px-2.5 py-1 rounded-lg btn-ghost border-[#d8b56c]/30 text-[#f2dfb0] disabled:opacity-40 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <LogOut className="w-3 h-3" aria-hidden="true" />
+                            提前清分
+                          </button>
+                        ) : (
+                          <span className="text-[11px] text-zinc-600">-</span>
+                        )}
+                      </td>
+                    )}
                   </tr>
                 );
               })}
@@ -736,7 +691,13 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
             className="font-medium text-zinc-300 hover:text-[#f5efe0] flex items-center gap-1.5 cursor-pointer"
           >
             <Share2 className="w-3.5 h-3.5 text-[#e5c886]" aria-hidden="true" />
-            <span>{showReportPreview ? '收起文字战报预览' : '战报文字预览 / 数据备份导入'}</span>
+            <span>
+              {showReportPreview
+                ? '收起文字战报预览'
+                : watchOnly
+                ? '战报文字预览'
+                : '战报文字预览 / 数据备份导入'}
+            </span>
             {showReportPreview ? (
               <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
             ) : (
@@ -744,39 +705,41 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
             )}
           </button>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={handleExportJson}
-              className="px-2.5 py-1 rounded-lg btn-ghost text-zinc-300 inline-flex items-center gap-1 cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5 text-[#e5c886]" aria-hidden="true" />
-              导出备份
-            </button>
-            <button
-              type="button"
-              disabled={isReadOnlyView}
-              onClick={() => fileInputRef.current?.click()}
-              title={
-                needsPinUnlock
-                  ? '请先验证编辑口令 PIN 后再导入'
-                  : isReadOnlyView
-                  ? '只读/归档模式不可导入覆盖'
-                  : undefined
-              }
-              className="px-2.5 py-1 rounded-lg btn-ghost disabled:opacity-40 text-[#f2dfb0] border-[#d8b56c]/30 inline-flex items-center gap-1 cursor-pointer"
-            >
-              <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-              导入恢复
-            </button>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".json,application/json"
-              onChange={handleImportFile}
-              className="hidden"
-            />
-          </div>
+          {!watchOnly && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={handleExportJson}
+                className="px-2.5 py-1 rounded-lg btn-ghost text-zinc-300 inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 text-[#e5c886]" aria-hidden="true" />
+                导出备份
+              </button>
+              <button
+                type="button"
+                disabled={isReadOnlyView}
+                onClick={() => fileInputRef.current?.click()}
+                title={
+                  needsPinUnlock
+                    ? '请先验证编辑口令 PIN 后再导入'
+                    : isReadOnlyView
+                    ? '只读/归档模式不可导入覆盖'
+                    : undefined
+                }
+                className="px-2.5 py-1 rounded-lg btn-ghost disabled:opacity-40 text-[#f2dfb0] border-[#d8b56c]/30 inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                导入恢复
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".json,application/json"
+                onChange={handleImportFile}
+                className="hidden"
+              />
+            </div>
+          )}
         </div>
 
         {copyFallbackHint && (
@@ -912,53 +875,12 @@ export const LedgerSettlementTab: React.FC<LedgerSettlementTabProps> = ({
         </div>
       )}
 
-      {/* CANVAS SETTLEMENT CARD IMAGE MODAL */}
       {showCardModal && (
-        <div
-          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overscroll-contain"
-          role="dialog"
-          aria-modal="true"
-          aria-label="高清结算卡片图预览"
-        >
-          <div className="w-full max-w-4xl max-h-[calc(100dvh-1.5rem)] sm:max-h-[90dvh] flex flex-col rounded-2xl surface-card border-[#d8b56c]/35 overflow-hidden">
-            <div className="shrink-0 flex items-center justify-between px-4 py-3 border-b border-white/[0.08] bg-[#12151d]">
-              <h3 className="text-sm font-semibold text-[#f5efe0]">结算战报图</h3>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleDownloadCard}
-                  className="px-3.5 py-1.5 rounded-lg btn-gold text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" aria-hidden="true" /> 保存图片
-                </button>
-                <button
-                  type="button"
-                  aria-label="关闭战报卡预览"
-                  onClick={() => setShowCardModal(false)}
-                  className="p-1.5 rounded-lg hover:bg-white/[0.08] text-zinc-400 hover:text-zinc-100 cursor-pointer"
-                >
-                  <X className="w-5 h-5" aria-hidden="true" />
-                </button>
-              </div>
-            </div>
-            <div className="flex-1 min-h-0 p-4 overflow-auto overscroll-contain flex flex-col items-center gap-2.5 bg-[#0a0c10]">
-              {cardImageUrl ? (
-                <>
-                  <img
-                    src={cardImageUrl}
-                    alt="结算战报卡片图"
-                    className="max-w-full h-auto rounded-xl border border-white/[0.08]"
-                  />
-                  <p className="text-[11px] text-zinc-400">
-                    手机端可直接长按图片保存或转发给好友
-                  </p>
-                </>
-              ) : (
-                <div className="py-12 text-xs text-zinc-400">正在渲染高清战报图…</div>
-              )}
-            </div>
-          </div>
-        </div>
+        <ShareCardModal
+          draw={drawCard}
+          fileName={`${room.name}_结算战报_${new Date().toISOString().slice(0, 10)}`}
+          onClose={closeCardModal}
+        />
       )}
     </div>
   );

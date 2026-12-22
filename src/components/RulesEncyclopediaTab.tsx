@@ -10,6 +10,8 @@ type RulePatch = NonNullable<RuleDocItem['quickApply']>['patch'];
 
 interface RulesEncyclopediaTabProps {
   isReadOnlyView?: boolean;
+  /** 只看说明：看分的朋友改不了规则；助手自动算分的桌，在网页改规则也不起作用 */
+  guideOnly?: boolean;
   onQuickApplyRule: (patch: RulePatch) => void;
 }
 
@@ -72,10 +74,11 @@ function findRulePatch(ruleId: string): RulePatch | undefined {
 
 export const RulesEncyclopediaTab: React.FC<RulesEncyclopediaTabProps> = ({
   isReadOnlyView = false,
+  guideOnly = false,
   onQuickApplyRule,
 }) => {
   const renderApplyButton = (ruleId: string, label: string) => {
-    const patch = findRulePatch(ruleId);
+    const patch = guideOnly ? undefined : findRulePatch(ruleId);
     if (!patch) return null;
     return (
       <button
@@ -100,7 +103,12 @@ export const RulesEncyclopediaTab: React.FC<RulesEncyclopediaTabProps> = ({
           玩法说明
         </h2>
         <p className="text-xs text-zinc-400 leading-relaxed">
-          最常用的几种玩法。点「套用」会把当前桌改成这个玩法，并跳到「记一局」。
+          最常用的几种玩法。
+          {!guideOnly
+            ? '点「套用」会把当前桌改成这个玩法，并跳到「记一局」。'
+            : isReadOnlyView
+            ? ''
+            : '换玩法、加把挂都在桌面助手里点，网页会自动跟着更新；凑十、末三位要改用网页手记才能算。'}
         </p>
       </section>
 
@@ -124,9 +132,11 @@ export const RulesEncyclopediaTab: React.FC<RulesEncyclopediaTabProps> = ({
                   例：{card.example}
                 </div>
               )}
-              {card.note && <p className="text-[11px] text-zinc-500">{card.note}</p>}
+              {card.note && !guideOnly && (
+                <p className="text-[11px] text-zinc-500">{card.note}</p>
+              )}
             </div>
-            {card.actions.length > 0 && (
+            {card.actions.length > 0 && !guideOnly && (
               <div className="flex flex-wrap gap-1.5 pt-2 border-t border-white/[0.08]">
                 {card.actions.map((a) => renderApplyButton(a.ruleId, a.label))}
               </div>
@@ -188,9 +198,11 @@ export const RulesEncyclopediaTab: React.FC<RulesEncyclopediaTabProps> = ({
               </div>
             ))}
           </div>
-          <p className="text-[11px] text-zinc-500">
-            在「设置 → 房间与玩家」里可以改换算，也能选只显示积分数字。
-          </p>
+          {!guideOnly && (
+            <p className="text-[11px] text-zinc-500">
+              在「设置 → 房间与玩家」里可以改换算，也能选只显示积分数字。
+            </p>
+          )}
         </section>
       </div>
     </div>

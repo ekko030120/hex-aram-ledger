@@ -473,6 +473,7 @@ func (e *Engine) addNightToArchiveLocked(af *archiveFile, night ArchivedNight) {
 // clearNightLocked empties tonight's games (roster, hooks, factors and remarks stay).
 func (e *Engine) clearNightLocked() {
 	e.history = nil
+	e.nightEmptied = false
 	e.activeRoundID = ""
 	e.sessionDate = ""
 	e.lastRoundAt = ""

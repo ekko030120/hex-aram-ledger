@@ -92,6 +92,8 @@ export interface AssistantSetupPayload {
   groupsLocked: boolean;
   floorOrdered?: boolean;
   rosterSource: string;
+  /** 这个版本的助手打完一局会自己把总分推过来，网页不用逐局填入 */
+  autoScore?: boolean;
   players: AssistantSetupPlayer[];
   hooks: AssistantSetupHook[];
   rev: number;
@@ -218,6 +220,75 @@ export interface MatchIngestPayload {
   consumed: boolean;
 }
 
+/**
+ * 桌面助手算好的「今晚结果」。分值都以百分之一为单位（100 = 1），网页只负责显示，不再重算。
+ */
+export interface NightBoardPerson {
+  name: string;
+  games: number;
+  wins: number;
+  lasts: number;
+  net: number;
+  avgDamage: number;
+  maxDamage: number;
+}
+
+export interface NightBoardTransfer {
+  from: string;
+  to: string;
+  amount: number;
+}
+
+export interface NightBoardHook {
+  a: string;
+  b: string;
+  winsA: number;
+  winsB: number;
+  draws: number;
+  ratio: string;
+}
+
+export interface NightBoardGamePlayer {
+  name: string;
+  champion: string;
+  group: AssistantGroupId | '';
+  damage: number;
+  /** 乘过系数 / 双倍之后的伤害，与原始伤害相同时省略 */
+  score?: number;
+  net: number;
+  /** net 里来自单挑 / 把挂的部分 */
+  hook?: number;
+  win: boolean;
+}
+
+export interface NightBoardGame {
+  no: number;
+  gameId: string;
+  time: string;
+  durationSec: number;
+  mode: AssistantMode;
+  queueName: string;
+  remake: boolean;
+  winners: string[];
+  note: string;
+  players: NightBoardGamePlayer[];
+}
+
+export interface NightBoard {
+  date: string;
+  unit: string;
+  rounds: number;
+  remakes: number;
+  lastGameAtMs: number;
+  people: NightBoardPerson[];
+  transfers: NightBoardTransfer[];
+  hooks: NightBoardHook[];
+  games: NightBoardGame[];
+  text: string;
+  senderName: string;
+  updatedAt: string;
+}
+
 export interface RemoteRoomSnapshot {
   roomCode: string;
   version: number;
@@ -233,6 +304,7 @@ export interface RemoteRoomSnapshot {
   room: Room;
   participants: SyncParticipant[];
   pendingIngests: MatchIngestPayload[];
+  nightBoard?: NightBoard | null;
   liveTelemetry?: LiveTelemetryPayload | null;
   assistantSetup?: AssistantSetupPayload | null;
   assistantClient?: AssistantClientInfo | null;

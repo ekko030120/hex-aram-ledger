@@ -216,39 +216,39 @@ type SettledGroup struct {
 
 // RoundResult stores a complete settled (or remake-voided) damage match round.
 type RoundResult struct {
-	ID              string                        `json:"id"`
-	RoundNumber     int                           `json:"roundNumber"`
-	GameID          string                        `json:"gameId,omitempty"`
-	QueueName       string                        `json:"queueName"`
-	Mode            Mode                          `json:"mode"`                 // style actually played (by head count)
-	PickedMode      Mode                          `json:"pickedMode,omitempty"` // style the host had picked
-	FormulaSummary  string                        `json:"formulaSummary,omitempty"`
-	DurationSec     int                           `json:"durationSec"`
-	CreatedAt       string                        `json:"createdAt"`
-	PlayedAtMs      int64                         `json:"playedAtMs,omitempty"`
-	SessionDate     string                        `json:"sessionDate,omitempty"`
-	IsRemake        bool                          `json:"isRemake"`
-	RemakeReason    string                        `json:"remakeReason,omitempty"`
-	ScaleMaxPct     float64                       `json:"scaleMaxPct"`
-	TotalRawDamage  int64                         `json:"totalRawDamage"`
-	TotalScored     int64                         `json:"totalScored"`
-	WinnerLabels    []string                      `json:"winnerLabels"`
-	Groups          []SettledGroup                `json:"groups"`
-	SoloRanking     []SettledSoloPlayer           `json:"soloRanking,omitempty"`
-	OutsidePlayers  []SettledPlayer               `json:"outsidePlayers,omitempty"`
-	HookResults     []SettledHook                 `json:"hookResults,omitempty"`
-	ExcludedNames   []string                      `json:"excludedNames,omitempty"`
-	ExcludedPlayers []SettledPlayer               `json:"excludedPlayers,omitempty"`
-	CrewSummary     string                        `json:"crewSummary,omitempty"`
-	CrewSource      string                        `json:"crewSource,omitempty"`
-	BannedAugments  []cloud.BannedAugmentHit      `json:"bannedAugments,omitempty"`
-	RawInputs       map[string]ManualSettlePlayer `json:"rawInputs,omitempty"`
-	ReportText      string                        `json:"reportText"`
-	Ledger          []LedgerLine                  `json:"ledger,omitempty"`     // who owes whom for this game (recorded, not transferred)
-	LedgerNote      string                        `json:"ledgerNote,omitempty"` // e.g. why the main pot was voided
-	LedgerUnit      string                        `json:"ledgerUnit,omitempty"`
-	FloorsKnown      bool                         `json:"floorsKnown,omitempty"`      // true when all counted players had captured ChampSelect 1F-5F floors
-	GroupsCustomized bool                         `json:"groupsCustomized,omitempty"` // true when host manually picked/adjusted this round's teams
+	ID               string                        `json:"id"`
+	RoundNumber      int                           `json:"roundNumber"`
+	GameID           string                        `json:"gameId,omitempty"`
+	QueueName        string                        `json:"queueName"`
+	Mode             Mode                          `json:"mode"`                 // style actually played (by head count)
+	PickedMode       Mode                          `json:"pickedMode,omitempty"` // style the host had picked
+	FormulaSummary   string                        `json:"formulaSummary,omitempty"`
+	DurationSec      int                           `json:"durationSec"`
+	CreatedAt        string                        `json:"createdAt"`
+	PlayedAtMs       int64                         `json:"playedAtMs,omitempty"`
+	SessionDate      string                        `json:"sessionDate,omitempty"`
+	IsRemake         bool                          `json:"isRemake"`
+	RemakeReason     string                        `json:"remakeReason,omitempty"`
+	ScaleMaxPct      float64                       `json:"scaleMaxPct"`
+	TotalRawDamage   int64                         `json:"totalRawDamage"`
+	TotalScored      int64                         `json:"totalScored"`
+	WinnerLabels     []string                      `json:"winnerLabels"`
+	Groups           []SettledGroup                `json:"groups"`
+	SoloRanking      []SettledSoloPlayer           `json:"soloRanking,omitempty"`
+	OutsidePlayers   []SettledPlayer               `json:"outsidePlayers,omitempty"`
+	HookResults      []SettledHook                 `json:"hookResults,omitempty"`
+	ExcludedNames    []string                      `json:"excludedNames,omitempty"`
+	ExcludedPlayers  []SettledPlayer               `json:"excludedPlayers,omitempty"`
+	CrewSummary      string                        `json:"crewSummary,omitempty"`
+	CrewSource       string                        `json:"crewSource,omitempty"`
+	BannedAugments   []cloud.BannedAugmentHit      `json:"bannedAugments,omitempty"`
+	RawInputs        map[string]ManualSettlePlayer `json:"rawInputs,omitempty"`
+	ReportText       string                        `json:"reportText"`
+	Ledger           []LedgerLine                  `json:"ledger,omitempty"`     // who owes whom for this game (recorded, not transferred)
+	LedgerNote       string                        `json:"ledgerNote,omitempty"` // e.g. why the main pot was voided
+	LedgerUnit       string                        `json:"ledgerUnit,omitempty"`
+	FloorsKnown      bool                          `json:"floorsKnown,omitempty"`      // true when all counted players had captured ChampSelect 1F-5F floors
+	GroupsCustomized bool                          `json:"groupsCustomized,omitempty"` // true when host manually picked/adjusted this round's teams
 	// LayoutsBeforeExclude keeps, per excluded player, the groups the game had before that player was
 	// excluded, so restoring them brings back the exact layout (e.g. a hand-swapped 212).
 	LayoutsBeforeExclude map[string][]Group `json:"layoutsBeforeExclude,omitempty"`
@@ -418,6 +418,7 @@ type Engine struct {
 	hooks                   []SideHook
 	activeVote              *FactorVote
 	history                 []RoundResult
+	nightEmptied            bool // tonight's last game was deleted by hand (a night that was archived does not count)
 	activeRoundID           string
 	factorMemory            map[string]Factor         // keyed by normalized identity (puuid / sid / gameName / name)
 	aliasMemory             map[string]string         // preserves streamer custom nicknames across LCU syncs
@@ -592,6 +593,7 @@ func (e *Engine) SwitchAccountStorage(accountID, storagePath, remarksPath string
 	e.groups = nil
 	e.hooks = nil
 	e.history = nil
+	e.nightEmptied = false
 	e.activeRoundID = ""
 	e.factorMemory = make(map[string]Factor)
 	e.aliasMemory = make(map[string]string)

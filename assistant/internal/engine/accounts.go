@@ -458,7 +458,16 @@ func (e *Engine) switchToManualWorkspaceLocked() {
 }
 
 func (e *Engine) verifyBoundRoomForAccount(expectedAccountID, srv, code, pin string) {
+	e.verifyBoundRoom(expectedAccountID, srv, code, pin, false)
+}
+
+// verifyBoundRoom checks the bound room and starts mirroring to it. A retry stays silent while the
+// server still cannot be reached.
+func (e *Engine) verifyBoundRoom(expectedAccountID, srv, code, pin string, retry bool) {
 	if !protocol.IsValidRoomCode(code) {
+		return
+	}
+	if retry && e.isNightShuttingDown() {
 		return
 	}
 	vCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -467,21 +476,26 @@ func (e *Engine) verifyBoundRoomForAccount(expectedAccountID, srv, code, pin str
 	summary, err := e.cloudClient.VerifyRoom(vCtx, srv, code, pin)
 
 	e.mu.Lock()
-	if e.activeAccountID != expectedAccountID || e.cfg.RoomCode != code {
+	if e.activeAccountID != expectedAccountID || e.cfg.RoomCode != code || (retry && e.cloudStatus != "error") {
 		e.mu.Unlock()
 		return
 	}
 	if err != nil {
-		e.cloudStatus = "error"
-		e.cloudError = err.Error()
-		e.telemetryPausedReason = err.Error()
+		e.setRoomErrorLocked(err)
+		again := e.cloudProblem == roomUnreachable
 		e.mu.Unlock()
-		e.addLog("error", fmt.Sprintf("绑定房间 %s 失败: %v", code, err))
+		switch {
+		case !again:
+			e.addLog("error", fmt.Sprintf("绑定房间 %s 失败: %v", code, err))
+		case !retry:
+			e.addLog("warn", fmt.Sprintf("暂时连不上房间 %s，网络恢复后会自动重连: %v", code, err))
+		}
 		e.syncHUD()
 		return
 	}
 	e.cloudStatus = "connected"
 	e.cloudError = ""
+	e.cloudProblem = ""
 	e.telemetryPausedReason = ""
 	e.roomName = summary.Room.Name
 	e.hasPin = summary.HasPin
@@ -502,8 +516,7 @@ func (e *Engine) verifyBoundRoomForAccount(expectedAccountID, srv, code, pin str
 	}
 	e.addLog("ok", fmt.Sprintf("已恢复当前账号绑定的云端房间 %s「%s」", code, summary.Room.Name))
 	e.syncHUD()
-	e.resetSetupSyncForRebind()
-	e.scheduleSetupPush(0)
+	e.startRoomSync(curSrv, code, summary.Status)
 }
 
 // applyCurrentSummoner atomically applies the logged-in LCU summoner identity, performing full

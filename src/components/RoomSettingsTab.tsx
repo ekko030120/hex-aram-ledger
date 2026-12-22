@@ -51,6 +51,8 @@ interface RoomSettingsTabProps {
   /** 牧场 / 积分 / 双显 switch (moved here from the header). */
   onDisplayModeChange?: (mode: DisplayCurrencyMode) => void;
   isReadOnlyView?: boolean;
+  /** 桌面助手自动算分：网页这里的名单、换算、把挂和家规都不起作用，收起来 */
+  autoScored?: boolean;
   onRenameRoom: (name: string) => void;
   onDeleteRoom: (id: string) => void;
   onLoadDemoRoom: () => void;
@@ -80,6 +82,7 @@ export const RoomSettingsTab: React.FC<RoomSettingsTabProps> = ({
   displayMode,
   onDisplayModeChange,
   isReadOnlyView = false,
+  autoScored = false,
   onRenameRoom,
   onDeleteRoom,
   onLoadDemoRoom,
@@ -457,7 +460,15 @@ export const RoomSettingsTab: React.FC<RoomSettingsTabProps> = ({
 
   return (
     <div className="space-y-4">
+      {autoScored && (
+        <section className="rounded-2xl surface-card p-4 text-xs text-zinc-300 leading-relaxed">
+          <strong className="text-emerald-200">这桌由桌面助手自动算分。</strong>
+          名单、分队、系数、把挂和每局记多少分，都在电脑上的助手里改，网页会自动跟着更新。
+          {!isReadOnlyView && '想用网页独有的玩法（凑十、末三位）另算，到「本局」点「改用网页手记」。'}
+        </section>
+      )}
       <fieldset
+        hidden={autoScored}
         disabled={isReadOnlyView}
         className="space-y-4 border-0 p-0 m-0 min-w-0 disabled:opacity-75"
       >
@@ -1326,7 +1337,8 @@ export const RoomSettingsTab: React.FC<RoomSettingsTabProps> = ({
       </section>
 
       {/* 5. SQUAD HOUSE-RULE DEFAULT PROFILES (Collapsible card outside read-only fieldset) */}
-      {houseRuleProfiles &&
+      {!autoScored &&
+        houseRuleProfiles &&
         onUpsertHouseRuleProfile &&
         onDeleteHouseRuleProfile &&
         onSetDefaultHouseRuleProfile &&

@@ -19,6 +19,10 @@ import { LiveSyncModal } from '../components/LiveSyncModal';
 import { AutoEntryModal } from '../components/AutoEntryModal';
 import { HouseRulesSection } from '../components/HouseRulesSection';
 import { DisclaimerModal } from '../components/DisclaimerModal';
+import { AutoScoreNotice, NightBoardGames, NightBoardSummary } from '../components/NightBoardView';
+import { TableSealStrip } from '../components/TableSealStrip';
+import { ShareCardModal } from '../components/ShareCardModal';
+import type { NightBoard } from '../sync/types';
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 
@@ -95,6 +99,51 @@ describe('Zero-sensitive-word compliance gate (Web, Server & Release)', () => {
       activeRoomId: room.id,
     };
     const profiles = createDefaultHouseRuleProfiles();
+    const sampleNightBoard: NightBoard = {
+      date: '2026-12-22',
+      unit: '鸡',
+      rounds: 1,
+      remakes: 1,
+      lastGameAtMs: 0,
+      people: [
+        { name: '阿乐', games: 1, wins: 1, lasts: 0, net: 150, avgDamage: 41234, maxDamage: 41234 },
+        { name: '老陈', games: 1, wins: 0, lasts: 1, net: -150, avgDamage: 12000, maxDamage: 12000 },
+      ],
+      transfers: [{ from: '老陈', to: '阿乐', amount: 150 }],
+      hooks: [{ a: '阿乐', b: '老陈', winsA: 1, winsB: 0, draws: 0, ratio: '' }],
+      games: [
+        {
+          no: 1,
+          gameId: 'G1',
+          time: '21:10',
+          durationSec: 900,
+          mode: '2+2+1',
+          queueName: '海克斯大乱斗',
+          remake: false,
+          winners: ['A 组'],
+          note: '',
+          players: [
+            { name: '阿乐', champion: '杰斯', group: 'A', damage: 41234, net: 150, hook: 50, win: true },
+            { name: '老陈', champion: '泽丽', group: 'B', damage: 12000, score: 24000, net: -150, win: false },
+          ],
+        },
+        {
+          no: 2,
+          gameId: 'G2',
+          time: '21:30',
+          durationSec: 120,
+          mode: 'solo',
+          queueName: '海克斯大乱斗',
+          remake: true,
+          winners: [],
+          note: '',
+          players: [],
+        },
+      ],
+      text: '今晚战报',
+      senderName: '阿乐',
+      updatedAt: '2026-12-22T13:35:00.000Z',
+    };
 
     const payloads: Array<{ name: string; content: string }> = [
       { name: 'export report (both)', content: generateWeChatReport(room, 'both') },
@@ -108,6 +157,15 @@ describe('Zero-sensitive-word compliance gate (Web, Server & Release)', () => {
           shareUrl: 'https://hd.thewzy.com/?join=AB12CD',
           hasPin: true,
           unitLabel: '1鸡=100',
+        }),
+      },
+      {
+        name: 'invite message (view only)',
+        content: buildInviteMessage({
+          roomName: room.name,
+          roomCode: 'AB12CD',
+          shareUrl: 'https://hd.thewzy.com/?join=AB12CD&mode=view',
+          viewOnly: true,
         }),
       },
       { name: 'builtin house rule profiles', content: JSON.stringify(profiles) },
@@ -290,6 +348,77 @@ describe('Zero-sensitive-word compliance gate (Web, Server & Release)', () => {
         name: 'DisclaimerModal',
         content: renderToStaticMarkup(
           <DisclaimerModal open canDismiss={false} onAccept={() => {}} />
+        ),
+      },
+      {
+        name: 'NightBoardSummary',
+        content: renderToStaticMarkup(
+          <NightBoardSummary board={sampleNightBoard} canEdit />
+        ),
+      },
+      {
+        name: 'NightBoardGames',
+        content: renderToStaticMarkup(<NightBoardGames board={sampleNightBoard} />),
+      },
+      {
+        name: 'AutoScoreNotice (auto)',
+        content: renderToStaticMarkup(
+          <AutoScoreNotice
+            rounds={sampleNightBoard.rounds}
+            autoScored
+            canEdit
+            onOpenLedger={() => {}}
+            onChangeSource={() => {}}
+          />
+        ),
+      },
+      {
+        name: 'AutoScoreNotice (pending + manual)',
+        content:
+          renderToStaticMarkup(
+            <AutoScoreNotice
+              rounds={sampleNightBoard.rounds}
+              autoScored
+              canEdit
+              pendingCount={1}
+              onOpenLedger={() => {}}
+              onChangeSource={() => {}}
+            />
+          ) +
+          renderToStaticMarkup(
+            <AutoScoreNotice
+              rounds={sampleNightBoard.rounds}
+              autoScored={false}
+              canEdit
+              onOpenLedger={() => {}}
+              onChangeSource={() => {}}
+            />
+          ),
+      },
+      {
+        name: 'TableSealStrip',
+        content:
+          renderToStaticMarkup(
+            <TableSealStrip
+              liveRoomCode="AB12CD"
+              tableStatus="open"
+              canToggleTableSettled
+              onToggleTableSettled={async () => {}}
+            />
+          ) +
+          renderToStaticMarkup(
+            <TableSealStrip
+              liveRoomCode="AB12CD"
+              tableStatus="settled"
+              canToggleTableSettled
+              onToggleTableSettled={async () => {}}
+            />
+          ),
+      },
+      {
+        name: 'ShareCardModal',
+        content: renderToStaticMarkup(
+          <ShareCardModal draw={() => {}} fileName="大乱斗今晚总分" onClose={() => {}} />
         ),
       },
     ];

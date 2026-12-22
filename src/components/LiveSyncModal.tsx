@@ -90,6 +90,10 @@ interface LiveSyncModalProps {
   assistantClient?: AssistantClientInfo | null;
   /** Whether a desktop assistant (or live setup/telemetry) is active on this cloud room. */
   assistantConnected?: boolean;
+  /** 桌面助手在给这桌自动算分：每晚自己换新，不需要手动归档 */
+  autoScored?: boolean;
+  /** 朋友只要看分：主按钮复制只读链接 */
+  inviteViewOnly?: boolean;
   /** Joining a friend's table lives in the lobby; this dialog only shares the current table. */
   onGoToLobby?: () => void;
 }
@@ -131,6 +135,8 @@ export const LiveSyncModal: React.FC<LiveSyncModalProps> = ({
   onSwitchToSyncedRoom,
   assistantClient = null,
   assistantConnected,
+  autoScored = false,
+  inviteViewOnly = false,
   onGoToLobby,
 }) => {
   const [confirmDeleteArm, setConfirmDeleteArm] = useState(false);
@@ -543,8 +549,9 @@ export const LiveSyncModal: React.FC<LiveSyncModalProps> = ({
                         buildInviteMessage({
                           roomName: activeRoomName,
                           roomCode: session.roomCode,
-                          shareUrl: editShareUrl,
+                          shareUrl: inviteViewOnly ? viewShareUrl : editShareUrl,
                           hasPin: session.hasPin,
+                          viewOnly: inviteViewOnly,
                         })
                       )
                     }
@@ -555,7 +562,11 @@ export const LiveSyncModal: React.FC<LiveSyncModalProps> = ({
                     ) : (
                       <Copy className="w-3.5 h-3.5" aria-hidden="true" />
                     )}
-                    {copiedKey === 'invite_msg' ? '已复制邀请文案' : '复制开黑群邀请文案'}
+                    {copiedKey === 'invite_msg'
+                      ? '已复制邀请文案'
+                      : inviteViewOnly
+                      ? '复制看分邀请'
+                      : '复制开黑群邀请文案'}
                   </button>
                 </div>
 
@@ -765,7 +776,9 @@ export const LiveSyncModal: React.FC<LiveSyncModalProps> = ({
                     </button>
                   </div>
 
-                  {onUpdateTableMeta && session.role === 'editor' && (
+                  {onUpdateTableMeta &&
+                    session.role === 'editor' &&
+                    (!autoScored || session.status === 'settled') && (
                     <button
                       type="button"
                       disabled={metaBusy || needsPinForMeta}

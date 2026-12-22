@@ -533,11 +533,129 @@ export function validateAssistantSetupPayload(raw) {
       groupsLocked: raw.groupsLocked === true,
       floorOrdered: raw.floorOrdered === true,
       rosterSource: clampText(raw.rosterSource, 16),
+      // 新版桌面助手会把每局算好的总分推过来，网页从第一局开始就不用摆录入表
+      autoScore: raw.autoScore === true,
       players: active ? players : [],
       hooks: active ? hooks : [],
       rev: safeNonNegInt(raw.rev),
       senderName: clampText(raw.senderName, 40),
       updatedAt: new Date().toISOString(),
+    },
+  };
+}
+
+const NIGHT_POINTS_LIMIT = 1_000_000_000;
+
+/**
+ * 桌面助手推来的「今晚结果」：每人总分、清分步骤和逐局明细，全部由桌面端算好，这里只做清洗。
+ * 坏数据按条丢弃或收进合理范围，不整包拒收，避免一局异常让朋友整晚看不到总分。
+ */
+export function validateNightBoardPayload(raw, nowMs = Date.now()) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, error: '今晚结果必须为 JSON 对象。' };
+  }
+  const source = clampText(raw.source, 64).replace(/[^A-Za-z0-9_-]/g, '');
+  if (!source) {
+    return { ok: false, error: '今晚结果缺少来源标识 source。' };
+  }
+  const list = (val, max) =>
+    (Array.isArray(val) ? val.slice(0, max) : []).filter((v) => v && typeof v === 'object');
+  const count = (val) => clampIntInRange(val, 0, 1000, 0);
+  const points = (val) => clampIntInRange(val, -NIGHT_POINTS_LIMIT, NIGHT_POINTS_LIMIT, 0);
+  const damage = (val) => clampIntInRange(val, 0, 100_000_000, 0);
+
+  const people = [];
+  for (const p of list(raw.people, 40)) {
+    const name = clampText(p.name, 40);
+    if (!name) continue;
+    people.push({
+      name,
+      games: count(p.games),
+      wins: count(p.wins),
+      lasts: count(p.lasts),
+      net: points(p.net),
+      avgDamage: damage(p.avgDamage),
+      maxDamage: damage(p.maxDamage),
+    });
+  }
+  const transfers = [];
+  for (const t of list(raw.transfers, 60)) {
+    const from = clampText(t.from, 40);
+    const to = clampText(t.to, 40);
+    const amount = points(t.amount);
+    if (from && to && amount > 0) transfers.push({ from, to, amount });
+  }
+  const hooks = [];
+  for (const h of list(raw.hooks, 60)) {
+    const a = clampText(h.a, 40);
+    const b = clampText(h.b, 40);
+    if (!a || !b) continue;
+    hooks.push({
+      a,
+      b,
+      winsA: count(h.winsA),
+      winsB: count(h.winsB),
+      draws: count(h.draws),
+      ratio: clampText(h.ratio, 24),
+    });
+  }
+  const games = [];
+  for (const g of list(raw.games, 100)) {
+    const mode = normalizeAssistantMode(g.mode) || 'solo';
+    const remake = g.remake === true;
+    const players = [];
+    for (const p of remake ? [] : list(g.players, 20)) {
+      const name = clampText(p.name, 40);
+      if (!name) continue;
+      players.push({
+        name,
+        champion: clampText(p.champion, 24),
+        group: mode === 'solo' ? '' : normalizeAssistantGroup(p.group),
+        damage: damage(p.damage),
+        score: damage(p.score) || undefined,
+        net: points(p.net),
+        hook: points(p.hook) || undefined,
+        win: p.win === true,
+      });
+    }
+    games.push({
+      no: clampIntInRange(g.no, 1, 1000, games.length + 1),
+      gameId: clampText(typeof g.gameId === 'number' ? String(g.gameId) : g.gameId, 40),
+      time: clampText(g.time, 8),
+      durationSec: clampIntInRange(g.durationSec, 0, 4 * 3600, 0),
+      mode,
+      queueName: clampText(g.queueName, 24),
+      remake,
+      winners: (Array.isArray(g.winners) ? g.winners.slice(0, 10) : [])
+        .map((w) => clampText(w, 40))
+        .filter(Boolean),
+      note: clampText(g.note, 160),
+      players,
+    });
+  }
+  const cleared = raw.cleared === true;
+  if (!cleared && games.length === 0) {
+    return { ok: false, error: '今晚结果缺少对局。' };
+  }
+  const date = clampText(raw.date, 10);
+  return {
+    ok: true,
+    source,
+    cleared,
+    takeOver: raw.takeOver === true,
+    board: {
+      date: /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : '',
+      unit: clampText(raw.unit, 12) || '分',
+      rounds: count(raw.rounds),
+      remakes: count(raw.remakes),
+      // 电脑时钟快了也不能一直占着「最新一局」
+      lastGameAtMs: clampIntInRange(raw.lastGameAtMs, 0, nowMs, 0),
+      people,
+      transfers,
+      hooks,
+      games,
+      text: clampText(raw.text, 6000),
+      senderName: clampText(raw.senderName, 40),
     },
   };
 }
@@ -967,6 +1085,8 @@ export function createSyncServer(options = {}) {
     2 * 60_000,
     50
   );
+  // 桌面助手每 5 分钟至少报到一次；超过两轮没来，才允许另一台电脑接着算分。
+  const nightBoardHoldMs = parsePositiveInt(options.nightBoardHoldMs, 12 * 60_000);
   const assistantClientKeepaliveMs = parsePositiveInt(
     options.assistantClientKeepaliveMs,
     10 * 60_000,
@@ -1490,12 +1610,34 @@ export function createSyncServer(options = {}) {
             pendingIngests: Array.isArray(parsed.pendingIngests)
               ? parsed.pendingIngests
               : [],
+            nightBoard: restoreNightBoard(parsed.nightBoard),
           });
         }
       } catch {
         // Ignore corrupted persisted room files safely
       }
     }
+  }
+
+  // { source, seenAt, updatedAt, board }：随房间落盘，主机电脑关机后朋友仍能看到今晚结果。
+  function restoreNightBoard(saved) {
+    if (!saved || typeof saved !== 'object') return null;
+    const validated = validateNightBoardPayload({ ...saved.board, source: saved.source });
+    if (!validated.ok) return null;
+    const updatedAt = Number.isFinite(Date.parse(saved.updatedAt))
+      ? saved.updatedAt
+      : new Date().toISOString();
+    return {
+      source: validated.source,
+      seenAt: Number.isFinite(Date.parse(saved.seenAt)) ? saved.seenAt : updatedAt,
+      updatedAt,
+      board: validated.board,
+    };
+  }
+
+  function buildPublicNightBoard(record) {
+    const held = record.nightBoard;
+    return held ? { ...held.board, updatedAt: held.updatedAt } : null;
   }
 
   function persistRoom(record) {
@@ -1698,10 +1840,19 @@ export function createSyncServer(options = {}) {
       room: record.room,
       participants: getParticipants(record.roomCode),
       pendingIngests: record.pendingIngests.filter((i) => !i.consumed),
+      nightBoard: buildPublicNightBoard(record),
       liveTelemetry: getFreshLiveTelemetry(record.roomCode),
       assistantSetup: getFreshAssistantSetup(record.roomCode),
       assistantClient: getFreshAssistantClient(record.roomCode),
     };
+  }
+
+  function isRoomScoredByDesktop(record) {
+    const src = record.room?.scoreSource;
+    if (src === 'desktop') return true;
+    if (src === 'web') return false;
+    const manualRounds = Array.isArray(record.room?.rounds) ? record.room.rounds.length : 0;
+    return manualRounds === 0;
   }
 
   function buildLobbyTableSummary(record) {
@@ -1711,6 +1862,18 @@ export function createSyncServer(options = {}) {
     );
     const rounds = Array.isArray(record.room?.rounds) ? record.room.rounds : [];
     const validRounds = rounds.filter((r) => r && r.voidScope !== 'all').length;
+    const nb =
+      record.nightBoard?.board && isRoomScoredByDesktop(record)
+        ? record.nightBoard.board
+        : null;
+    const nbPlayers = nb && Array.isArray(nb.people) ? nb.people.length : 0;
+    const nbRounds = nb && Number.isFinite(nb.rounds) ? nb.rounds : 0;
+    const nbRemakes = nb && Number.isFinite(nb.remakes) ? nb.remakes : 0;
+    const nbUpdatedAt = nb && record.nightBoard?.updatedAt ? record.nightBoard.updatedAt : null;
+    const effectiveUpdatedAt =
+      nbUpdatedAt && Date.parse(nbUpdatedAt) > Date.parse(record.updatedAt)
+        ? nbUpdatedAt
+        : record.updatedAt;
     return {
       roomCode: record.roomCode,
       name: String(record.room?.name || record.roomCode).slice(0, 80),
@@ -1719,16 +1882,16 @@ export function createSyncServer(options = {}) {
       settledAt: record.settledAt,
       visibility: record.visibility,
       hasPin: Boolean(record.pinHash),
-      playerCount: activePlayers.length,
-      totalPlayers: players.length,
+      playerCount: nb && nbPlayers > 0 ? nbPlayers : activePlayers.length,
+      totalPlayers: nb && nbPlayers > 0 ? nbPlayers : players.length,
       maxSeats: record.maxSeats,
-      roundCount: rounds.length,
-      validRounds,
+      roundCount: nb ? nbRounds + nbRemakes : rounds.length,
+      validRounds: nb ? nbRounds : validRounds,
       onlineCount: getParticipants(record.roomCode).length,
-      unitLabel: formatUnitSummary(record.room),
+      unitLabel: nb?.unit || formatUnitSummary(record.room),
       mainMode: record.room?.defaultRules?.main?.mode || 'grab_1',
       createdAt: record.createdAt,
-      updatedAt: record.updatedAt,
+      updatedAt: effectiveUpdatedAt,
     };
   }
 
@@ -2088,6 +2251,7 @@ export function createSyncServer(options = {}) {
             pinHash,
             room: body.room,
             pendingIngests: [],
+            nightBoard: null,
           };
           rooms.set(roomCode, record);
           try {
@@ -2896,6 +3060,122 @@ export function createSyncServer(options = {}) {
             const code = err?.statusCode || 500;
             sendJson(res, code, {
               error: code === 400 ? '无效的分组同步 JSON。' : '分组同步失败。',
+            });
+          }
+          return;
+        }
+
+        // POST /api/rooms/:roomCode/night-board
+        // The desktop assistant sends tonight's finished result (totals, clearance, every game), so
+        // friends see it without anyone filling in a game on the web.
+        if (method === 'POST' && subPath === 'night-board') {
+          if (!checkWriteRateLimit(req)) {
+            sendJson(res, 429, { error: 'rate_limited', message: '推送过于频繁，请稍后再试。' });
+            return;
+          }
+          try {
+            const body = await readJsonBody(req, maxBodyBytes);
+            if (rooms.get(roomCode) !== record) {
+              sendJson(res, 404, { error: '房间已被解散或不存在。' });
+              return;
+            }
+            const pin =
+              typeof req.headers['x-room-pin'] === 'string'
+                ? req.headers['x-room-pin']
+                : body.pin;
+            const check = checkPinWithRateLimit(req, pin, record);
+            if (!check.ok) {
+              sendJson(res, check.status, {
+                error: check.error,
+                message:
+                  check.status === 429 ? check.message : '推送口令错误或缺失。',
+              });
+              return;
+            }
+            if (record.status === 'settled') {
+              sendJson(res, 423, {
+                error: 'table_settled',
+                message: '本桌已清分归档，不再更新今晚结果。',
+              });
+              return;
+            }
+            const nowMs = Date.now();
+            const validated = validateNightBoardPayload(body, nowMs);
+            if (!validated.ok) {
+              sendJson(res, 400, { error: validated.error });
+              return;
+            }
+
+            const held = record.nightBoard || null;
+            if (held && held.source !== validated.source && !validated.takeOver) {
+              // 两台电脑连着同一个房间时只认一台，否则总分会在两份结果之间来回跳。
+              // 原来那台安静了一阵、这台又打了更新的一局，才自动换过来。
+              const silent = nowMs - Date.parse(held.seenAt) > nightBoardHoldMs;
+              const newer =
+                !validated.cleared && validated.board.lastGameAtMs > held.board.lastGameAtMs;
+              if (!silent || !newer) {
+                sendJson(res, 409, {
+                  error: 'another_computer',
+                  message: '这个房间正由另一台电脑算分。',
+                });
+                return;
+              }
+            }
+
+            recordAssistantClientActivity(roomCode, req, body, validated.board.senderName);
+            const nowIso = new Date(nowMs).toISOString();
+            const next = validated.cleared
+              ? null
+              : {
+                  source: validated.source,
+                  seenAt: nowIso,
+                  updatedAt: nowIso,
+                  board: validated.board,
+                };
+            const nightBoardContentSig = (b) =>
+              b ? JSON.stringify({ ...b, lastGameAtMs: 0 }) : 'null';
+            const changed =
+              nightBoardContentSig(held?.board || null) !==
+              nightBoardContentSig(next?.board || null);
+            if (!changed && held?.source === next?.source) {
+              if (held) held.seenAt = nowIso;
+              record.lastActiveAt = nowIso;
+              sendJson(res, 200, { ok: true, changed: false });
+              return;
+            }
+            // 桌面助手算过、后来又离开今晚结果的局（开了新的一晚，或房主在电脑上删掉了）已经处理完，
+            // 不能再回头变成「待填入」。选了网页手记、或已有网页手记对局的旧桌要逐局填，所以留着。
+            const scored = new Set((held?.board.games || []).map((g) => g.gameId).filter(Boolean));
+            for (const g of next?.board.games || []) scored.delete(g.gameId);
+            const finished = !isRoomScoredByDesktop(record)
+              ? []
+              : record.pendingIngests.filter((i) => !i.consumed && scored.has(i.gameId));
+            const prevLastActiveAt = record.lastActiveAt;
+            record.nightBoard = next;
+            record.lastActiveAt = nowIso;
+            for (const i of finished) i.consumed = true;
+            try {
+              persistRoom(record);
+            } catch (persistErr) {
+              record.nightBoard = held;
+              record.lastActiveAt = prevLastActiveAt;
+              for (const i of finished) i.consumed = false;
+              throw persistErr;
+            }
+            for (const i of finished) {
+              broadcast(roomCode, 'ingest_consumed', { roomCode, ingestId: i.id });
+            }
+            if (changed) {
+              broadcast(roomCode, 'night_board', {
+                roomCode,
+                nightBoard: buildPublicNightBoard(record),
+              });
+            }
+            sendJson(res, 200, { ok: true, changed });
+          } catch (err) {
+            const code = err?.statusCode || 500;
+            sendJson(res, code, {
+              error: code === 400 ? '无效的今晚结果 JSON。' : '今晚结果同步失败。',
             });
           }
           return;

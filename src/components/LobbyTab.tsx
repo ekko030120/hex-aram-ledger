@@ -68,6 +68,10 @@ interface LobbyTabProps {
   session: LiveSyncSessionInfo | null;
   activeRoom: Room;
   syncedRoom?: Room;
+  /** 这桌已经算了几局：桌面助手自动算分时是它的局数，否则是网页手记的局数 */
+  syncedRoundCount?: number;
+  /** 朋友只要看分（桌面助手在算，或自己就是来看的）：邀请发只读链接 */
+  inviteViewOnly?: boolean;
   participantsCount: number;
   recentTables: RecentCloudTable[];
   houseRuleProfiles: HouseRuleProfile[];
@@ -115,6 +119,8 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
   session,
   activeRoom,
   syncedRoom,
+  syncedRoundCount,
+  inviteViewOnly = false,
   participantsCount,
   recentTables,
   houseRuleProfiles,
@@ -198,10 +204,10 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
     return buildShareRoomUrl({
       origin: primaryShareOrigin,
       roomCode: session.roomCode,
-      role: 'editor',
+      role: inviteViewOnly ? 'viewer' : 'editor',
       syncServer: normalizeBaseUrl(session.serverBaseUrl) || undefined,
     });
-  }, [primaryShareOrigin, session]);
+  }, [inviteViewOnly, primaryShareOrigin, session]);
 
   const isAssistantOnline = assistantConnected ?? Boolean(assistantClient);
   const currentConnectUri = useMemo(() => {
@@ -406,7 +412,7 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
             <p className="text-zinc-400 leading-relaxed">
               在助手里点「手机同看 → 一键开云端房」，或在下面「开一桌」后点「连桌面助手」，再把
               <Share2 className="w-3 h-3 inline mx-0.5 -mt-0.5" aria-hidden="true" />
-              链接发到群里，每局战绩自动推过来。
+              链接发到群里，每局打完总分自动更新。
             </p>
           </div>
           <div className="text-[11px] text-zinc-500">
@@ -460,7 +466,7 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
                 {session.roomCode}
               </span>
               <span className="text-zinc-400 tabular-nums">
-                {participantsCount}台在线 · {bannerRoom.rounds.length}局
+                {participantsCount}台在线 · {syncedRoundCount ?? bannerRoom.rounds.length}局
                 {session.status === 'settled' ? ' · 已归档' : ''}
               </span>
               {isAssistantOnline && (
@@ -472,7 +478,7 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
               {serverOnline === false && statusPill}
             </div>
             <div className="text-[11px] text-zinc-400 truncate">
-              邀请链接：
+              {inviteViewOnly ? '看分链接：' : '邀请链接：'}
               <code translate="no" className="text-[#e8cb8a]">
                 {currentShareUrl}
               </code>
@@ -500,6 +506,7 @@ export const LobbyTab: React.FC<LobbyTabProps> = ({
                     roomCode: session.roomCode,
                     shareUrl: currentShareUrl,
                     hasPin: session.hasPin,
+                    viewOnly: inviteViewOnly,
                   })
                 )
               }

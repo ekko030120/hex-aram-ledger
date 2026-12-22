@@ -124,6 +124,10 @@ interface RecordRoundTabProps {
   liveTelemetry?: LiveTelemetryPayload | null;
   /** Mode / groups the host currently picked in the desktop assistant (EXE). */
   assistantSetup?: AssistantSetupPayload | null;
+  /** 桌面助手已经在给这桌自动算分：只显示当前分队和实时对局，不出录入表 */
+  autoScored?: boolean;
+  /** 用看分链接进来的朋友：同样不出录入表，他填不了 */
+  watchOnly?: boolean;
   /** Whether a desktop assistant client is currently linked to this cloud room. */
   assistantConnected?: boolean;
   downloadArtifacts?: DownloadArtifactInfo[];
@@ -328,6 +332,8 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
   pendingIngests = [],
   liveTelemetry = null,
   assistantSetup = null,
+  autoScored = false,
+  watchOnly = false,
   assistantConnected = false,
   downloadArtifacts = [],
   onDismissIngest,
@@ -1311,6 +1317,16 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
         ? `（助手判定胜出：${sourceIngest.winnerLabels.join(' / ')}）`
         : '';
     const renameNote = renamedCount > 0 ? `，已同步更新 ${renamedCount} 个座位昵称` : '';
+    // 截图没识别全时，漏掉的人会让垫底算错：把名字说出来，方便一眼发现
+    const leftOut = draft.playerStats
+      .filter((s) => !applied.playerStats.some((a) => a.playerId === s.playerId))
+      .map((s) => playersById.get(s.playerId)?.name ?? '')
+      .filter((name) => name && !isPlaceholderSeatName(name));
+    const leftOutNote =
+      leftOut.length > 0
+        ? `。注意：战绩里没有 ${leftOut.join('、')}，这局先不算；其实上场了，就在下面「点选本局上场」点名字补回来`
+        : '';
+    if (leftOut.length > 0) setShowRosterPicker(true);
     setImportFeedback(
       `${
         assistantMode
@@ -1320,7 +1336,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
         applied.suggestedFines.length > 0
           ? `，检出 ${applied.suggestedFines.length} 条禁炸扣分`
           : ''
-      } — 核对无误后点右侧或底部「保存第 ${effectiveDraft.roundNumber} 局」即可正式计入。`
+      }${leftOutNote} — 核对无误后点右侧或底部「保存第 ${effectiveDraft.roundNumber} 局」即可正式计入。`
     );
     setZeroSaveArmed(false);
   };
@@ -1462,6 +1478,136 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
     rules.damageGapCrit.enabled ||
     rules.metric.metricType === 'damage';
 
+  const liveStrips = (
+    <>
+      {/* Desktop assistant's current mode & groups (mirrored live from the EXE) */}
+      {assistantSetup && assistantSetup.active && !editingRound && (
+        <AssistantSetupStrip
+          setup={assistantSetup}
+          webMode={rules.main.mode}
+          canAlign={!isReadOnlyView && !autoScored}
+          alignNote={assistantAlignNote}
+          autoScored={autoScored || watchOnly}
+          onAlign={handleAlignWithAssistant}
+        />
+      )}
+
+      {/* Live In-Game Telemetry Strip (shown only when desktop assistant streams active match data) */}
+      {liveTelemetry && liveTelemetry.active && (
+        <section
+          aria-label="实时对局状态"
+          className="p-3.5 rounded-2xl surface-hero border-[#d8b56c]/35 space-y-2.5 text-xs"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/18 border border-emerald-400/40 text-emerald-200 font-semibold text-[11px]">
+                <Activity className="w-3 h-3 animate-pulse" aria-hidden="true" />
+                {liveTelemetry.isDemo ? '演示模拟 · ' : ''}
+                {liveTelemetry.phase === 'ChampSelect'
+                  ? '选人阶段 · 1F-5F 楼层已捕获'
+                  : `对局进行中 ${String(Math.floor(liveTelemetry.gameTimeSec / 60)).padStart(2, '0')}:${String(liveTelemetry.gameTimeSec % 60).padStart(2, '0')}`}
+              </span>
+              <span className="text-zinc-300 font-medium">
+                {liveTelemetry.mapName || '极地大乱斗'}
+              </span>
+              {liveTelemetry.recentEvents.length > 0 && (
+                <span className="px-2 py-0.5 rounded-md bg-[#d8b56c]/16 text-[#f2dfb0] text-[11px] font-medium">
+                  {liveTelemetry.recentEvents[liveTelemetry.recentEvents.length - 1].summary}
+                </span>
+              )}
+            </div>
+            <span className="text-[11px] text-zinc-400">
+              {liveTelemetry.damageAvailable
+                ? '本地只读接口实时同步'
+                : '本地只读实时 KDA/装备经济 · 局末自动读取精准伤害'}
+            </span>
+          </div>
+
+          {liveTelemetry.players.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-1.5">
+              {liveTelemetry.players.slice(0, 10).map((pl, idx) => (
+                <div
+                  key={`${pl.summonerName}_${idx}`}
+                  className="px-2.5 py-2 rounded-xl bg-[#0c0f16]/90 border border-white/[0.07] space-y-1"
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="font-semibold text-zinc-100 truncate">
+                      {pl.floor ? (
+                        <span className="text-[#e5c886] mr-1">{pl.floor}F</span>
+                      ) : null}
+                      {pl.summonerName.split('#')[0]}
+                    </span>
+                    {liveTelemetry.phase === 'ChampSelect' ? (
+                      <span className="text-[10px] text-[#e5c886] shrink-0">已锁楼层</span>
+                    ) : pl.pentakills > 0 ? (
+                      <span className="px-1.5 py-0.2 rounded bg-[#d8b56c]/22 text-[#f5e3b3] text-[10px] font-bold shrink-0">
+                        五杀×{pl.pentakills}
+                      </span>
+                    ) : pl.isDead ? (
+                      <span className="text-[10px] text-rose-300 tabular-nums shrink-0">
+                        复活 {Math.ceil(pl.respawnTimerSec)}s
+                      </span>
+                    ) : (
+                      <span className="text-[10px] text-emerald-300 shrink-0">存活</span>
+                    )}
+                  </div>
+                  {liveTelemetry.phase === 'ChampSelect' ? (
+                    <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                      <span className="truncate">{pl.championName || '选人中'}</span>
+                      <span className="text-[10px] text-zinc-500">等待进入游戏</span>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex items-center justify-between text-[11px] text-zinc-400 tabular-nums">
+                        <span className="truncate">{pl.championName || '-'}</span>
+                        <span className="text-zinc-200 font-medium">
+                          {pl.kills}/{pl.deaths}/{pl.assists}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-[10px] text-zinc-500 tabular-nums">
+                        <span>
+                          {liveTelemetry.damageAvailable &&
+                          typeof pl.damageDealtToChampions === 'number'
+                            ? '实时伤害'
+                            : '实时装备经济'}
+                        </span>
+                        <span className="text-[#e5c886] font-semibold">
+                          {liveTelemetry.damageAvailable &&
+                          typeof pl.damageDealtToChampions === 'number'
+                            ? pl.damageDealtToChampions.toLocaleString()
+                            : `${pl.itemGold.toLocaleString()}g`}
+                        </span>
+                      </div>
+                    </>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+    </>
+  );
+
+  // The desktop assistant scores this table by itself, or this friend only watches: show the live
+  // teams and game, no form.
+  if ((autoScored || watchOnly) && !editingRound) {
+    return (
+      <div className="space-y-4">
+        {liveStrips}
+        {(!autoScored || (!assistantSetup?.active && !liveTelemetry?.active)) && (
+          <p className="px-4 py-6 rounded-2xl surface-card text-center text-xs text-zinc-400">
+            {!autoScored
+              ? '分数由开桌的人来记。每记完一局，「结算」里的总分会自动更新。'
+              : assistantConnected
+              ? '还没认出一起打的人。电脑上进了组队房间，名单和分组会自动出现在这里。'
+              : '桌面助手现在没连着。开桌的人在电脑上打开它，就会接着自动算分。'}
+          </p>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4">
       {/* Read-only viewer notice (omit when inline PIN unlock banner is already shown above) */}
@@ -1573,111 +1719,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
         </section>
       )}
 
-      {/* Desktop assistant's current mode & groups (mirrored live from the EXE) */}
-      {assistantSetup && assistantSetup.active && !editingRound && (
-        <AssistantSetupStrip
-          setup={assistantSetup}
-          webMode={rules.main.mode}
-          canAlign={!isReadOnlyView}
-          alignNote={assistantAlignNote}
-          onAlign={handleAlignWithAssistant}
-        />
-      )}
-
-      {/* Live In-Game Telemetry Strip (shown only when desktop assistant streams active match data) */}
-      {liveTelemetry && liveTelemetry.active && (
-        <section
-          aria-label="实时对局状态"
-          className="p-3.5 rounded-2xl surface-hero border-[#d8b56c]/35 space-y-2.5 text-xs"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/18 border border-emerald-400/40 text-emerald-200 font-semibold text-[11px]">
-                <Activity className="w-3 h-3 animate-pulse" aria-hidden="true" />
-                {liveTelemetry.isDemo ? '演示模拟 · ' : ''}
-                {liveTelemetry.phase === 'ChampSelect'
-                  ? '选人阶段 · 1F-5F 楼层已捕获'
-                  : `对局进行中 ${String(Math.floor(liveTelemetry.gameTimeSec / 60)).padStart(2, '0')}:${String(liveTelemetry.gameTimeSec % 60).padStart(2, '0')}`}
-              </span>
-              <span className="text-zinc-300 font-medium">
-                {liveTelemetry.mapName || '极地大乱斗'}
-              </span>
-              {liveTelemetry.recentEvents.length > 0 && (
-                <span className="px-2 py-0.5 rounded-md bg-[#d8b56c]/16 text-[#f2dfb0] text-[11px] font-medium">
-                  {liveTelemetry.recentEvents[liveTelemetry.recentEvents.length - 1].summary}
-                </span>
-              )}
-            </div>
-            <span className="text-[11px] text-zinc-400">
-              {liveTelemetry.damageAvailable
-                ? '本地只读接口实时同步'
-                : '本地只读实时 KDA/装备经济 · 局末自动读取精准伤害'}
-            </span>
-          </div>
-
-          {liveTelemetry.players.length > 0 && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-1.5">
-              {liveTelemetry.players.slice(0, 10).map((pl, idx) => (
-                <div
-                  key={`${pl.summonerName}_${idx}`}
-                  className="px-2.5 py-2 rounded-xl bg-[#0c0f16]/90 border border-white/[0.07] space-y-1"
-                >
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="font-semibold text-zinc-100 truncate">
-                      {pl.floor ? (
-                        <span className="text-[#e5c886] mr-1">{pl.floor}F</span>
-                      ) : null}
-                      {pl.summonerName.split('#')[0]}
-                    </span>
-                    {liveTelemetry.phase === 'ChampSelect' ? (
-                      <span className="text-[10px] text-[#e5c886] shrink-0">已锁楼层</span>
-                    ) : pl.pentakills > 0 ? (
-                      <span className="px-1.5 py-0.2 rounded bg-[#d8b56c]/22 text-[#f5e3b3] text-[10px] font-bold shrink-0">
-                        五杀×{pl.pentakills}
-                      </span>
-                    ) : pl.isDead ? (
-                      <span className="text-[10px] text-rose-300 tabular-nums shrink-0">
-                        复活 {Math.ceil(pl.respawnTimerSec)}s
-                      </span>
-                    ) : (
-                      <span className="text-[10px] text-emerald-300 shrink-0">存活</span>
-                    )}
-                  </div>
-                  {liveTelemetry.phase === 'ChampSelect' ? (
-                    <div className="flex items-center justify-between text-[11px] text-zinc-400">
-                      <span className="truncate">{pl.championName || '选人中'}</span>
-                      <span className="text-[10px] text-zinc-500">等待进入游戏</span>
-                    </div>
-                  ) : (
-                    <>
-                      <div className="flex items-center justify-between text-[11px] text-zinc-400 tabular-nums">
-                        <span className="truncate">{pl.championName || '-'}</span>
-                        <span className="text-zinc-200 font-medium">
-                          {pl.kills}/{pl.deaths}/{pl.assists}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between text-[10px] text-zinc-500 tabular-nums">
-                        <span>
-                          {liveTelemetry.damageAvailable &&
-                          typeof pl.damageDealtToChampions === 'number'
-                            ? '实时伤害'
-                            : '实时装备经济'}
-                        </span>
-                        <span className="text-[#e5c886] font-semibold">
-                          {liveTelemetry.damageAvailable &&
-                          typeof pl.damageDealtToChampions === 'number'
-                            ? pl.damageDealtToChampions.toLocaleString()
-                            : `${pl.itemGold.toLocaleString()}g`}
-                        </span>
-                      </div>
-                    </>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-      )}
+      {liveStrips}
 
       {/* Incoming match pushed by the desktop assistant */}
       {pendingIngests.length > 0 && (

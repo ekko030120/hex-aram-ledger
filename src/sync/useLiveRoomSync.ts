@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Room, Team10pSide } from '../engine/types';
+import { findNewNightGame, isNightGame, isScoredByDesktop, readNightBoard } from './nightBoard';
 import {
   buildRoomEventsUrl,
   checkServerHealth,
@@ -10,6 +11,7 @@ import {
   fetchNetworkInfo,
   fetchReleaseManifest,
   fetchRemoteRoom,
+  isRoomGone,
   joinRemoteSeat,
   normalizeBaseUrl,
   parseJoinParamsFromSearch,
@@ -23,6 +25,7 @@ import {
   DownloadArtifactInfo,
   LiveTelemetryPayload,
   MatchIngestPayload,
+  NightBoard,
   RecentCloudTable,
   ReleaseManifest,
   RemoteRoomSnapshot,
@@ -193,7 +196,14 @@ export interface UseLiveRoomSyncOptions {
   activeRoom: Room;
   onApplyRemoteRoom: (room: Room, options?: { select?: boolean }) => void;
   onNotify?: (message: string) => void;
-  onAutoJoinSuccess?: (info: { roomCode: string; status: TableStatus; role: SyncRole }) => void;
+  onAutoJoinSuccess?: (info: {
+    roomCode: string;
+    status: TableStatus;
+    role: SyncRole;
+    autoScored: boolean;
+  }) => void;
+  /** 分享链接打不开，或正看着的房间没了：gone = 已过期或被解散，否则是暂时连不上 */
+  onRoomUnavailable?: (info: { roomCode: string; gone: boolean }) => void;
 }
 
 /**
@@ -248,6 +258,7 @@ export function useLiveRoomSync({
   onApplyRemoteRoom,
   onNotify,
   onAutoJoinSuccess,
+  onRoomUnavailable,
 }: UseLiveRoomSyncOptions) {
   const [clientId] = useState<string>(() => createSessionClientId());
   const [nickname, setNicknameState] = useState<string>(() => getDefaultNickname());
@@ -271,7 +282,28 @@ export function useLiveRoomSync({
   }, [pendingIngests]);
   const [liveTelemetry, setLiveTelemetry] = useState<LiveTelemetryPayload | null>(null);
   // Mode / groups the host currently picked in the desktop assistant (EXE), mirrored live.
-  const [assistantSetup, setAssistantSetup] = useState<AssistantSetupPayload | null>(null);
+  const [assistantSetup, setAssistantSetupState] = useState<AssistantSetupPayload | null>(null);
+  const assistantSetupRef = useRef<AssistantSetupPayload | null>(null);
+  const setAssistantSetup = useCallback(
+    (
+      next:
+        | AssistantSetupPayload
+        | null
+        | ((cur: AssistantSetupPayload | null) => AssistantSetupPayload | null)
+    ) => {
+      const resolved =
+        typeof next === 'function' ? next(assistantSetupRef.current) : next;
+      assistantSetupRef.current = resolved;
+      setAssistantSetupState(resolved);
+    },
+    []
+  );
+  const [nightBoard, setNightBoardState] = useState<NightBoard | null>(null);
+  const nightBoardRef = useRef<NightBoard | null>(null);
+  const setNightBoard = useCallback((raw: unknown) => {
+    nightBoardRef.current = readNightBoard(raw);
+    setNightBoardState(nightBoardRef.current);
+  }, []);
   const [assistantClient, setAssistantClient] = useState<AssistantClientInfo | null>(null);
   const [downloadArtifacts, setDownloadArtifacts] = useState<DownloadArtifactInfo[]>([]);
   const [releaseInfo, setReleaseInfo] = useState<ReleaseManifest | null>(null);
@@ -285,6 +317,7 @@ export function useLiveRoomSync({
   const sessionRef = useRef<LiveSyncSessionInfo | null>(null);
   const statusRef = useRef<SyncConnectionStatus>('offline');
   const activeRoomRef = useRef<Room>(activeRoom);
+  const syncedRoomRef = useRef<Room | null>(null);
   const hasReceivedInitialSnapshotRef = useRef<boolean>(false);
   const lastSyncedRoomJsonRef = useRef<string>('');
   const pushInFlightRef = useRef<boolean>(false);
@@ -298,6 +331,9 @@ export function useLiveRoomSync({
   const onApplyRemoteRoomRef = useRef(onApplyRemoteRoom);
   const onNotifyRef = useRef(onNotify);
   const onAutoJoinSuccessRef = useRef(onAutoJoinSuccess);
+  const onRoomUnavailableRef = useRef(onRoomUnavailable);
+  // The room this page is dissolving right now: the server tells everyone about it, including us
+  const dissolvingRef = useRef<string | null>(null);
 
   useEffect(() => {
     sessionRef.current = session;
@@ -309,6 +345,9 @@ export function useLiveRoomSync({
 
   useEffect(() => {
     activeRoomRef.current = activeRoom;
+    if (sessionRef.current && activeRoom.id === sessionRef.current.localRoomId) {
+      syncedRoomRef.current = activeRoom;
+    }
   }, [activeRoom]);
 
   useEffect(() => {
@@ -319,7 +358,8 @@ export function useLiveRoomSync({
     onApplyRemoteRoomRef.current = onApplyRemoteRoom;
     onNotifyRef.current = onNotify;
     onAutoJoinSuccessRef.current = onAutoJoinSuccess;
-  }, [onApplyRemoteRoom, onNotify, onAutoJoinSuccess]);
+    onRoomUnavailableRef.current = onRoomUnavailable;
+  }, [onApplyRemoteRoom, onNotify, onAutoJoinSuccess, onRoomUnavailable]);
 
   const setStatusSynced = useCallback((next: SyncConnectionStatus) => {
     statusRef.current = next;
@@ -445,6 +485,7 @@ export function useLiveRoomSync({
       eventSourceRef.current = null;
     }
     sessionRef.current = null;
+    syncedRoomRef.current = null;
     statusRef.current = 'offline';
     hasReceivedInitialSnapshotRef.current = false;
     pushInFlightRef.current = false;
@@ -455,10 +496,11 @@ export function useLiveRoomSync({
     setLiveTelemetry(null);
     setAssistantSetup(null);
     setAssistantClient(null);
+    setNightBoard(null);
     setConflict(null);
     setErrorMessage(null);
     syncBrowserUrlWithSession(null);
-  }, [clearPendingPushes]);
+  }, [clearPendingPushes, setAssistantSetup, setNightBoard]);
 
   const openSseStream = useCallback(
     (sess: LiveSyncSessionInfo, options?: { selectOnSnapshot?: boolean }) => {
@@ -512,6 +554,7 @@ export function useLiveRoomSync({
           setLiveTelemetry(snap.liveTelemetry ?? null);
           setAssistantSetup(snap.assistantSetup?.active ? snap.assistantSetup : null);
           setAssistantClient(snap.assistantClient ?? null);
+          setNightBoard(snap.nightBoard);
           setLastSyncedAt(snap.updatedAt);
 
           const isInitialSnapshot = !hasReceivedInitialSnapshotRef.current;
@@ -533,6 +576,7 @@ export function useLiveRoomSync({
           }
 
           lastSyncedRoomJsonRef.current = snapJson;
+          syncedRoomRef.current = snap.room;
           activeRoomRef.current = snap.room;
           updateSessionRefAndState((prev) =>
             prev && prev.roomCode === snap.roomCode
@@ -574,6 +618,7 @@ export function useLiveRoomSync({
           if (data.updatedByClientId === clientId) {
             const incomingJson = JSON.stringify(data.room);
             lastSyncedRoomJsonRef.current = incomingJson;
+            syncedRoomRef.current = data.room;
             updateSessionRefAndState((prev) =>
               prev && prev.roomCode === data.roomCode
                 ? { ...prev, version: Math.max(prev.version, data.version) }
@@ -602,6 +647,7 @@ export function useLiveRoomSync({
           }
 
           lastSyncedRoomJsonRef.current = incomingJson;
+          syncedRoomRef.current = data.room;
           activeRoomRef.current = data.room;
           updateSessionRefAndState((prev) =>
             prev && prev.roomCode === data.roomCode
@@ -656,7 +702,8 @@ export function useLiveRoomSync({
       });
 
       es.addEventListener('room_closed', () => {
-        onNotifyRef.current?.('房主已解散该云端房间，已自动切回本地离线模式。');
+        if (dissolvingRef.current === sess.roomCode) return; // deleteCurrentRoom finishes it
+        onRoomUnavailableRef.current?.({ roomCode: sess.roomCode, gone: true });
         disconnect();
       });
 
@@ -704,6 +751,24 @@ export function useLiveRoomSync({
         }
       });
 
+      es.addEventListener('night_board', (ev) => {
+        try {
+          const data = JSON.parse((ev as MessageEvent).data) as { nightBoard: unknown };
+          const prev = nightBoardRef.current;
+          setNightBoard(data.nightBoard);
+          const played = findNewNightGame(prev, nightBoardRef.current);
+          const synced = syncedRoomRef.current ?? activeRoomRef.current;
+          if (
+            played &&
+            isScoredByDesktop(synced, nightBoardRef.current, assistantSetupRef.current)
+          ) {
+            onNotifyRef.current?.(`第 ${played.no} 局已自动计入总分`);
+          }
+        } catch {
+          // ignore
+        }
+      });
+
       es.addEventListener('match_ingested', (ev) => {
         try {
           const data = JSON.parse((ev as MessageEvent).data) as {
@@ -726,9 +791,16 @@ export function useLiveRoomSync({
                     data.ingest,
                   ]
             );
-            onNotifyRef.current?.(
-              `收到桌面助手推来的战绩（${data.ingest.queueName} · ${data.ingest.players.length}人），可在「记一局」一键填入！`
-            );
+            // 桌面助手已经把这局算进总分，或自己只是来看分的，就不用请他填
+            const synced = syncedRoomRef.current ?? activeRoomRef.current;
+            const autoScored =
+              isScoredByDesktop(synced, nightBoardRef.current, assistantSetupRef.current) &&
+              isNightGame(nightBoardRef.current, data.ingest.gameId);
+            if (!autoScored && sessionRef.current?.role === 'editor') {
+              onNotifyRef.current?.(
+                `收到桌面助手推来的战绩（${data.ingest.queueName} · ${data.ingest.players.length}人），可在「记一局」一键填入！`
+              );
+            }
           }
         } catch {
           // ignore
@@ -750,7 +822,7 @@ export function useLiveRoomSync({
         }
       };
     },
-    [clientId, disconnect, setStatusSynced, updateSessionRefAndState]
+    [clientId, disconnect, setAssistantSetup, setNightBoard, setStatusSynced, updateSessionRefAndState]
   );
 
   const hostCurrentRoom = useCallback(
@@ -823,6 +895,7 @@ export function useLiveRoomSync({
         saveHostToken(res.snapshot.roomCode, res.snapshot.hostToken);
       }
       lastSyncedRoomJsonRef.current = JSON.stringify(res.snapshot.room);
+      syncedRoomRef.current = res.snapshot.room;
       activeRoomRef.current = res.snapshot.room;
       const nextSess: LiveSyncSessionInfo = {
         roomCode: res.snapshot.roomCode,
@@ -846,6 +919,7 @@ export function useLiveRoomSync({
       setLiveTelemetry(res.snapshot.liveTelemetry ?? null);
       setAssistantSetup(res.snapshot.assistantSetup?.active ? res.snapshot.assistantSetup : null);
       setAssistantClient(res.snapshot.assistantClient ?? null);
+      setNightBoard(res.snapshot.nightBoard);
       setLastSyncedAt(res.snapshot.updatedAt);
       setConflict(null);
       setErrorMessage(null);
@@ -868,6 +942,8 @@ export function useLiveRoomSync({
       openSseStream,
       recordRecentTable,
       serverBaseUrl,
+      setAssistantSetup,
+      setNightBoard,
       setStatusSynced,
     ]
   );
@@ -908,7 +984,11 @@ export function useLiveRoomSync({
           setStatusSynced('error');
           setErrorMessage(res.error);
         }
-        return { ok: false as const, error: res.error };
+        return {
+          ok: false as const,
+          error: res.error,
+          reason: isRoomGone(res) ? ('gone' as const) : ('unreachable' as const),
+        };
       }
 
       clearPendingPushes();
@@ -932,6 +1012,7 @@ export function useLiveRoomSync({
       applyReleaseManifest(release, base);
 
       lastSyncedRoomJsonRef.current = JSON.stringify(res.snapshot.room);
+      syncedRoomRef.current = res.snapshot.room;
       activeRoomRef.current = res.snapshot.room;
       onApplyRemoteRoomRef.current(res.snapshot.room, { select: true });
 
@@ -959,6 +1040,7 @@ export function useLiveRoomSync({
       setLiveTelemetry(res.snapshot.liveTelemetry ?? null);
       setAssistantSetup(res.snapshot.assistantSetup?.active ? res.snapshot.assistantSetup : null);
       setAssistantClient(res.snapshot.assistantClient ?? null);
+      setNightBoard(res.snapshot.nightBoard);
       setLastSyncedAt(res.snapshot.updatedAt);
       setConflict(null);
       setErrorMessage(null);
@@ -993,6 +1075,13 @@ export function useLiveRoomSync({
         roomCode: nextSess.roomCode,
         status: tableStatus,
         role: nextSess.role,
+        autoScored:
+          nightBoardRef.current !== null &&
+          isScoredByDesktop(
+            res.snapshot.room,
+            nightBoardRef.current,
+            assistantSetupRef.current
+          ),
       };
     },
     [
@@ -1001,6 +1090,8 @@ export function useLiveRoomSync({
       openSseStream,
       recordRecentTable,
       serverBaseUrl,
+      setAssistantSetup,
+      setNightBoard,
       setStatusSynced,
     ]
   );
@@ -1040,6 +1131,7 @@ export function useLiveRoomSync({
         return { ok: false, error: res.error };
       }
       lastSyncedRoomJsonRef.current = JSON.stringify(res.room);
+      syncedRoomRef.current = res.room;
       activeRoomRef.current = res.room;
       updateSessionRefAndState((prev) =>
         prev && prev.roomCode === currentSess.roomCode
@@ -1197,6 +1289,7 @@ export function useLiveRoomSync({
 
           if (result.ok) {
             lastSyncedRoomJsonRef.current = serialized;
+            syncedRoomRef.current = currentRoom;
             updateSessionRefAndState((prev) =>
               prev && prev.roomCode === reqRoomCode
                 ? { ...prev, version: result.version }
@@ -1286,6 +1379,7 @@ export function useLiveRoomSync({
   const resolveConflictKeepRemote = useCallback(() => {
     if (!conflict || !sessionRef.current) return;
     lastSyncedRoomJsonRef.current = JSON.stringify(conflict.room);
+    syncedRoomRef.current = conflict.room;
     activeRoomRef.current = conflict.room;
     updateSessionRefAndState((prev) =>
       prev ? { ...prev, version: conflict.latestVersion } : prev
@@ -1453,12 +1547,14 @@ export function useLiveRoomSync({
     if (!currentSess) return { ok: false, error: '当前未加入云端房间。' };
     const reqOpSeq = opSeqRef.current;
     const deletedCode = currentSess.roomCode;
+    dissolvingRef.current = deletedCode;
     const res = await deleteRemoteRoom(
       currentSess.serverBaseUrl,
       deletedCode,
       currentSess.pin || undefined,
       currentSess.hostToken || undefined
     );
+    dissolvingRef.current = null;
     const stillSame = isSyncOperationCurrent(
       reqOpSeq,
       opSeqRef.current,
@@ -1503,6 +1599,12 @@ export function useLiveRoomSync({
               roomCode: res.roomCode,
               status: res.status,
               role: res.role,
+              autoScored: res.autoScored,
+            });
+          } else if (res.reason) {
+            onRoomUnavailableRef.current?.({
+              roomCode: joinParams.roomCode,
+              gone: res.reason === 'gone',
             });
           }
         });
@@ -1516,107 +1618,125 @@ export function useLiveRoomSync({
     };
   }, [joinRoom, probeServer]);
 
+  // Re-open a dropped live stream and catch up on everything missed meanwhile
+  const resumeSession = useCallback(() => {
+    const curSess = sessionRef.current;
+    if (!curSess || statusRef.current === 'conflict') return;
+
+    // Re-open SSE stream if mobile OS / reverse proxy dropped it while backgrounded
+    if (
+      typeof EventSource !== 'undefined' &&
+      (!eventSourceRef.current ||
+        eventSourceRef.current.readyState === EventSource.CLOSED ||
+        statusRef.current === 'reconnecting')
+    ) {
+      openSseStream(curSess, { selectOnSnapshot: false });
+    }
+
+    void fetchRemoteRoom(curSess.serverBaseUrl, curSess.roomCode).then((res) => {
+      const latestSess = sessionRef.current;
+      if (!latestSess || latestSess.roomCode !== curSess.roomCode) return;
+      if (!res.ok) {
+        if (isRoomGone(res)) {
+          onRoomUnavailableRef.current?.({ roomCode: curSess.roomCode, gone: true });
+          disconnect();
+        }
+        return;
+      }
+      // An open stream (readyState 1) has already sent a newer list than this answer, with us in it
+      if (eventSourceRef.current?.readyState !== 1) setParticipants(res.snapshot.participants);
+      setPendingIngests(res.snapshot.pendingIngests);
+      setLiveTelemetry(res.snapshot.liveTelemetry ?? null);
+      setAssistantSetup(res.snapshot.assistantSetup?.active ? res.snapshot.assistantSetup : null);
+      setAssistantClient(res.snapshot.assistantClient ?? null);
+      setNightBoard(res.snapshot.nightBoard);
+      setLastSyncedAt(res.snapshot.updatedAt);
+
+      const incomingJson = JSON.stringify(res.snapshot.room);
+      const localJson = JSON.stringify(activeRoomRef.current);
+      const localDirty =
+        latestSess.role === 'editor' &&
+        latestSess.status !== 'settled' &&
+        activeRoomRef.current.id === latestSess.localRoomId &&
+        localJson !== lastSyncedRoomJsonRef.current &&
+        localJson !== incomingJson;
+
+      if (res.snapshot.version > latestSess.version) {
+        if (localDirty) {
+          const conflictInfo: SyncConflictInfo = {
+            latestVersion: res.snapshot.version,
+            room: res.snapshot.room,
+            updatedAt: res.snapshot.updatedAt,
+            message: `重新连上后发现服务器已更新至 v${res.snapshot.version}，与本地未同步修改冲突，请在「联机面板」中选择保留方案。`,
+          };
+          setConflict(conflictInfo);
+          setStatusSynced('conflict');
+          setErrorMessage(conflictInfo.message);
+          updateSessionRefAndState((prev) =>
+            prev && prev.roomCode === res.snapshot.roomCode
+              ? {
+                  ...prev,
+                  status: res.snapshot.status ?? prev.status,
+                  settledAt: res.snapshot.settledAt ?? null,
+                  visibility: res.snapshot.visibility ?? prev.visibility,
+                }
+              : prev
+          );
+          return;
+        }
+        lastSyncedRoomJsonRef.current = incomingJson;
+        syncedRoomRef.current = res.snapshot.room;
+        activeRoomRef.current = res.snapshot.room;
+        updateSessionRefAndState((prev) =>
+          prev && prev.roomCode === res.snapshot.roomCode
+            ? {
+                ...prev,
+                version: res.snapshot.version,
+                status: res.snapshot.status ?? prev.status,
+                settledAt: res.snapshot.settledAt ?? null,
+                visibility: res.snapshot.visibility ?? prev.visibility,
+              }
+            : prev
+        );
+        onApplyRemoteRoomRef.current(res.snapshot.room);
+      } else {
+        updateSessionRefAndState((prev) =>
+          prev && prev.roomCode === res.snapshot.roomCode
+            ? {
+                ...prev,
+                status: res.snapshot.status ?? prev.status,
+                settledAt: res.snapshot.settledAt ?? null,
+                visibility: res.snapshot.visibility ?? prev.visibility,
+              }
+            : prev
+        );
+      }
+    });
+  }, [disconnect, openSseStream, setAssistantSetup, setNightBoard, setStatusSynced, updateSessionRefAndState]);
+
   // Recover seamlessly when mobile screen unlocks or browser tab returns to foreground
   useEffect(() => {
     if (typeof document === 'undefined') return;
     const onVisibilityChange = () => {
       if (document.visibilityState !== 'visible') return;
-      const curSess = sessionRef.current;
       if (Date.now() - lastReleaseCheckAtRef.current >= 60_000) {
-        void refreshReleaseInfo(curSess?.serverBaseUrl);
+        void refreshReleaseInfo(sessionRef.current?.serverBaseUrl);
       }
-      if (!curSess || statusRef.current === 'conflict') return;
-
-      // Re-open SSE stream if mobile OS / reverse proxy dropped it while backgrounded
-      if (
-        typeof EventSource !== 'undefined' &&
-        (!eventSourceRef.current ||
-          eventSourceRef.current.readyState === EventSource.CLOSED ||
-          statusRef.current === 'reconnecting')
-      ) {
-        openSseStream(curSess, { selectOnSnapshot: false });
-      }
-
-      void fetchRemoteRoom(curSess.serverBaseUrl, curSess.roomCode).then((res) => {
-        const latestSess = sessionRef.current;
-        if (!latestSess || latestSess.roomCode !== curSess.roomCode) return;
-        if (!res.ok) {
-          if (res.httpStatus === 404) {
-            onNotifyRef.current?.('该云端房间已解散或到期清理，已自动切回本地离线模式。');
-            disconnect();
-          }
-          return;
-        }
-        setParticipants(res.snapshot.participants);
-        setPendingIngests(res.snapshot.pendingIngests);
-        setLiveTelemetry(res.snapshot.liveTelemetry ?? null);
-        setAssistantSetup(res.snapshot.assistantSetup?.active ? res.snapshot.assistantSetup : null);
-        setAssistantClient(res.snapshot.assistantClient ?? null);
-        setLastSyncedAt(res.snapshot.updatedAt);
-
-        const incomingJson = JSON.stringify(res.snapshot.room);
-        const localJson = JSON.stringify(activeRoomRef.current);
-        const localDirty =
-          latestSess.role === 'editor' &&
-          latestSess.status !== 'settled' &&
-          activeRoomRef.current.id === latestSess.localRoomId &&
-          localJson !== lastSyncedRoomJsonRef.current &&
-          localJson !== incomingJson;
-
-        if (res.snapshot.version > latestSess.version) {
-          if (localDirty) {
-            const conflictInfo: SyncConflictInfo = {
-              latestVersion: res.snapshot.version,
-              room: res.snapshot.room,
-              updatedAt: res.snapshot.updatedAt,
-              message: `切回前台时发现服务器已更新至 v${res.snapshot.version}，与本地未同步修改冲突，请在「联机面板」中选择保留方案。`,
-            };
-            setConflict(conflictInfo);
-            setStatusSynced('conflict');
-            setErrorMessage(conflictInfo.message);
-            updateSessionRefAndState((prev) =>
-              prev && prev.roomCode === res.snapshot.roomCode
-                ? {
-                    ...prev,
-                    status: res.snapshot.status ?? prev.status,
-                    settledAt: res.snapshot.settledAt ?? null,
-                    visibility: res.snapshot.visibility ?? prev.visibility,
-                  }
-                : prev
-            );
-            return;
-          }
-          lastSyncedRoomJsonRef.current = incomingJson;
-          activeRoomRef.current = res.snapshot.room;
-          updateSessionRefAndState((prev) =>
-            prev && prev.roomCode === res.snapshot.roomCode
-              ? {
-                  ...prev,
-                  version: res.snapshot.version,
-                  status: res.snapshot.status ?? prev.status,
-                  settledAt: res.snapshot.settledAt ?? null,
-                  visibility: res.snapshot.visibility ?? prev.visibility,
-                }
-              : prev
-          );
-          onApplyRemoteRoomRef.current(res.snapshot.room);
-        } else {
-          updateSessionRefAndState((prev) =>
-            prev && prev.roomCode === res.snapshot.roomCode
-              ? {
-                  ...prev,
-                  status: res.snapshot.status ?? prev.status,
-                  settledAt: res.snapshot.settledAt ?? null,
-                  visibility: res.snapshot.visibility ?? prev.visibility,
-                }
-              : prev
-          );
-        }
-      });
+      resumeSession();
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => document.removeEventListener('visibilitychange', onVisibilityChange);
-  }, [disconnect, openSseStream, refreshReleaseInfo, setStatusSynced, updateSessionRefAndState]);
+  }, [refreshReleaseInfo, resumeSession]);
+
+  // One error answer (the server restarting behind its proxy) makes the browser give up on the stream
+  // for good. Pages that simply stay open would keep showing old scores, so they try again themselves.
+  useEffect(() => {
+    if (status !== 'reconnecting') return;
+    const timer = setInterval(() => {
+      if (eventSourceRef.current?.readyState === EventSource.CLOSED) resumeSession();
+    }, 4_000 + Math.random() * 3_000);
+    return () => clearInterval(timer);
+  }, [resumeSession, status]);
 
   // Periodically check for newly deployed web builds & desktop releases (every 5 minutes)
   useEffect(() => {
@@ -1653,7 +1773,7 @@ export function useLiveRoomSync({
       );
     }, remainingMs);
     return () => clearTimeout(timer);
-  }, [assistantSetup]);
+  }, [assistantSetup, setAssistantSetup]);
 
   // Clear stale desktop-assistant presence if the EXE disappears without sending disconnect (matches server 30m TTL).
   useEffect(() => {
@@ -1707,6 +1827,7 @@ export function useLiveRoomSync({
     liveTelemetry,
     assistantSetup,
     assistantClient,
+    nightBoard,
     downloadArtifacts,
     releaseInfo,
     webUpdateAvailable,

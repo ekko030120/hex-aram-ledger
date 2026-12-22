@@ -558,6 +558,9 @@ func (e *Engine) DeleteRound(roundID string) (string, error) {
 		}
 	}
 	if len(e.history) == 0 {
+		if !e.isDemo {
+			e.nightEmptied = true
+		}
 		e.activeRoundID = ""
 		e.sessionDate = ""
 		e.lastRoundAt = ""

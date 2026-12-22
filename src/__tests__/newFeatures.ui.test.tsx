@@ -442,7 +442,7 @@ describe('New features UI render checks (House Rules, Live Sync + QR, OCR & LCU 
         onImportJson={() => ({ ok: true })}
       />
     );
-    expect(settledLedgerHtml).toContain('云端桌 CLD888 已完成清分归档');
+    expect(settledLedgerHtml).toContain('云端桌 CLD888 已清分归档，之后打的局不会更新进来');
     expect(settledLedgerHtml).toContain('重新开启算分');
     expect(settledLedgerHtml).toContain('本桌已清分归档（只读视图）');
     expect(settledLedgerHtml).not.toContain('NaN');
