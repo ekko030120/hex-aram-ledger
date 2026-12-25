@@ -57,7 +57,12 @@ export function renderNightBoardCard(canvas: HTMLCanvasElement, board: NightBoar
 
   let y = PAD;
   text('海克斯大乱斗 · 今晚总分', PAD, y + 34, WIDTH - PAD * 2, '700 30px', '#f5efe0');
-  const facts = [nightDateLabel(board.date), `${board.rounds} 局`, `单位：${board.unit}`];
+  const facts = [
+    nightDateLabel(board.date),
+    `${board.rounds} 局`,
+    `单位：${board.unit}`,
+    board.ruleLabel ? `口径：${board.ruleLabel}` : '',
+  ];
   text(facts.filter(Boolean).join('  ·  '), PAD, y + 68, WIDTH - PAD * 2, '500 18px', '#94a3b8');
   y += 96;
 

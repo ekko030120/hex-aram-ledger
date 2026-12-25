@@ -516,5 +516,66 @@ describe('Simplified UI & button-reliability regression suite', () => {
     expect(soloStripHtml).not.toContain('sm:grid-cols-2');
     expect(headerHtml).toContain('w-3.5 h-3.5 shrink-0');
     expect(modalWithExeLink).toContain('hidden sm:inline">点右侧一键拉起');
+
+    // v2.6.1 soloPayout mismatch detection in AssistantSetupStrip
+    const soloMismatchHtml = renderToStaticMarkup(
+      <AssistantSetupStrip
+        setup={{
+          active: true,
+          mode: 'solo',
+          modeLabel: '各自为战',
+          ruleLabel: '三人场·2、3给1',
+          soloPayout: 'winner_all',
+          formula: '',
+          groupsLocked: false,
+          rosterSource: 'manual',
+          rev: 2,
+          senderName: '',
+          updatedAt: '2026-12-25T00:00:00Z',
+          players: [
+            { name: '甲', multiplier: 1, factorPct: 100, isHost: true, excluded: false },
+            { name: '乙', multiplier: 1, factorPct: 100, isHost: false, excluded: false },
+            { name: '丙', multiplier: 1, factorPct: 100, isHost: false, excluded: false },
+          ],
+          hooks: [],
+        }}
+        webMode="grab_1"
+        webGrab2Variant="keep3_paired"
+        playerCount={3}
+        canAlign
+      />
+    );
+    expect(soloMismatchHtml).toContain('口径：三人场·2、3给1');
+    expect(soloMismatchHtml).toContain('和助手的「各自为战（三人场·2、3给1）」不一致');
+
+    const soloAlignedHtml = renderToStaticMarkup(
+      <AssistantSetupStrip
+        setup={{
+          active: true,
+          mode: 'solo',
+          modeLabel: '各自为战',
+          ruleLabel: '三人场·2、3给1',
+          soloPayout: 'winner_all',
+          formula: '',
+          groupsLocked: false,
+          rosterSource: 'manual',
+          rev: 2,
+          senderName: '',
+          updatedAt: '2026-12-25T00:00:00Z',
+          players: [
+            { name: '甲', multiplier: 1, factorPct: 100, isHost: true, excluded: false },
+            { name: '乙', multiplier: 1, factorPct: 100, isHost: false, excluded: false },
+            { name: '丙', multiplier: 1, factorPct: 100, isHost: false, excluded: false },
+          ],
+          hooks: [],
+        }}
+        webMode="grab_2"
+        webGrab2Variant="winner_takes_all"
+        playerCount={3}
+        canAlign
+      />
+    );
+    expect(soloAlignedHtml).not.toContain('不一致');
+    expect(soloAlignedHtml).toContain('网页本局按「2、3给1」计算');
   });
 });

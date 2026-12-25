@@ -12,8 +12,10 @@ import {
   assistantMetric,
   assistantModeToMainMode,
   assistantSetupSignature,
+  assistantSetupToWebMainRule,
   computePlaceholderRenamesFromSetup,
   defaultPerMemberStakeCents,
+  formatWebMainRuleLabel,
   groupAssistantSetup,
   isPlaceholderSeatName,
   isPristineDraftStats,
@@ -614,5 +616,44 @@ describe('desktop assistant ↔ web mode / group correspondence', () => {
       'ing_1',
       'ing_3',
     ]);
+  });
+
+  it('maps desktop soloPayout rules to exact Web main mode + grab2Variant and updates signature', () => {
+    expect(
+      assistantSetupToWebMainRule({ mode: 'solo', soloPayout: 'head_tail' }, 'grab_1', 'keep3_paired')
+    ).toEqual({ mode: 'grab_2', grab2Variant: 'head_tail' });
+    expect(
+      assistantSetupToWebMainRule({ mode: 'solo', soloPayout: 'winner_all' }, 'grab_1', 'keep3_paired')
+    ).toEqual({ mode: 'grab_2', grab2Variant: 'winner_takes_all' });
+    expect(
+      assistantSetupToWebMainRule({ mode: 'solo', soloPayout: 'keep_mid' }, 'grab_1', 'head_tail')
+    ).toEqual({ mode: 'grab_2', grab2Variant: 'keep3_paired' });
+    expect(
+      assistantSetupToWebMainRule({ mode: 'solo', soloPayout: 'grab_1' }, 'grab_2', 'winner_takes_all')
+    ).toEqual({ mode: 'grab_1', grab2Variant: 'winner_takes_all' });
+    // Backward compatibility when older v2.6.0 desktop omits soloPayout
+    expect(
+      assistantSetupToWebMainRule({ mode: 'solo' }, 'grab_2', 'full_ladder')
+    ).toEqual({ mode: 'grab_2', grab2Variant: 'full_ladder' });
+
+    const soloBase: AssistantSetupPayload = {
+      ...setup22,
+      mode: 'solo',
+      soloPayout: 'grab_1',
+      ruleLabel: '三人场·3给1、2',
+    };
+    const sigGrab1 = assistantSetupSignature(soloBase);
+    const sigWinnerAll = assistantSetupSignature({
+      ...soloBase,
+      soloPayout: 'winner_all',
+      ruleLabel: '三人场·2、3给1',
+    });
+    expect(sigWinnerAll).not.toBe(sigGrab1);
+
+    expect(formatWebMainRuleLabel({ mode: 'grab_1', grab2Variant: 'keep3_paired' }, 3)).toBe('3给1、2');
+    expect(formatWebMainRuleLabel({ mode: 'grab_2', grab2Variant: 'head_tail' }, 3)).toBe('1收2跑3出');
+    expect(formatWebMainRuleLabel({ mode: 'grab_2', grab2Variant: 'winner_takes_all' }, 3)).toBe('2、3给1');
+    expect(formatWebMainRuleLabel({ mode: 'grab_2', grab2Variant: 'winner_takes_all' }, 5)).toBe('首位独收');
+    expect(formatWebMainRuleLabel({ mode: 'grab_2', grab2Variant: 'keep3_paired' }, 4)).toBe('2抓2对位');
   });
 });

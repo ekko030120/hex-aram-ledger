@@ -796,7 +796,9 @@ export const HouseRulesSection: React.FC<HouseRulesSectionProps> = ({
                     }
                     className="px-2 py-0.5 rounded input-luxe"
                   >
-                    <option value="keep3_paired">保三对位</option>
+                    <option value="keep3_paired">保三对位 (3人 1收2跑3出)</option>
+                    <option value="head_tail">1收2跑3出 / 首尾对决</option>
+                    <option value="winner_takes_all">首位独收 (3人即 2、3→1)</option>
                     <option value="keep3_pool_equal">分池平分</option>
                     <option value="keep3_pool_lucky">分池随机分配</option>
                     <option value="keep3_double_last">保三加重</option>

@@ -15,7 +15,7 @@ import (
 	"hex-aram-assistant/internal/protocol"
 )
 
-const defaultUserAgent = "HexAramAssistant/2.6.0 (OfficialReadOnly)"
+const defaultUserAgent = "HexAramAssistant/2.6.1 (OfficialReadOnly)"
 
 // HTTPError represents a non-2xx response from the cloud sync server.
 type HTTPError struct {
@@ -117,6 +117,8 @@ type AssistantSetupPayload struct {
 	Disconnect       bool                   `json:"disconnect,omitempty"`
 	Mode             string                 `json:"mode"`
 	ModeLabel        string                 `json:"modeLabel"`
+	RuleLabel        string                 `json:"ruleLabel,omitempty"`
+	SoloPayout       string                 `json:"soloPayout,omitempty"`
 	Formula          string                 `json:"formula,omitempty"`
 	GroupsLocked     bool                   `json:"groupsLocked"`
 	FloorOrdered     bool                   `json:"floorOrdered,omitempty"`
@@ -192,6 +194,7 @@ type NightBoardPayload struct {
 	Cleared          bool                 `json:"cleared,omitempty"`  // the last game was deleted: the page must not show it any more
 	Date             string               `json:"date"`
 	Unit             string               `json:"unit"`
+	RuleLabel        string               `json:"ruleLabel,omitempty"`
 	Rounds           int                  `json:"rounds"`
 	Remakes          int                  `json:"remakes,omitempty"`
 	LastGameAtMs     int64                `json:"lastGameAtMs,omitempty"`

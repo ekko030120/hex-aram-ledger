@@ -381,21 +381,24 @@ type persistedSession struct {
 }
 
 type realSessionStash struct {
-	mode                   Mode
-	rosterSource           string
-	groupsLocked           bool
-	players                []Player
-	groups                 []Group
-	hooks                  []SideHook
-	history                []RoundResult
-	activeRoundID          string
-	factorMemory           map[string]Factor
-	aliasMemory            map[string]string
-	excludedMemory         map[string]bool
-	knownCrew              map[string]KnownCrewEntry
-	sessionDate            string
-	lastRoundAt            string
-	overnightDismissedDate string
+	mode                    Mode
+	rosterSource            string
+	groupsLocked            bool
+	players                 []Player
+	groups                  []Group
+	hooks                   []SideHook
+	history                 []RoundResult
+	nightEmptied            bool
+	activeRoundID           string
+	factorMemory            map[string]Factor
+	aliasMemory             map[string]string
+	excludedMemory          map[string]bool
+	knownCrew               map[string]KnownCrewEntry
+	sessionDate             string
+	lastRoundAt             string
+	overnightDismissedDate  string
+	tableSwitchDismissedSig string
+	ledgerRule              LedgerRule
 }
 
 // Engine owns authoritative damage-match state (roster, factors, votes, groups, hooks, settlement, tonight's leaderboard).
@@ -1161,15 +1164,7 @@ func (e *Engine) modeFormulaLocked() string {
 	}
 	switch effectiveMode(e.mode, activeCount) {
 	case ModeSolo:
-		auto := ""
-		if e.mode != ModeSolo {
-			need := 5
-			if e.mode == Mode22 {
-				need = 4
-			}
-			auto = fmt.Sprintf("当前 %d 人 · %s 要 %d 人，自动各自为战 · ", activeCount, ModeDisplayName(e.mode), need)
-		}
-		return fmt.Sprintf("%s各自为战（抓1）· 共 %d 人 · 个人计分 = 原始伤害 × 个人系数 · 最低的给其余每人记一份主局%s", auto, activeCount, exNote)
+		return formatSoloFormula(e.mode, activeCount, excludedCount, e.ledgerRule)
 	case Mode22:
 		if activeCount > 4 {
 			return fmt.Sprintf("2+2 对决 · A组(2人求和) vs B组(2人求和) 1:1 计分直比 · 低的组向高的组记分 · 第 5 人起放场外把挂位（不计主局，可单独把挂）%s", exNote)
@@ -1455,21 +1450,24 @@ func (e *Engine) stashRealSessionLocked() {
 		}
 	}
 	e.realStash = &realSessionStash{
-		mode:                   e.mode,
-		rosterSource:           e.rosterSource,
-		groupsLocked:           e.groupsLocked,
-		players:                append([]Player(nil), e.players...),
-		groups:                 cloneGroupsSlice(e.groups),
-		hooks:                  append([]SideHook(nil), e.hooks...),
-		history:                append([]RoundResult(nil), e.history...),
-		activeRoundID:          e.activeRoundID,
-		factorMemory:           cloneFactorMemory(e.factorMemory),
-		aliasMemory:            cloneAliasMemory(e.aliasMemory),
-		excludedMemory:         cloneExcludedMemory(e.excludedMemory),
-		knownCrew:              cloneKnownCrew(e.knownCrew),
-		sessionDate:            e.sessionDate,
-		lastRoundAt:            e.lastRoundAt,
-		overnightDismissedDate: e.overnightDismissedDate,
+		mode:                    e.mode,
+		rosterSource:            e.rosterSource,
+		groupsLocked:            e.groupsLocked,
+		players:                 append([]Player(nil), e.players...),
+		groups:                  cloneGroupsSlice(e.groups),
+		hooks:                   append([]SideHook(nil), e.hooks...),
+		history:                 append([]RoundResult(nil), e.history...),
+		nightEmptied:            e.nightEmptied,
+		activeRoundID:           e.activeRoundID,
+		factorMemory:            cloneFactorMemory(e.factorMemory),
+		aliasMemory:             cloneAliasMemory(e.aliasMemory),
+		excludedMemory:          cloneExcludedMemory(e.excludedMemory),
+		knownCrew:               cloneKnownCrew(e.knownCrew),
+		sessionDate:             e.sessionDate,
+		lastRoundAt:             e.lastRoundAt,
+		overnightDismissedDate:  e.overnightDismissedDate,
+		tableSwitchDismissedSig: e.tableSwitchDismissedSig,
+		ledgerRule:              e.ledgerRule,
 	}
 }
 
@@ -1505,6 +1503,7 @@ func (e *Engine) exitDemoLocked() {
 		e.groups = cloneGroupsSlice(st.groups)
 		e.hooks = append([]SideHook(nil), st.hooks...)
 		e.history = append([]RoundResult(nil), st.history...)
+		e.nightEmptied = st.nightEmptied
 		e.activeRoundID = st.activeRoundID
 		e.factorMemory = cloneFactorMemory(st.factorMemory)
 		e.aliasMemory = cloneAliasMemory(st.aliasMemory)
@@ -1513,6 +1512,8 @@ func (e *Engine) exitDemoLocked() {
 		e.sessionDate = st.sessionDate
 		e.lastRoundAt = st.lastRoundAt
 		e.overnightDismissedDate = st.overnightDismissedDate
+		e.tableSwitchDismissedSig = st.tableSwitchDismissedSig
+		e.ledgerRule = st.ledgerRule
 		return
 	}
 

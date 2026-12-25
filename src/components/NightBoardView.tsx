@@ -50,6 +50,7 @@ export const NightBoardSummary: React.FC<NightBoardSummaryProps> = ({ board, can
       : board.remakes > 0
       ? `重开 ${board.remakes} 局`
       : '0 局',
+    board.ruleLabel && `口径：${board.ruleLabel}`,
     nightClock(board.updatedAt) && `${nightClock(board.updatedAt)} 更新`,
   ].filter(Boolean);
 
@@ -193,7 +194,7 @@ export const NightBoardSummary: React.FC<NightBoardSummaryProps> = ({ board, can
 
           {canEdit && (
             <p className="text-[11px] text-zinc-500">
-              要改分队、系数或每局记多少分，在桌面助手里改，这里会自动跟着更新。
+              要改分队、记分口径、系数或每局记多少分，在桌面助手里改，这里会自动跟着更新。
             </p>
           )}
         </section>

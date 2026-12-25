@@ -11,11 +11,11 @@ import { formatAmount } from '../engine/currency';
 import { METRIC_META_MAP } from '../engine/scoring';
 import {
   DisplayCurrencyMode,
-  MainMode,
   Room,
   RoundRecord,
   VoidScope,
 } from '../engine/types';
+import { formatWebMainRuleLabel } from '../sync/assistantSetup';
 import { AmountBadge } from './AmountBadge';
 
 interface HistoryTabProps {
@@ -30,15 +30,6 @@ interface HistoryTabProps {
   ) => void;
   onDeleteRound: (roundId: string) => void;
 }
-
-const MODE_LABELS: Record<MainMode, string> = {
-  grab_1: '4抓1',
-  grab_2: '保三 / 2抓2',
-  mode_212: '212 / 2v2',
-  custom_10p: '10人内战',
-  vote_culprit: '战犯 / 卧底',
-  none: '仅互动玩法',
-};
 
 export const HistoryTab: React.FC<HistoryTabProps> = ({
   room,
@@ -183,7 +174,7 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                       第 {r.roundNumber} 局
                     </span>
                     <span className="px-2 py-0.5 rounded-md bg-white/[0.06] text-zinc-200 text-xs">
-                      {MODE_LABELS[r.ruleSnapshot.main.mode]}
+                      {formatWebMainRuleLabel(r.ruleSnapshot.main, r.playerStats.length)}
                     </span>
                     <span className="text-xs text-zinc-400">{metricLabel}</span>
                     <span

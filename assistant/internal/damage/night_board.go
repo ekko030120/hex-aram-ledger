@@ -30,6 +30,8 @@ func (e *Engine) NightBoard() (board cloud.NightBoardPayload, ok bool, emptied b
 	board.Unit = nl.Rule.Unit
 	board.Rounds = nl.Rounds
 	board.Text = nl.Text
+	// Populate RuleLabel when tonight has solo rounds so web viewers see the exact scoring rule.
+	board.RuleLabel = nightSoloRuleLabel(e.history, nl.Rule, false)
 	board.Date = strings.TrimSpace(e.sessionDate)
 	for i := len(e.history) - 1; i >= 0 && board.Date == ""; i-- {
 		board.Date = strings.TrimSpace(e.history[i].SessionDate)

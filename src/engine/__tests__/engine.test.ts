@@ -596,6 +596,182 @@ describe('round engine across all main modes & side pots', () => {
       }
     }
   });
+
+  it('settles head_tail (1收2跑3出 / 首尾对决) and winner_takes_all (三人场 2、3→1) with strict tie voiding', () => {
+    const players3 = makePlayers(3);
+    const run = (
+      variant: 'head_tail' | 'winner_takes_all' | 'keep3_paired',
+      damages: number[],
+      count = damages.length
+    ) => {
+      const players = count === 3 ? players3 : makePlayers(count);
+      const rules = makeRuleSnapshot((r) => {
+        r.main.mode = 'grab_2';
+        r.main.grab2Variant = variant;
+        r.main.baseStakeCents = 10000;
+      });
+      return calculateRoundSettlement(
+        {
+          id: `r_${variant}_${count}`,
+          roundNumber: 1,
+          createdAt: new Date().toISOString(),
+          matchOutcome: 'win',
+          variantTags: [],
+          note: '',
+          voidScope: 'none',
+          luckySeed: 42,
+          ruleSnapshot: rules,
+          playerStats: makeStats(damages),
+          persistentHookEntries: [],
+          adhocHooks: [],
+          bonusFines: [],
+          sideBets: [],
+        },
+        players,
+        []
+      );
+    };
+
+    // 3p head_tail (1收2跑3出): +1, 0, -1
+    const r3ht = run('head_tail', [40000, 25000, 10000]);
+    expect(r3ht.zeroSumCheckCents).toBe(0);
+    expect(r3ht.playerBreakdowns.map((b) => b.totalCents)).toEqual([10000, 0, -10000]);
+
+    // 5p head_tail (首尾对决): +1, 0, 0, 0, -1
+    const r5ht = run('head_tail', [50000, 40000, 30000, 20000, 10000], 5);
+    expect(r5ht.zeroSumCheckCents).toBe(0);
+    expect(r5ht.playerBreakdowns.map((b) => b.totalCents)).toEqual([10000, 0, 0, 0, -10000]);
+
+    // 3p winner_takes_all (2、3给1): +2, -1, -1
+    const r3wta = run('winner_takes_all', [40000, 25000, 10000]);
+    expect(r3wta.zeroSumCheckCents).toBe(0);
+    expect(r3wta.playerBreakdowns.map((b) => b.totalCents)).toEqual([20000, -10000, -10000]);
+
+    // 4p winner_takes_all: +3, -1, -1, -1
+    const r4wta = run('winner_takes_all', [40000, 30000, 20000, 10000], 4);
+    expect(r4wta.zeroSumCheckCents).toBe(0);
+    expect(r4wta.playerBreakdowns.map((b) => b.totalCents)).toEqual([30000, -10000, -10000, -10000]);
+
+    // Tie checks:
+    // head_tail top tie & bottom tie both void
+    expect(run('head_tail', [40000, 40000, 10000]).transfers).toHaveLength(0);
+    expect(run('head_tail', [40000, 10000, 10000]).transfers).toHaveLength(0);
+    // head_tail middle tie (4p) stays valid
+    expect(run('head_tail', [40000, 25000, 25000, 10000], 4).playerBreakdowns.map((b) => b.totalCents)).toEqual([
+      10000, 0, 0, -10000,
+    ]);
+    // winner_takes_all top tie voids, bottom tie (#2==#3) stays valid
+    expect(run('winner_takes_all', [40000, 40000, 10000]).transfers).toHaveLength(0);
+    expect(run('winner_takes_all', [40000, 20000, 20000]).playerBreakdowns.map((b) => b.totalCents)).toEqual([
+      20000, -10000, -10000,
+    ]);
+    // 3p keep3_paired fallback also voids ties instead of arbitrary playerId tiebreak (BUG #3 fix)
+    expect(run('keep3_paired', [40000, 40000, 10000]).transfers).toHaveLength(0);
+    expect(run('keep3_paired', [40000, 10000, 10000]).transfers).toHaveLength(0);
+
+    // Pentakill exemptFromBottom splices non-exempt players past exempt players; tie detection must
+    // still scan across the full ranked list rather than only adjacent indices.
+    const runCustom = (
+      variant: 'head_tail' | 'winner_takes_all' | 'keep3_paired',
+      damages: number[],
+      opts: {
+        pentakillIdx?: number;
+        forcedBottomIdxs?: number[];
+        lossMultiplier?: number;
+        matchOutcome?: 'win' | 'loss';
+        gapCrit?: boolean;
+      } = {}
+    ) => {
+      const players = makePlayers(damages.length);
+      const stats = makeStats(damages);
+      if (opts.pentakillIdx !== undefined) {
+        stats[opts.pentakillIdx].pentakills = 1;
+      }
+      for (const idx of opts.forcedBottomIdxs ?? []) {
+        stats[idx].forcedBottom = true;
+      }
+      const rules = makeRuleSnapshot((r) => {
+        r.main.mode = 'grab_2';
+        r.main.grab2Variant = variant;
+        r.main.baseStakeCents = 10000;
+        r.pentakill.exemptFromBottom = opts.pentakillIdx !== undefined;
+        if (opts.lossMultiplier) {
+          r.winLoss.enabled = true;
+          r.winLoss.lossMultiplier = opts.lossMultiplier;
+        }
+        if (opts.gapCrit) {
+          r.damageGapCrit.enabled = true;
+          r.damageGapCrit.halfOfFirstEnabled = true;
+          r.damageGapCrit.ratioThreshold = 0.5;
+          r.damageGapCrit.multiplier = 2;
+        }
+      });
+      return calculateRoundSettlement(
+        {
+          id: `r_custom_${variant}`,
+          roundNumber: 1,
+          createdAt: new Date().toISOString(),
+          matchOutcome: opts.matchOutcome ?? 'win',
+          variantTags: [],
+          note: '',
+          voidScope: 'none',
+          luckySeed: 7,
+          ruleSnapshot: rules,
+          playerStats: stats,
+          persistentHookEntries: [],
+          adhocHooks: [],
+          bonusFines: [],
+          sideBets: [],
+        },
+        players,
+        []
+      );
+    };
+
+    // 3p [20k, 20k, 10k(pentakill)]: P1 & P2 tied at 20k -> MAIN pot MUST void in head_tail, winner_takes_all, keep3_paired
+    const mainOf = (res: ReturnType<typeof runCustom>) =>
+      res.transfers.filter((t) => t.category === 'main');
+    expect(mainOf(runCustom('head_tail', [20000, 20000, 10000], { pentakillIdx: 2 }))).toHaveLength(0);
+    expect(mainOf(runCustom('winner_takes_all', [20000, 20000, 10000], { pentakillIdx: 2 }))).toHaveLength(0);
+    expect(mainOf(runCustom('keep3_paired', [20000, 20000, 10000], { pentakillIdx: 2 }))).toHaveLength(0);
+
+    // 4p [40k, 20k, 20k, 10k(pentakill)]: P2 & P3 tied for worst non-exempt -> head_tail MAIN pot MUST void
+    expect(mainOf(runCustom('head_tail', [40000, 20000, 20000, 10000], { pentakillIdx: 3 }))).toHaveLength(0);
+    // Same 4p under winner_takes_all: unique #1 (40k) still collects from all 3
+    expect(
+      runCustom('winner_takes_all', [40000, 20000, 20000, 10000], { pentakillIdx: 3 }).playerBreakdowns.map(
+        (b) => b.mainCents
+      )
+    ).toEqual([30000, -10000, -10000, -10000]);
+
+    // 3p [20k, 10k, 10k(pentakill)]: P3 escapes bottom cleanly -> P2 pays P1 in main pot
+    const rExemptValid = runCustom('head_tail', [20000, 10000, 10000], { pentakillIdx: 2 });
+    expect(rExemptValid.zeroSumCheckCents).toBe(0);
+    expect(
+      Object.fromEntries(rExemptValid.playerBreakdowns.map((b) => [b.playerId, b.mainCents]))
+    ).toEqual({ p1: 10000, p2: -10000, p3: 0 });
+
+    // Multi-forcedBottom in head_tail: P2 & P3 both forcedBottom -> co-split effectiveStake to P1 (no tie-void escape)
+    const rMultiFB = runCustom('head_tail', [40000, 20000, 20000], { forcedBottomIdxs: [1, 2] });
+    expect(rMultiFB.zeroSumCheckCents).toBe(0);
+    expect(rMultiFB.playerBreakdowns.map((b) => b.totalCents)).toEqual([10000, -5000, -5000]);
+
+    // All players forcedBottom -> voids cleanly in both head_tail and winner_takes_all
+    expect(runCustom('head_tail', [40000, 25000, 10000], { forcedBottomIdxs: [0, 1, 2] }).transfers).toHaveLength(0);
+    expect(runCustom('winner_takes_all', [40000, 25000, 10000], { forcedBottomIdxs: [0, 1, 2] }).transfers).toHaveLength(
+      0
+    );
+
+    // Combined lossMultiplier (2x) + damageGapCrit (2x -> 4x total) with winner_takes_all (3p)
+    const rMult = runCustom('winner_takes_all', [40000, 25000, 10000], {
+      lossMultiplier: 2,
+      matchOutcome: 'loss',
+      gapCrit: true,
+    });
+    expect(rMult.zeroSumCheckCents).toBe(0);
+    expect(rMult.mainAppliedMultiplier).toBe(4);
+    expect(rMult.playerBreakdowns.map((b) => b.totalCents)).toEqual([80000, -40000, -40000]);
+  });
 });
 
 describe('Bitmask DP minimal transfers & mid-game checkout', () => {

@@ -81,8 +81,10 @@ import {
   assistantMetric,
   assistantModeToMainMode,
   assistantSetupSignature,
+  assistantSetupToWebMainRule,
   computePlaceholderRenamesFromSetup,
   defaultPerMemberStakeCents,
+  formatWebMainRuleLabel,
   isPlaceholderSeatName,
   isPristineDraftStats,
   matchAssistantHooksToRoomPlayers,
@@ -144,7 +146,7 @@ const MAIN_MODE_OPTIONS: Array<{
   desc: string;
 }> = [
   { key: 'grab_1', label: '4抓1', desc: '末位向其余人让分' },
-  { key: 'grab_2', label: '保三 / 2抓2', desc: '前2赢后2让或全梯度' },
+  { key: 'grab_2', label: '保三 / 排位 / 3人', desc: '1收2跑3出·2/3给1·保三·梯度' },
   { key: 'mode_212', label: '212 / 2v2', desc: '3楼单人×2分与2×积分' },
   { key: 'custom_10p', label: '10人内战', desc: '5v5胜负/伤害/护送王子' },
   { key: 'vote_culprit', label: '战犯 / 卧底', desc: '投票定扣分或抓卧底' },
@@ -229,7 +231,12 @@ function applyAssistantSetupToRoundInput(
   bindings: Record<string, string>
 ): { draft: RoundInput; matchedCount: number; unmatchedNames: string[] } {
   const prevMode = prev.ruleSnapshot.main.mode;
-  const nextMode = assistantModeToMainMode(setup.mode, prevMode);
+  const mappedRule = assistantSetupToWebMainRule(
+    setup,
+    prevMode,
+    prev.ruleSnapshot.main.grab2Variant
+  );
+  const nextMode = mappedRule.mode;
   const nextBaseStake = adjustBaseStakeForModeSwitch(
     prev.ruleSnapshot.main.baseStakeCents,
     prevMode,
@@ -243,7 +250,12 @@ function applyAssistantSetupToRoundInput(
   const aligned = alignStatsWithAssistantSetup(prev.playerStats, setup, roomPlayers, bindings);
   const nextRules: RuleSnapshot = {
     ...prev.ruleSnapshot,
-    main: { ...prev.ruleSnapshot.main, mode: nextMode, baseStakeCents: nextBaseStake },
+    main: {
+      ...prev.ruleSnapshot.main,
+      mode: nextMode,
+      grab2Variant: mappedRule.grab2Variant,
+      baseStakeCents: nextBaseStake,
+    },
     metric: assistantMetric(prev.ruleSnapshot.metric, hasFactors),
   };
   let nextStats = aligned.playerStats;
@@ -1485,6 +1497,8 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
         <AssistantSetupStrip
           setup={assistantSetup}
           webMode={rules.main.mode}
+          webGrab2Variant={rules.main.grab2Variant}
+          playerCount={draft.playerStats.length}
           canAlign={!isReadOnlyView && !autoScored}
           alignNote={assistantAlignNote}
           autoScored={autoScored || watchOnly}
@@ -1848,8 +1862,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
             <span className="text-zinc-500 hidden sm:inline">·</span>
             <span className="text-zinc-400">本局主局玩法：</span>
             <span className="px-2 py-0.5 rounded-md bg-[#d8b56c]/14 border border-[#d8b56c]/35 text-[#f2dfb0] font-medium">
-              {MAIN_MODE_OPTIONS.find((m) => m.key === rules.main.mode)?.label ??
-                rules.main.mode}
+              {formatWebMainRuleLabel(rules.main, draft.playerStats.length)}
             </span>
             <span className="px-2 py-0.5 rounded-md bg-white/[0.05] text-zinc-300">
               {metricMeta.shortLabel}
@@ -2040,6 +2053,71 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
               })}
             </div>
 
+            {/* Quick 3-player scoring rule pills when 3 players are seated */}
+            {draft.playerStats.length === 3 &&
+              (rules.main.mode === 'grab_1' || rules.main.mode === 'grab_2') && (
+                <div className="flex flex-wrap items-center gap-1.5 px-3 py-2 rounded-xl bg-[#d8b56c]/10 border border-[#d8b56c]/30">
+                  <span className="text-[#f2dfb0] font-medium mr-1">三人场快捷口径：</span>
+                  {(
+                    [
+                      {
+                        label: '3给1、2 (+1/+1/-2)',
+                        active: rules.main.mode === 'grab_1',
+                        apply: () =>
+                          updateRules((r) => ({
+                            ...r,
+                            main: { ...r.main, mode: 'grab_1' },
+                          })),
+                      },
+                      {
+                        label: '1收2跑3出 (+1/0/-1)',
+                        active:
+                          rules.main.mode === 'grab_2' &&
+                          (rules.main.grab2Variant === 'head_tail' ||
+                            rules.main.grab2Variant === 'keep3_paired'),
+                        apply: () =>
+                          updateRules((r) => ({
+                            ...r,
+                            main: {
+                              ...r.main,
+                              mode: 'grab_2',
+                              grab2Variant: 'head_tail',
+                            },
+                          })),
+                      },
+                      {
+                        label: '2、3给1 (+2/-1/-1)',
+                        active:
+                          rules.main.mode === 'grab_2' &&
+                          rules.main.grab2Variant === 'winner_takes_all',
+                        apply: () =>
+                          updateRules((r) => ({
+                            ...r,
+                            main: {
+                              ...r.main,
+                              mode: 'grab_2',
+                              grab2Variant: 'winner_takes_all',
+                            },
+                          })),
+                      },
+                    ] as const
+                  ).map((item) => (
+                    <button
+                      key={item.label}
+                      type="button"
+                      onClick={item.apply}
+                      className={`px-2.5 py-1 rounded-full border text-[11px] font-medium transition-colors cursor-pointer ${
+                        item.active
+                          ? 'bg-[#d8b56c]/24 border-[#d8b56c]/55 text-[#f7e7bf]'
+                          : 'surface-card text-zinc-300 hover:border-white/[0.2]'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
             {/* Stake + Mode sub-option + Metric */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
               {rules.main.mode !== 'none' && (
@@ -2178,7 +2256,7 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
 
               {rules.main.mode === 'grab_2' && (
                 <div className="p-3 rounded-xl surface-recessed space-y-2">
-                  <span className="text-zinc-300 font-medium block">保三 / 阶梯变体</span>
+                  <span className="text-zinc-300 font-medium block">保三 / 排位 / 3人记分口径</span>
                   <select
                     aria-label="保三变体"
                     value={rules.main.grab2Variant}
@@ -2193,7 +2271,9 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
                     }
                     className="w-full px-2.5 py-1.5 rounded-lg input-luxe text-zinc-100"
                   >
-                    <option value="keep3_paired">保三对位 (第5→1, 第4→2, 第3持平)</option>
+                    <option value="keep3_paired">保三对位 (5人第5→1、第4→2、第3持平；3人 1收2跑3出)</option>
+                    <option value="head_tail">1收2跑3出 / 首尾对决 (末位→第1，中间名次全部持平)</option>
+                    <option value="winner_takes_all">首位独收 (其余每人→第1；3人即 2、3→1)</option>
                     <option value="keep3_pool_equal">后2合入分池 → 前2平分</option>
                     <option value="keep3_pool_lucky">后2合入分池 → 前2随机分池</option>
                     <option value="keep3_double_last">保三加重 (第5出2×→1, 第4出1×→2)</option>

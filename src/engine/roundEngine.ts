@@ -589,15 +589,118 @@ export function calculateRoundSettlement(
             mainAppliedReasons.push('全员同分主局作废');
             break;
           }
-          if (n < 4 && rules.main.grab2Variant !== 'full_ladder') {
-            // Fallback for 3p: last pays first
+          const top = ranked[0];
+          const last = ranked[n - 1];
+          // Scan all ranked players (not just adjacent indices) because pentakill exemptFromBottom
+          // demotion can splice a player across an exempt player and break adjacent score order.
+          const isTopTied =
+            n >= 2 &&
+            ranked.some(
+              (r, idx) =>
+                idx !== 0 &&
+                r.forcedBottom === top.forcedBottom &&
+                compareMetricScore(
+                  r.score,
+                  top.score,
+                  rules.metric.rankDirection
+                ) === 0
+            );
+          const tiedBottoms = ranked.filter((r) => {
+            if (last.forcedBottom) return r.forcedBottom;
+            if (r.forcedBottom) return false;
+            if (!last.exemptFromBottom && r.exemptFromBottom) return false;
+            return (
+              compareMetricScore(
+                r.score,
+                last.score,
+                rules.metric.rankDirection
+              ) === 0
+            );
+          });
+          const isAllForcedBottom =
+            last.forcedBottom && tiedBottoms.length === n;
+          const isBottomTied = !last.forcedBottom && tiedBottoms.length > 1;
+
+          const emitHeadTail = (singleNote: string) => {
+            if (isAllForcedBottom) {
+              mainAppliedReasons.push('全员违约垫底主局作废');
+              return;
+            }
+            if (isTopTied) {
+              mainAppliedReasons.push('第一名并列主局作废');
+              return;
+            }
+            if (isBottomTied) {
+              mainAppliedReasons.push('垫底并列主局作废');
+              return;
+            }
+            if (last.forcedBottom && tiedBottoms.length > 1) {
+              const shares = splitEvenCents(effectiveStake, tiedBottoms.length);
+              transfers.push(
+                ...emitPoolTransfers(
+                  tiedBottoms.map((l, idx) => ({
+                    playerId: l.playerId,
+                    amountCents: shares[idx],
+                  })),
+                  [{ playerId: top.playerId, amountCents: effectiveStake }],
+                  'main',
+                  '多人违约垫底共担让分'
+                )
+              );
+              return;
+            }
             transfers.push({
-              fromPlayerId: ranked[n - 1].playerId,
-              toPlayerId: ranked[0].playerId,
+              fromPlayerId: last.playerId,
+              toPlayerId: top.playerId,
               amountCents: effectiveStake,
               category: 'main',
-              note: '保中排位(末位→首位)',
+              note: singleNote,
             });
+          };
+
+          if (rules.main.grab2Variant === 'head_tail') {
+            emitHeadTail(
+              n === 3
+                ? '1收2跑3出(第3→第1, 第2持平)'
+                : n === 2
+                ? '首尾对决(第2→第1)'
+                : '首尾对决(末位→第1, 中间持平)'
+            );
+            break;
+          }
+
+          if (rules.main.grab2Variant === 'winner_takes_all') {
+            if (isAllForcedBottom) {
+              mainAppliedReasons.push('全员违约垫底主局作废');
+              break;
+            }
+            if (isTopTied) {
+              mainAppliedReasons.push('第一名并列主局作废');
+              break;
+            }
+            const winner = top;
+            for (const payer of ranked.slice(1)) {
+              transfers.push({
+                fromPlayerId: payer.playerId,
+                toPlayerId: winner.playerId,
+                amountCents: effectiveStake,
+                category: 'main',
+                note:
+                  n === 3
+                    ? '三人首位独收(2、3→第1)'
+                    : n === 2
+                    ? '首位独收(第2→第1)'
+                    : '首位独收(其余→第1)',
+              });
+            }
+            break;
+          }
+
+          if (n < 4 && rules.main.grab2Variant !== 'full_ladder') {
+            // Fallback for 3p: last pays first (1收2跑3出)
+            emitHeadTail(
+              n === 3 ? '1收2跑3出(第3→第1, 第2持平)' : '保中排位(末位→首位)'
+            );
             break;
           }
 

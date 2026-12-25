@@ -2,6 +2,7 @@ import {
   AdHocHook,
   Custom10pVariant,
   Grab1PayoutStyle,
+  Grab2Variant,
   MainMode,
   MainRuleConfig,
   MetricConfig,
@@ -51,6 +52,76 @@ export function assistantModeToMainMode(
       return INDIVIDUAL_WEB_MODES.includes(current) ? current : 'grab_1';
     default:
       return current;
+  }
+}
+
+/**
+ * Maps a desktop AssistantSetupPayload (including its selected soloPayout rule when in solo mode)
+ * onto the matching Web main mode & grab2Variant, preserving backward compatibility when soloPayout
+ * is absent (older desktop versions).
+ */
+export function assistantSetupToWebMainRule(
+  setup: Pick<AssistantSetupPayload, 'mode' | 'soloPayout'>,
+  currentMode: MainMode,
+  currentGrab2Variant: Grab2Variant
+): { mode: MainMode; grab2Variant: Grab2Variant } {
+  if (setup.mode === 'solo' && setup.soloPayout) {
+    switch (setup.soloPayout) {
+      case 'head_tail':
+        return { mode: 'grab_2', grab2Variant: 'head_tail' };
+      case 'winner_all':
+        return { mode: 'grab_2', grab2Variant: 'winner_takes_all' };
+      case 'keep_mid':
+        return { mode: 'grab_2', grab2Variant: 'keep3_paired' };
+      case 'grab_1':
+        return { mode: 'grab_1', grab2Variant: currentGrab2Variant };
+    }
+  }
+  return {
+    mode: assistantModeToMainMode(setup.mode, currentMode),
+    grab2Variant: currentGrab2Variant,
+  };
+}
+
+/** Formats a concise, accurate display badge for a Web main rule (showing the active grab2Variant). */
+export function formatWebMainRuleLabel(
+  main: Pick<MainRuleConfig, 'mode' | 'grab2Variant'>,
+  playerCount?: number
+): string {
+  switch (main.mode) {
+    case 'grab_1':
+      if (playerCount === 3) return '3给1、2';
+      if (playerCount === 4) return '3抓1';
+      return '4抓1';
+    case 'grab_2':
+      switch (main.grab2Variant) {
+        case 'head_tail':
+          return playerCount === 3 ? '1收2跑3出' : '首尾对决';
+        case 'winner_takes_all':
+          return playerCount === 3 ? '2、3给1' : '首位独收';
+        case 'keep3_paired':
+          return playerCount === 3 ? '1收2跑3出' : playerCount === 4 ? '2抓2对位' : '保三对位';
+        case 'keep3_pool_equal':
+          return '保三分池平分';
+        case 'keep3_pool_lucky':
+          return '保三随机分池';
+        case 'keep3_double_last':
+          return '保三加重';
+        case 'full_ladder':
+          return '全梯度排位';
+        default:
+          return '保三 / 2抓2';
+      }
+    case 'mode_212':
+      return '212 / 2v2';
+    case 'custom_10p':
+      return '10人内战';
+    case 'vote_culprit':
+      return '战犯 / 卧底';
+    case 'none':
+      return '仅互动玩法';
+    default:
+      return main.mode;
   }
 }
 
@@ -589,6 +660,8 @@ export function assistantSetupSignature(setup: AssistantSetupPayload | null | un
   if (!setup || !setup.active) return '';
   return JSON.stringify({
     m: setup.mode,
+    sp: setup.soloPayout || '',
+    rl: setup.ruleLabel || '',
     l: setup.groupsLocked,
     fo: Boolean(setup.floorOrdered),
     p: setup.players.map((p) => [p.name, p.group || '', p.floor || 0, p.factorPct, p.excluded]),

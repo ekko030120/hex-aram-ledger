@@ -523,12 +523,25 @@ export function validateAssistantSetupPayload(raw) {
     });
   }
   const active = raw.active === true && players.length > 0;
+  const rawSoloPayout =
+    typeof raw.soloPayout === 'string' ? raw.soloPayout.trim().toLowerCase() : '';
+  const soloPayout =
+    active &&
+    mode === 'solo' &&
+    (rawSoloPayout === 'grab_1' ||
+      rawSoloPayout === 'head_tail' ||
+      rawSoloPayout === 'winner_all' ||
+      rawSoloPayout === 'keep_mid')
+      ? rawSoloPayout
+      : undefined;
   return {
     ok: true,
     setup: {
       active,
       mode,
       modeLabel: clampText(raw.modeLabel, 24) || ASSISTANT_MODE_LABELS[mode],
+      ruleLabel: active ? clampText(raw.ruleLabel, 64) || undefined : undefined,
+      soloPayout,
       formula: active ? clampText(raw.formula, 160) : '',
       groupsLocked: raw.groupsLocked === true,
       floorOrdered: raw.floorOrdered === true,
@@ -646,6 +659,7 @@ export function validateNightBoardPayload(raw, nowMs = Date.now()) {
     board: {
       date: /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : '',
       unit: clampText(raw.unit, 12) || '分',
+      ruleLabel: clampText(raw.ruleLabel, 64) || undefined,
       rounds: count(raw.rounds),
       remakes: count(raw.remakes),
       // 电脑时钟快了也不能一直占着「最新一局」
@@ -1107,6 +1121,12 @@ export function createSyncServer(options = {}) {
     downloadsServed: 0,
     errors5xx: 0,
   };
+  function noteRouteError(route, code, err) {
+    if (code >= 500) {
+      metrics.errors5xx += 1;
+      console.error(`[sync-server] ${route} 5xx:`, err?.message || err);
+    }
+  }
   const limiter = createSlidingWindowLimiter();
 
   /** @type {Map<string, any>} */
@@ -2268,6 +2288,7 @@ export function createSyncServer(options = {}) {
           sendJson(res, 201, { ...buildPublicSnapshot(record), hostToken });
         } catch (err) {
           const code = err?.statusCode || 500;
+          noteRouteError('POST /api/rooms', code, err);
           sendJson(res, code, {
             error:
               code === 413
@@ -2534,6 +2555,7 @@ export function createSyncServer(options = {}) {
             });
           } catch (err) {
             const code = err?.statusCode || 500;
+            noteRouteError('POST /join-seat', code, err);
             sendJson(res, code, {
               error: code === 400 ? '无效的入座请求。' : '报名入座失败。',
             });
@@ -2626,6 +2648,7 @@ export function createSyncServer(options = {}) {
             sendJson(res, 200, buildPublicSnapshot(record));
           } catch (err) {
             const code = err?.statusCode || 500;
+            noteRouteError('PATCH /meta', code, err);
             sendJson(res, code, {
               error: code === 400 ? '无效的房间配置请求。' : '更新房间状态失败。',
             });
@@ -2695,6 +2718,7 @@ export function createSyncServer(options = {}) {
             sendJson(res, 200, { ok: true, roomCode });
           } catch (err) {
             const code = err?.statusCode || 500;
+            noteRouteError('DELETE /room', code, err);
             sendJson(res, code, { error: '删除云端房间失败。' });
           }
           return;
@@ -2812,6 +2836,7 @@ export function createSyncServer(options = {}) {
             });
           } catch (err) {
             const code = err?.statusCode || 500;
+            noteRouteError('PUT /room', code, err);
             sendJson(res, code, {
               error:
                 code === 413
@@ -2967,6 +2992,7 @@ export function createSyncServer(options = {}) {
             sendJson(res, 200, { ok: true, telemetry: validated.telemetry });
           } catch (err) {
             const code = err?.statusCode || 500;
+            noteRouteError('POST /live-telemetry', code, err);
             sendJson(res, code, {
               error: code === 400 ? '无效的实时遥测 JSON。' : '实时遥测推送失败。',
             });
@@ -3058,6 +3084,7 @@ export function createSyncServer(options = {}) {
             sendJson(res, 200, { ok: true, setup, changed });
           } catch (err) {
             const code = err?.statusCode || 500;
+            noteRouteError('POST /assistant-setup', code, err);
             sendJson(res, code, {
               error: code === 400 ? '无效的分组同步 JSON。' : '分组同步失败。',
             });
@@ -3110,7 +3137,8 @@ export function createSyncServer(options = {}) {
             if (held && held.source !== validated.source && !validated.takeOver) {
               // 两台电脑连着同一个房间时只认一台，否则总分会在两份结果之间来回跳。
               // 原来那台安静了一阵、这台又打了更新的一局，才自动换过来。
-              const silent = nowMs - Date.parse(held.seenAt) > nightBoardHoldMs;
+              const heldSeenMs = Date.parse(held.seenAt);
+              const silent = !Number.isFinite(heldSeenMs) || nowMs - heldSeenMs > nightBoardHoldMs;
               const newer =
                 !validated.cleared && validated.board.lastGameAtMs > held.board.lastGameAtMs;
               if (!silent || !newer) {
@@ -3174,6 +3202,7 @@ export function createSyncServer(options = {}) {
             sendJson(res, 200, { ok: true, changed });
           } catch (err) {
             const code = err?.statusCode || 500;
+            noteRouteError('POST /night-board', code, err);
             sendJson(res, code, {
               error: code === 400 ? '无效的今晚结果 JSON。' : '今晚结果同步失败。',
             });
@@ -3301,6 +3330,7 @@ export function createSyncServer(options = {}) {
             sendJson(res, 201, { ingest: validated.ingest, duplicate: false });
           } catch (err) {
             const code = err?.statusCode || 500;
+            noteRouteError('POST /ingest', code, err);
             sendJson(res, code, {
               error: code === 400 ? '无效的战绩 JSON。' : '战绩推送失败。',
             });
@@ -3368,6 +3398,7 @@ export function createSyncServer(options = {}) {
             sendJson(res, 200, { ok: true, ingestId });
           } catch (err) {
             const code = err?.statusCode || 500;
+            noteRouteError('POST /ingest/consume', code, err);
             sendJson(res, code, {
               error: code === 400 ? '无效的请求体。' : '更新待导入战绩状态失败。',
             });

@@ -1891,11 +1891,24 @@
     .ledger-line strong { color: var(--text); }
     .ledger-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
     .ledger-grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 14px; align-items: start; }
-    @media (max-width: 860px) { .ledger-grid { grid-template-columns: 1fr; } }
-    .ledger-rule-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px 12px; align-items: center; padding: 10px 12px; margin-bottom: 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-recess); }
-    .ledger-rule-form label { display: flex; align-items: center; gap: 6px; font-size: 12.5px; }
+    .ledger-grid > div { min-width: 0; }
+    .ledger-grid table { min-width: 0; }
+    .table-scroll { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+    @media (max-width: 860px) { .ledger-grid { grid-template-columns: minmax(0, 1fr); } }
+    .ledger-rule-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px 12px; align-items: center; padding: 10px 12px; margin-bottom: 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-recess); }
+    .ledger-rule-form label { display: flex; align-items: center; gap: 6px; font-size: 12.5px; min-width: 0; }
+    .ledger-rule-form label.rule-select-row { flex-wrap: wrap; }
+    .ledger-rule-form label.rule-check-row { align-items: flex-start; flex-wrap: nowrap; cursor: pointer; }
+    .ledger-rule-form label.rule-check-row input[type="checkbox"] { margin-top: 3px; flex-shrink: 0; }
     .ledger-rule-form input[type="text"], .ledger-rule-form input[type="number"] { width: 76px; }
-    .ledger-rule-form .wide { grid-column: 1 / -1; }
+    .ledger-rule-form select { max-width: 100%; min-width: 0; width: 100%; flex: 1 1 200px; }
+    .ledger-rule-form .wide { grid-column: 1 / -1; min-width: 0; }
+    .solo-rule-strip { display: none; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 8px 12px; margin-bottom: 10px; border: 1px solid var(--accent-border); border-radius: 10px; background: var(--accent-soft); font-size: 12.5px; }
+    .solo-rule-strip-left { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .solo-rule-pill { padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg-card); color: var(--text-sec); font-size: 12px; font-weight: 600; cursor: pointer; transition: all 0.14s; }
+    .solo-rule-pill:hover:not(:disabled) { border-color: var(--accent-border); color: var(--text); }
+    .solo-rule-pill.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .solo-rule-pill:disabled { opacity: 0.55; cursor: not-allowed; }
     .mini-icon-btn.armed { color: var(--danger); border-color: var(--danger); }
     .remark-btn { border: none; background: transparent; cursor: pointer; padding: 0 2px; font-size: 12px; opacity: 0.75; }
     .remark-btn:hover { opacity: 1; }
@@ -2348,7 +2361,7 @@
             <div class="mode-switch" role="group" aria-label="对局模式">
               <button type="button" class="mode-pill" data-mode="2+2+1" onclick="changeMode('2+2+1')" title="5 人：1-2楼一队、3楼单人×2、4-5楼一队；最低组给最高组，中间组不输不赢。不够 5 人自动各自为战">212</button>
               <button type="button" class="mode-pill" data-mode="2+2" onclick="changeMode('2+2')" title="4 人两两一队，第 5 人放场外把挂位">2+2</button>
-              <button type="button" class="mode-pill" data-mode="solo" onclick="changeMode('solo')" title="每人单独比，最低的给其余每人记一份（5 人就是 4抓1）">各自为战</button>
+              <button type="button" class="mode-pill" data-mode="solo" onclick="changeMode('solo')" title="每人单独比，可自选 抓1 / 1收2跑3出 / 首位独收（三人场 2、3给1）/ 保三对位 等记分口径">各自为战</button>
               <button type="button" class="mode-pill" data-mode="custom10" onclick="changeMode('custom10')">十人自定义</button>
             </div>
             <span class="factor-chip boosted" id="autoModeTag" style="display:none;" title="212 要 5 人、2+2 要 4 人；人不够时自动按各自为战算，人齐了自动回到你选的玩法"></span>
@@ -2368,6 +2381,8 @@
           <span><strong>计分口径：</strong><span id="modeFormulaText">加载中...</span></span>
           <span class="sub-tag">点玩家名旁 ✏️ 可自定义主播/好友昵称 · 路人点「路人」即不计入</span>
         </div>
+
+        <div class="solo-rule-strip" id="soloRuleQuickBar" role="group" aria-label="快捷切换记分口径"></div>
 
         <div class="steps-bar" id="stepsBar">
           <div class="step-chip" data-step="1"><span class="step-num">1</span><span>大厅自动同步</span></div>
@@ -2477,9 +2492,9 @@
             </div>
           </div>
           <div id="ledgerRuleForm" class="ledger-rule-form" style="display:none;">
-            <label>单位 <input type="text" id="ledgerUnitInput" maxlength="4" placeholder="分" /></label>
-            <label>主局每份 <input type="number" id="ledgerMainInput" min="0" step="0.5" /></label>
-            <label>单挑每份 <input type="number" id="ledgerHookInput" min="0" step="0.5" /></label>
+            <label>单位 <input type="text" id="ledgerUnitInput" maxlength="4" placeholder="分" oninput="updateLedgerRulePreview()" /></label>
+            <label>主局每份 <input type="number" id="ledgerMainInput" min="0" step="0.5" oninput="updateLedgerRulePreview()" /></label>
+            <label>单挑每份 <input type="number" id="ledgerHookInput" min="0" step="0.5" oninput="updateLedgerRulePreview()" /></label>
             <div class="btn-row wide" style="align-items:center;">
               <span class="sub-tag">快捷单位：</span>
               <button type="button" class="btn btn-sm" onclick="pickLedgerUnit('分')">分</button>
@@ -2487,8 +2502,24 @@
               <button type="button" class="btn btn-sm" onclick="pickLedgerUnit('羊')">羊</button>
               <button type="button" class="btn btn-sm" onclick="pickLedgerUnit('牛')">牛</button>
             </div>
-            <label class="wide"><input type="checkbox" id="ledgerAllPairsInput" /> 全员互挂：每两个人之间都比原始伤害，低的给高的记一份单挑（已单独挂的那对不重复算）</label>
-            <div class="sub-tag wide">各自为战：最低的给其余每人记一份主局（5 人就是 4抓1）。212 / 2+2：最低组给最高组，两人组每人一份、3楼单人两份，中间组持平。并列垫底或并列第一时主局作废，单挑照算。改规则会按新规则重算今晚每一局。</div>
+            <label class="wide rule-select-row">各自为战口径
+              <select id="ledgerSoloModeInput" onchange="updateLedgerRulePreview()">
+                <option value="grab_1">抓1（末位向其余每人各记1份；5人4抓1 / 4人3抓1 / 3人3给1、2）</option>
+                <option value="head_tail">1收2跑3出 / 首尾对决（末位向第1记1份，中间名次持平）</option>
+                <option value="winner_all">首位独收（其余每人各向第1记1份；3人即 2、3给1）</option>
+                <option value="keep_mid">保三 / 对位（5人第5→1、第4→2、第3持平；4人2抓2；3人1收2跑3出）</option>
+              </select>
+            </label>
+            <label class="wide rule-select-row">三人场专属口径
+              <select id="ledgerSolo3ModeInput" onchange="updateLedgerRulePreview()">
+                <option value="">跟随上方各自为战口径</option>
+                <option value="head_tail">1收2跑3出（第3向第1记1份，第2持平）</option>
+                <option value="winner_all">2、3 给 1（第2、3名各向第1记1份）</option>
+                <option value="grab_1">3 给 1、2（第3名向第1、2各记1份）</option>
+              </select>
+            </label>
+            <label class="wide rule-check-row"><input type="checkbox" id="ledgerAllPairsInput" /><span>全员互挂：每两个人之间都比原始伤害，低的给高的记一份单挑（已单独挂的那对不重复算）</span></label>
+            <div class="sub-tag wide" id="ledgerRulePreview">各自为战：最低的给其余每人记一份主局（5 人就是 4抓1）。212 / 2+2：最低组向最高组记分，两人组每人一份、3楼单人两份，中间组持平。关键名次并列时主局作废，单挑照算。改规则会按新规则重算今晚每一局。</div>
             <div class="btn-row wide">
               <button type="button" class="btn btn-primary btn-sm" onclick="saveLedgerRule()">保存并重算今晚</button>
               <button type="button" class="btn btn-sm" onclick="toggleLedgerRuleForm(false)">取消</button>
@@ -2502,7 +2533,7 @@
             <span class="panel-title">召唤师排名</span>
             <span class="sub-tag">按胜场 · 胜率 · 场均实际伤害排序</span>
           </div>
-          <div id="lbTableWrap"></div>
+          <div class="table-scroll" id="lbTableWrap"></div>
         </div>
 
         <div class="panel" id="lbHooksPanel" style="display:none;">
@@ -2691,7 +2722,7 @@
           <span class="sub-tag" id="sideUpdateStatusTag">检测中</span>
         </div>
         <div style="font-size:12px;color:var(--text-sec);" id="sideUpdateSummary">
-          当前版本 v2.6.0 · 支持内置校验与一键热更新
+          当前版本 v2.6.1 · 支持内置校验与一键热更新
         </div>
         <div class="btn-row">
           <button type="button" class="btn btn-sm" id="sideCheckUpdateBtn" onclick="checkForUpdates(true)">检查更新</button>
@@ -2711,7 +2742,7 @@
       <div class="side-sec">
         <div class="side-sec-title">
           <span>客户端连接诊断</span>
-          <span class="sub-tag" id="verTag">v2.6.0</span>
+          <span class="sub-tag" id="verTag">v2.6.1</span>
         </div>
         <div class="diag-row"><span>本机客户端 (LCU)</span><strong id="diagLcu">检测中</strong></div>
         <div class="diag-row"><span>WebSocket 实时流</span><strong id="diagWs">待机</strong></div>
@@ -3805,6 +3836,7 @@
       const allPlayers = dmg.players || [];
       const activePlayers = allPlayers.filter(p => !p.excluded);
       const excludedPlayers = allPlayers.filter(p => p.excluded);
+      renderSoloRuleQuickBar(dmg, isSoloMode, activePlayers.length, readOnly);
 
       const groupActionBtns = document.getElementById('groupActionBtns');
       if (groupActionBtns) groupActionBtns.style.display = (isSoloMode || activePlayers.length < 2) ? 'none' : 'flex';
@@ -4026,7 +4058,7 @@
                   <span>各自为战 · 参战名单</span>
                   <span class="factor-chip boosted">共 ${activePlayers.length} 人 · 不分组</span>
                 </div>
-                <span class="sub-tag">赛后按个人计分排名，最低的给其余每人记一份主局${activePlayers.length === 5 ? '（4抓1）' : ''}</span>
+                <span class="sub-tag">${esc(soloRosterHintText(dmg.ledgerRule, activePlayers.length))}</span>
               </div>
               <div class="solo-roster-grid">${soloRows || '<div class="sub-tag">等待加入参战玩家...</div>'}</div>
             </div>
@@ -4988,11 +5020,18 @@
       const chips = Object.keys(net).sort((a, b) => net[b] - net[a]).map(k =>
         `<span class="factor-chip ${net[k] > 0 ? 'boosted' : ''}">${esc(names[k])} ${fmtLedgerSigned(net[k])}</span>`
       ).join('');
+      const roundCount = (r.groups || []).filter(g => (g.players || []).length > 0).length;
+      const soloTag = (r.mode === 'solo' && roundCount >= 3)
+        ? ` · 口径：${soloRuleShortLabel(effectiveSoloRuleFor(rule, roundCount), roundCount)}`
+        : '';
+      const switchBtnHtml = (r.mode === 'solo' && roundCount >= 3 && !isReadOnlyCheckout())
+        ? `<button type="button" class="btn btn-sm" style="margin-left:6px;padding:2px 8px;font-size:11px;" onclick="openLedgerRulePanel()">切换口径</button>`
+        : '';
       return `
         <div class="panel" style="margin-top:12px;">
           <div class="panel-head">
             <span class="panel-title" style="display:inline-flex;align-items:center;gap:6px;"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M8 7h8"/><path d="M8 11h8"/><path d="M8 15h5"/></svg>本局算分 · 自动累计</span>
-            <span class="sub-tag">散场在「总榜」统一清分 · 主局 ${fmtLedger(rule.mainStake)}${esc(unit)} · 单挑 ${fmtLedger(rule.hookStake)}${esc(unit)}</span>
+            <span class="sub-tag">散场在「总榜」统一清分 · 主局 ${fmtLedger(rule.mainStake)}${esc(unit)} · 单挑 ${fmtLedger(rule.hookStake)}${esc(unit)}${esc(soloTag)}${switchBtnHtml}</span>
           </div>
           ${lines.length ? `<div class="ledger-lines">${lines.map(ln => `
             <div class="ledger-line"><span>${esc(ln.fromName)} → ${esc(ln.toName)}</span><strong>${fmtLedger(ln.amount)} ${esc(unit)}</strong><span class="sub-tag">${esc(ln.note || '')}</span></div>`).join('')}
@@ -5008,6 +5047,7 @@
       const readOnly = isReadOnlyCheckout();
       const lrBtn = document.getElementById('ledgerRuleBtn');
       if (lrBtn) lrBtn.disabled = readOnly;
+      if (readOnly) toggleLedgerRuleForm(false);
       const rtBtn = document.getElementById('resetTonightBtn');
       if (rtBtn && !state.resetArmed) {
         rtBtn.textContent = readOnly ? '归档并退出离线清分' : '结束今晚 · 存档';
@@ -5182,6 +5222,170 @@
       }
     }
 
+    function normalizeSoloModeVal(m) {
+      return (m === 'head_tail' || m === 'winner_all' || m === 'keep_mid') ? m : 'grab_1';
+    }
+
+    function normalizeSolo3ModeVal(m) {
+      if (m === 'grab_1' || m === 'head_tail' || m === 'winner_all') return m;
+      if (m === 'keep_mid') return 'head_tail';
+      return '';
+    }
+
+    function effectiveSoloRuleFor(rule, count) {
+      const r = rule || {};
+      if (count === 3) {
+        const s3 = normalizeSolo3ModeVal(r.solo3Mode);
+        if (s3) return s3;
+      }
+      return normalizeSoloModeVal(r.soloMode);
+    }
+
+    function soloRuleShortLabel(mode, count) {
+      switch (normalizeSoloModeVal(mode)) {
+        case 'head_tail': return count === 3 ? '1收2跑3出' : '首尾对决';
+        case 'winner_all': return count === 3 ? '2、3给1' : '首位独收';
+        case 'keep_mid': return count === 3 ? '1收2跑3出' : (count === 4 ? '2抓2对位' : '保三对位');
+        default: return count === 3 ? '3给1、2' : (count === 4 ? '3抓1' : (count === 5 ? '4抓1' : '抓1'));
+      }
+    }
+
+    function soloRosterHintText(rule, count) {
+      if (count <= 2) {
+        return '赛后按个人计分排名，较低者向较高者记一份主局';
+      }
+      const eff = effectiveSoloRuleFor(rule, count);
+      switch (eff) {
+        case 'head_tail':
+          return count === 3
+            ? '赛后按个人计分排名，第3名向第1名记一份，第2名持平（1收2跑3出）'
+            : '赛后按个人计分排名，末位向第1名记一份，中间名次持平（首尾对决）';
+        case 'winner_all':
+          return count === 3
+            ? '赛后按个人计分排名，第2、3名各向第1名记一份主局（2、3给1）'
+            : '赛后按个人计分排名，其余每人各向第1名记一份主局（首位独收）';
+        case 'keep_mid':
+          if (count === 3) return '赛后按个人计分排名，第3名向第1名记一份，第2名持平（1收2跑3出）';
+          if (count === 4) return '赛后按个人计分排名，第4→第1、第3→第2各记一份（2抓2对位）';
+          return '赛后按个人计分排名，末两位向头两位对位记分，中间名次持平（保三对位）';
+        default:
+          return count === 3
+            ? '赛后按个人计分排名，第3名向第1、2名各记一份主局（3给1、2）'
+            : `赛后按个人计分排名，最低的给其余每人记一份主局${count === 5 ? '（4抓1）' : count === 4 ? '（3抓1）' : ''}`;
+      }
+    }
+
+    function soloRuleSummaryText(rule) {
+      const sm = normalizeSoloModeVal(rule?.soloMode);
+      const s3 = normalizeSolo3ModeVal(rule?.solo3Mode);
+      const sm3 = sm === 'keep_mid' ? 'head_tail' : sm;
+      const parts = [];
+      parts.push(`各自为战 ${soloRuleShortLabel(sm, 0)}`);
+      if (s3 && s3 !== sm3) {
+        parts.push(`三人场 ${soloRuleShortLabel(s3, 3)}`);
+      }
+      return parts.join(' · ');
+    }
+
+    function renderSoloRuleQuickBar(dmg, isSoloMode, activeCount, readOnly) {
+      const bar = document.getElementById('soloRuleQuickBar');
+      if (!bar) return;
+      if (!isSoloMode || activeCount < 3) {
+        bar.style.display = 'none';
+        return;
+      }
+      const rule = dmg.ledgerRule || {};
+      const eff = effectiveSoloRuleFor(rule, activeCount);
+      const is3p = activeCount === 3;
+      const curKey = is3p && eff === 'keep_mid' ? 'head_tail' : eff;
+      const opts = is3p
+        ? [
+            { k: 'grab_1', label: '3给1、2', tip: '第3名向第1、2名各记1份（+1 / +1 / -2）' },
+            { k: 'head_tail', label: '1收2跑3出', tip: '第3名向第1名记1份，第2名持平（+1 / 0 / -1）' },
+            { k: 'winner_all', label: '2、3给1', tip: '第2、3名各向第1名记1份（+2 / -1 / -1）' },
+          ]
+        : [
+            { k: 'grab_1', label: activeCount === 4 ? '3抓1' : (activeCount === 5 ? '4抓1' : '抓1'), tip: '末位向其余每人各记1份' },
+            { k: 'head_tail', label: '首尾对决', tip: '末位向第1名记1份，中间名次持平' },
+            { k: 'winner_all', label: '首位独收', tip: '其余每人各向第1名记1份' },
+            { k: 'keep_mid', label: activeCount === 4 ? '2抓2对位' : '保三对位', tip: '末两位向头两位对位记分，中间名次持平' },
+          ];
+      const heading = is3p ? '三人场记分口径：' : `各自为战口径（${activeCount}人）：`;
+      bar.style.display = 'flex';
+      setHTML(bar, `
+        <div class="solo-rule-strip-left">
+          <strong style="color:var(--text);">${heading}</strong>
+          ${opts.map(o => `<button type="button" class="solo-rule-pill ${curKey === o.k ? 'active' : ''}" ${readOnly ? 'disabled' : ''} title="${esc(o.tip)}" onclick="quickSetSoloRule('${o.k}', ${is3p ? 'true' : 'false'})">${esc(o.label)}</button>`).join('')}
+        </div>
+        <button type="button" class="btn btn-sm" ${readOnly ? 'disabled' : ''} onclick="openLedgerRulePanel()">更多算分规则</button>
+      `);
+    }
+
+    async function quickSetSoloRule(modeVal, is3p) {
+      if (isReadOnlyCheckout()) return;
+      const rule = state.damage?.ledgerRule || {};
+      const keepStake = (val) => (typeof val === 'number' && Number.isFinite(val) && val >= 0) ? val : 100;
+      const payload = {
+        unit: rule.unit || '分',
+        mainStake: keepStake(rule.mainStake),
+        hookStake: keepStake(rule.hookStake),
+        allPairsHook: Boolean(rule.allPairsHook),
+        soloMode: is3p ? normalizeSoloModeVal(rule.soloMode) : normalizeSoloModeVal(modeVal),
+        solo3Mode: is3p ? normalizeSolo3ModeVal(modeVal) : normalizeSolo3ModeVal(rule.solo3Mode),
+      };
+      try {
+        state.damage = await postJSON('/api/damage/ledger-rule', payload);
+        const form = document.getElementById('ledgerRuleForm');
+        if (form && form.style.display !== 'none') {
+          const nextRule = state.damage?.ledgerRule || payload;
+          const smEl = document.getElementById('ledgerSoloModeInput');
+          const s3El = document.getElementById('ledgerSolo3ModeInput');
+          if (smEl) smEl.value = normalizeSoloModeVal(nextRule.soloMode);
+          if (s3El) s3El.value = normalizeSolo3ModeVal(nextRule.solo3Mode);
+          updateLedgerRulePreview();
+        }
+        renderAll();
+        const lbl = soloRuleShortLabel(modeVal, is3p ? 3 : (state.damage?.players || []).filter(p => !p.excluded).length);
+        showToast(is3p ? `三人场口径已切为「${lbl}」，今晚对局已实时重算` : `各自为战口径已切为「${lbl}」，今晚对局已实时重算`);
+      } catch (e) { showToast(e.message); }
+    }
+
+    function openLedgerRulePanel() {
+      if (isReadOnlyCheckout()) return;
+      switchTab(2);
+      toggleLedgerRuleForm(true);
+      const panel = document.getElementById('nightLedgerPanel');
+      if (panel) panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    function updateLedgerRulePreview() {
+      const el = document.getElementById('ledgerRulePreview');
+      if (!el) return;
+      const unit = (document.getElementById('ledgerUnitInput')?.value || '').trim() || '分';
+      const stakeNum = Number(document.getElementById('ledgerMainInput')?.value);
+      const s = Number.isFinite(stakeNum) && stakeNum >= 0 ? stakeNum : 1;
+      const fmtS = (mult) => {
+        const v = Math.round(s * mult * 100) / 100;
+        return Number.isInteger(v) ? String(v) : String(v);
+      };
+      const sm = normalizeSoloModeVal(document.getElementById('ledgerSoloModeInput')?.value);
+      const s3Raw = normalizeSolo3ModeVal(document.getElementById('ledgerSolo3ModeInput')?.value);
+      const eff3 = s3Raw || (sm === 'keep_mid' ? 'head_tail' : sm);
+      const desc3 = eff3 === 'head_tail'
+        ? `3人场：第1 +${fmtS(1)}、第2 持平(0)、第3 -${fmtS(1)}${unit}（1收2跑3出）`
+        : eff3 === 'winner_all'
+        ? `3人场：第1 +${fmtS(2)}、第2 -${fmtS(1)}、第3 -${fmtS(1)}${unit}（2、3给1）`
+        : `3人场：第1 +${fmtS(1)}、第2 +${fmtS(1)}、第3 -${fmtS(2)}${unit}（3给1、2）`;
+      const desc5 = sm === 'head_tail'
+        ? `5人各自为战：第1 +${fmtS(1)}、中间持平、第5 -${fmtS(1)}${unit}`
+        : sm === 'winner_all'
+        ? `5人各自为战：第1 +${fmtS(4)}、其余各 -${fmtS(1)}${unit}`
+        : sm === 'keep_mid'
+        ? `5人各自为战：第1/2 各+${fmtS(1)}、第3 持平、第4/5 各-${fmtS(1)}${unit}`
+        : `5人各自为战：第1~4 各+${fmtS(1)}、第5 -${fmtS(4)}${unit}`;
+      el.textContent = `${desc3}；${desc5}。212 / 2+2：最低组向最高组记分，两人组每人 ${fmtS(1)}${unit}、3楼单人 ${fmtS(2)}${unit}，中间组持平。关键名次并列时主局作废，单挑照算。`;
+    }
+
     // 今晚算分: every person's net points and the minimum-step clearance plan.
     function renderNightLedger(dmg) {
       const wrap = document.getElementById('nightLedgerWrap');
@@ -5191,7 +5395,7 @@
       const unit = (nl.rule && nl.rule.unit) || ledgerUnit(dmg);
       const summary = document.getElementById('ledgerRuleSummary');
       if (summary) {
-        summary.textContent = `主局 ${fmtLedger(rule.mainStake)}${unit} · 单挑 ${fmtLedger(rule.hookStake)}${unit}${rule.allPairsHook ? ' · 全员互挂' : ''} · 每局自动累计`;
+        summary.textContent = `主局 ${fmtLedger(rule.mainStake)}${unit} · 单挑 ${fmtLedger(rule.hookStake)}${unit} · ${soloRuleSummaryText(rule)}${rule.allPairsHook ? ' · 全员互挂' : ''} · 每局自动累计`;
       }
       const copyBtn = document.getElementById('copyNightLedgerBtn');
       if (copyBtn) copyBtn.disabled = !nl.text;
@@ -5209,10 +5413,12 @@
       setHTML(wrap, `
         <div class="ledger-grid">
           <div>
-            <table>
-              <thead><tr><th>谁</th><th class="num">局数</th><th class="num">今晚净分</th></tr></thead>
-              <tbody>${rows}</tbody>
-            </table>
+            <div class="table-scroll">
+              <table>
+                <thead><tr><th>谁</th><th class="num">局数</th><th class="num">今晚净分</th></tr></thead>
+                <tbody>${rows}</tbody>
+              </table>
+            </div>
             <div class="sub-tag" style="margin:6px 2px 0;">同一个人用了几个号？在「结算」页点名字旁 ✏️ 写同一个备注，就会合成一行。</div>
           </div>
           <div>
@@ -5228,6 +5434,7 @@
       const inp = document.getElementById('ledgerUnitInput');
       if (inp) {
         inp.value = unit;
+        updateLedgerRulePreview();
         inp.focus();
       }
     }
@@ -5236,12 +5443,19 @@
       const form = document.getElementById('ledgerRuleForm');
       if (!form) return;
       const open = typeof force === 'boolean' ? force : form.style.display === 'none';
+      if (open && isReadOnlyCheckout()) {
+        form.style.display = 'none';
+        return;
+      }
       if (open) {
         const rule = state.damage?.ledgerRule || {};
         document.getElementById('ledgerUnitInput').value = rule.unit || '分';
         document.getElementById('ledgerMainInput').value = String((Number(rule.mainStake) || 0) / 100);
         document.getElementById('ledgerHookInput').value = String((Number(rule.hookStake) || 0) / 100);
+        document.getElementById('ledgerSoloModeInput').value = normalizeSoloModeVal(rule.soloMode);
+        document.getElementById('ledgerSolo3ModeInput').value = normalizeSolo3ModeVal(rule.solo3Mode);
         document.getElementById('ledgerAllPairsInput').checked = Boolean(rule.allPairsHook);
+        updateLedgerRulePreview();
       }
       form.style.display = open ? 'grid' : 'none';
     }
@@ -5256,6 +5470,8 @@
           unit: document.getElementById('ledgerUnitInput').value.trim(),
           mainStake: toHundredths('ledgerMainInput'),
           hookStake: toHundredths('ledgerHookInput'),
+          soloMode: normalizeSoloModeVal(document.getElementById('ledgerSoloModeInput').value),
+          solo3Mode: normalizeSolo3ModeVal(document.getElementById('ledgerSolo3ModeInput').value),
           allPairsHook: document.getElementById('ledgerAllPairsInput').checked
         });
         toggleLedgerRuleForm(false);
@@ -5417,7 +5633,7 @@
     function renderSideDiagnostics() {
       const sys = state.sys;
       if (!sys) return;
-      document.getElementById('verTag').textContent = 'v' + (sys.version || '2.6.0');
+      document.getElementById('verTag').textContent = 'v' + (sys.version || '2.6.1');
       const autoSoloChk = document.getElementById('autoRecordSoloChk');
       if (autoSoloChk) autoSoloChk.checked = Boolean(sys.autoRecordSolo);
       const sepLedgersChk = document.getElementById('separateLedgersChk');
@@ -7498,7 +7714,7 @@
         }
       }
       if (sideSum) {
-        const curV = u.currentVersion || sys.version || '2.6.0';
+        const curV = u.currentVersion || sys.version || '2.6.1';
         const checked = u.checkedAt ? ` · 上次检查 ${u.checkedAt}` : '';
         if (u.updateAvailable && u.latestVersion) {
           sideSum.textContent = `当前 v${curV} → 最新 v${u.latestVersion}${u.downloadSize ? ' (' + fmtMB(u.downloadSize) + ')' : ''}${checked}`;
@@ -7638,7 +7854,7 @@
         } else if (res.phase === 'error') {
           showToast('检查更新失败：' + (res.error || '网络异常'));
         } else {
-          showToast(`当前 v${res.currentVersion || state.sys?.version || '2.6.0'} 已是最新版本`);
+          showToast(`当前 v${res.currentVersion || state.sys?.version || '2.6.1'} 已是最新版本`);
         }
       } catch (e) {
         showToast('检查更新失败：' + e.message);

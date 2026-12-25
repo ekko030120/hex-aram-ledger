@@ -137,17 +137,32 @@ func TestDesktopAllDemoReportsZeroSensitiveWords(t *testing.T) {
 			t.Fatalf("LoadDemoPreset(%s): %v", preset, err)
 		}
 		eng.OpenDemoVote()
-		snap := eng.Snapshot()
-		assertNoSensitiveWords(t, preset+":modeFormula", snap.ModeFormula)
-		assertNoSensitiveWords(t, preset+":leaderboardText", snap.Leaderboard.LeaderboardText)
-		assertNoSensitiveWords(t, preset+":nightLedgerText", snap.NightLedger.Text)
-		if snap.ActiveRound != nil {
-			assertNoSensitiveWords(t, preset+":roundReport", snap.ActiveRound.ReportText)
-			assertNoSensitiveWords(t, preset+":formulaSummary", snap.ActiveRound.FormulaSummary)
-			assertNoSensitiveWords(t, preset+":ledgerNote", snap.ActiveRound.LedgerNote)
-		}
-		if snap.ActiveVote != nil {
-			assertNoSensitiveWords(t, preset+":voteReason", snap.ActiveVote.Reason)
+		for _, soloMode := range []damage.SoloPayoutMode{
+			damage.SoloPayoutGrab1,
+			damage.SoloPayoutHeadTail,
+			damage.SoloPayoutWinnerTakesAll,
+			damage.SoloPayoutKeepMid,
+		} {
+			eng.SetLedgerRule(damage.LedgerRule{
+				Unit:      "分",
+				MainStake: 100,
+				HookStake: 100,
+				SoloMode:  soloMode,
+				Solo3Mode: soloMode,
+			})
+			snap := eng.Snapshot()
+			tag := preset + ":" + string(soloMode)
+			assertNoSensitiveWords(t, tag+":modeFormula", snap.ModeFormula)
+			assertNoSensitiveWords(t, tag+":leaderboardText", snap.Leaderboard.LeaderboardText)
+			assertNoSensitiveWords(t, tag+":nightLedgerText", snap.NightLedger.Text)
+			if snap.ActiveRound != nil {
+				assertNoSensitiveWords(t, tag+":roundReport", snap.ActiveRound.ReportText)
+				assertNoSensitiveWords(t, tag+":formulaSummary", snap.ActiveRound.FormulaSummary)
+				assertNoSensitiveWords(t, tag+":ledgerNote", snap.ActiveRound.LedgerNote)
+			}
+			if snap.ActiveVote != nil {
+				assertNoSensitiveWords(t, tag+":voteReason", snap.ActiveVote.Reason)
+			}
 		}
 	}
 }

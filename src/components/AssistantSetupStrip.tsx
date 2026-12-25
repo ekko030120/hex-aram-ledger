@@ -1,25 +1,19 @@
 import { Monitor, RefreshCw } from 'lucide-react';
-import { MainMode } from '../engine/types';
+import { Grab2Variant, MainMode } from '../engine/types';
 import {
   ASSISTANT_MODE_LABELS,
-  assistantModeToMainMode,
+  assistantSetupToWebMainRule,
   formatFactorPct,
+  formatWebMainRuleLabel,
   groupAssistantSetup,
 } from '../sync/assistantSetup';
 import { AssistantSetupPayload } from '../sync/types';
 
-const WEB_MODE_LABELS: Record<MainMode, string> = {
-  grab_1: '4抓1',
-  grab_2: '保三 / 2抓2',
-  mode_212: '212 / 2v2',
-  custom_10p: '10人内战',
-  vote_culprit: '战犯 / 卧底',
-  none: '仅互动玩法',
-};
-
 interface AssistantSetupStripProps {
   setup: AssistantSetupPayload;
   webMode: MainMode;
+  webGrab2Variant?: Grab2Variant;
+  playerCount?: number;
   canAlign: boolean;
   alignNote?: string | null;
   onAlign?: () => void;
@@ -34,15 +28,25 @@ interface AssistantSetupStripProps {
 export function AssistantSetupStrip({
   setup,
   webMode,
+  webGrab2Variant = 'keep3_paired',
+  playerCount,
   canAlign,
   alignNote,
   onAlign,
   autoScored = false,
 }: AssistantSetupStripProps) {
   const sections = groupAssistantSetup(setup);
-  const targetWebMode = assistantModeToMainMode(setup.mode, webMode);
-  const modeMismatch = targetWebMode !== webMode;
+  const targetWebRule = assistantSetupToWebMainRule(setup, webMode, webGrab2Variant);
+  const modeMismatch =
+    targetWebRule.mode !== webMode ||
+    (targetWebRule.mode === 'grab_2' && targetWebRule.grab2Variant !== webGrab2Variant);
   const modeLabel = ASSISTANT_MODE_LABELS[setup.mode] || setup.modeLabel || setup.mode;
+  const setupDescLabel =
+    setup.mode === 'solo' && setup.ruleLabel ? `${modeLabel}（${setup.ruleLabel}）` : modeLabel;
+  const webRuleLabel = formatWebMainRuleLabel(
+    { mode: webMode, grab2Variant: webGrab2Variant },
+    playerCount
+  );
 
   return (
     <section
@@ -55,6 +59,11 @@ export function AssistantSetupStrip({
             <Monitor className="w-3 h-3" aria-hidden="true" />
             电脑助手 · {modeLabel}
           </span>
+          {setup.mode === 'solo' && setup.ruleLabel && (
+            <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/15 border border-emerald-400/40 text-emerald-200">
+              口径：{setup.ruleLabel}
+            </span>
+          )}
           {setup.mode !== 'solo' && (
             <span
               className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${
@@ -142,8 +151,8 @@ export function AssistantSetupStrip({
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/[0.06]">
           <span className={`text-[11px] ${modeMismatch ? 'text-amber-200' : 'text-zinc-400'}`}>
             {modeMismatch
-              ? `网页本局当前是「${WEB_MODE_LABELS[webMode]}」，和助手的「${modeLabel}」不一致`
-              : alignNote || `网页本局按「${WEB_MODE_LABELS[webMode]}」计算，赛后导入会自动按以上分组`}
+              ? `网页本局当前是「${webRuleLabel}」，和助手的「${setupDescLabel}」不一致`
+              : alignNote || `网页本局按「${webRuleLabel}」计算，赛后导入会自动按以上分组`}
           </span>
           {canAlign && onAlign && (
             <button

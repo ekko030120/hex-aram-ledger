@@ -172,6 +172,8 @@ export type MainMode =
 export type Grab1PayoutStyle = 'per_winner' | 'pool_equal' | 'pool_lucky';
 export type Grab2Variant =
   | 'keep3_paired'
+  | 'head_tail'
+  | 'winner_takes_all'
   | 'keep3_pool_equal'
   | 'keep3_pool_lucky'
   | 'keep3_double_last'

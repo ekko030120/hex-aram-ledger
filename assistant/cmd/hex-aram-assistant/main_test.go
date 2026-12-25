@@ -1435,3 +1435,88 @@ func (p *panicOnReadBody) Read(_ []byte) (int, error) {
 }
 
 func (p *panicOnReadBody) Close() error { return nil }
+
+func TestV261_SoloScoringRuleHTTPAPIAndUIElements(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	eng := engine.New(engine.Options{ConfigDir: t.TempDir(), DisableAutoUpdate: true})
+	defer eng.Close()
+	if err := eng.Damage().SetManualRoster([]string{"甲", "乙", "丙"}, 0); err != nil {
+		t.Fatal(err)
+	}
+	h := buildHandler(ctx, eng, 24680, cancel)
+	post := func(path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:24680"+path, strings.NewReader(body))
+		req.Host = "127.0.0.1:24680"
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Settle a 3-player round
+	recSettle := post("/api/damage/settle", `{"mode":"solo","players":[{"name":"甲","rawDamage":45000},{"name":"乙","rawDamage":30000},{"name":"丙","rawDamage":15000}]}`)
+	if recSettle.Code != http.StatusOK {
+		t.Fatalf("settle failed: %d %s", recSettle.Code, recSettle.Body.String())
+	}
+
+	// Switch to 1收2跑3出 via solo3Mode
+	recHT := post("/api/damage/ledger-rule", `{"unit":"鸡","mainStake":100,"hookStake":100,"soloMode":"grab_1","solo3Mode":"head_tail","allPairsHook":false}`)
+	if recHT.Code != http.StatusOK {
+		t.Fatalf("ledger-rule head_tail failed: %d %s", recHT.Code, recHT.Body.String())
+	}
+	var snapHT damage.StateSnapshot
+	if err := json.Unmarshal(recHT.Body.Bytes(), &snapHT); err != nil {
+		t.Fatal(err)
+	}
+	if snapHT.LedgerRule.Solo3Mode != damage.SoloPayoutHeadTail || !strings.Contains(snapHT.ModeFormula, "1收2跑3出") {
+		t.Fatalf("unexpected head_tail snapshot: rule=%+v formula=%q", snapHT.LedgerRule, snapHT.ModeFormula)
+	}
+	netMap := func(s damage.StateSnapshot) map[string]int {
+		m := map[string]int{}
+		for _, b := range s.NightLedger.Balances {
+			m[b.Name] = b.Net
+		}
+		return m
+	}
+	gotHT := netMap(snapHT)
+	if gotHT["甲"] != 100 || gotHT["乙"] != 0 || gotHT["丙"] != -100 {
+		t.Fatalf("expected 1收2跑3出 (+100/0/-100), got %v", gotHT)
+	}
+
+	// Switch to 三人场 2、3给1 via solo3Mode=winner_all
+	recWTA := post("/api/damage/ledger-rule", `{"unit":"鸡","mainStake":100,"hookStake":100,"soloMode":"grab_1","solo3Mode":"winner_all","allPairsHook":false}`)
+	if recWTA.Code != http.StatusOK {
+		t.Fatalf("ledger-rule winner_all failed: %d %s", recWTA.Code, recWTA.Body.String())
+	}
+	var snapWTA damage.StateSnapshot
+	if err := json.Unmarshal(recWTA.Body.Bytes(), &snapWTA); err != nil {
+		t.Fatal(err)
+	}
+	gotWTA := netMap(snapWTA)
+	if gotWTA["甲"] != 200 || gotWTA["乙"] != -100 || gotWTA["丙"] != -100 {
+		t.Fatalf("expected 三人场 2、3给1 (+200/-100/-100), got %v", gotWTA)
+	}
+	if snapWTA.ActiveRound == nil || !strings.Contains(snapWTA.ActiveRound.FormulaSummary, "2、3给1") {
+		t.Fatalf("expected ActiveRound FormulaSummary updated to 2、3给1, got %+v", snapWTA.ActiveRound)
+	}
+
+	// Verify embedded index.html exposes the new solo rule quick switcher and form controls
+	reqIdx := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:24680/", nil)
+	reqIdx.Host = "127.0.0.1:24680"
+	recIdx := httptest.NewRecorder()
+	h.ServeHTTP(recIdx, reqIdx)
+	html := recIdx.Body.String()
+	for _, needle := range []string{
+		`id="soloRuleQuickBar"`,
+		`id="ledgerSoloModeInput"`,
+		`id="ledgerSolo3ModeInput"`,
+		`quickSetSoloRule`,
+		`1收2跑3出`,
+		`2、3 给 1`,
+	} {
+		if !strings.Contains(html, needle) {
+			t.Errorf("expected desktop index.html to contain %s", needle)
+		}
+	}
+}

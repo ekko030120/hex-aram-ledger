@@ -660,3 +660,42 @@ func TestDisconnectNotificationAndCustom10GroupMapping(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildAssistantSetupAndHUDForSoloPayoutModes(t *testing.T) {
+	eng := New(Options{ConfigDir: t.TempDir(), DisableAutoUpdate: true})
+	defer eng.Close()
+
+	if err := eng.Damage().SetManualRoster([]string{"甲", "乙", "丙"}, 0); err != nil {
+		t.Fatal(err)
+	}
+	eng.Damage().SetLedgerRule(damage.LedgerRule{
+		Unit:      "鸡",
+		MainStake: 100,
+		HookStake: 100,
+		SoloMode:  damage.SoloPayoutKeepMid,
+		Solo3Mode: "",
+	})
+	setup := eng.BuildAssistantSetup()
+	if !setup.Active || setup.Mode != "solo" || setup.SoloPayout != "head_tail" || setup.RuleLabel != "三人场·1收2跑3出" {
+		t.Fatalf("3p keep_mid should canonicalize to head_tail + 三人场·1收2跑3出, got %+v", setup)
+	}
+	title, sub := hudSetupLines(eng.Damage().Snapshot())
+	if !strings.Contains(title, "1收2跑3出") || !strings.Contains(sub, "甲") {
+		t.Fatalf("expected HUD title to show active 3p solo rule, got %q / %q", title, sub)
+	}
+
+	eng.Damage().SetLedgerRule(damage.LedgerRule{
+		Unit:      "鸡",
+		MainStake: 100,
+		HookStake: 100,
+		SoloMode:  damage.SoloPayoutGrab1,
+		Solo3Mode: damage.SoloPayoutWinnerTakesAll,
+	})
+	setup2 := eng.BuildAssistantSetup()
+	if setup2.SoloPayout != "winner_all" || setup2.RuleLabel != "三人场·2、3给1" {
+		t.Fatalf("3p winner_all expected soloPayout=winner_all + 三人场·2、3给1, got %+v", setup2)
+	}
+	if setupSignature(setup) == setupSignature(setup2) {
+		t.Fatalf("expected setupSignature to change when SoloPayout changes")
+	}
+}

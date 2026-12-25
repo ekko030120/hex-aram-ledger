@@ -104,9 +104,61 @@ describe('POST /api/rooms/:code/night-board', () => {
     expect(shown!.games[0].players.map((p) => p.net)).toEqual([100, -100]);
     expect(JSON.stringify(shown)).not.toContain('pc-one');
 
+    // ruleLabel round-trips cleanly through /night-board and /assistant-setup
+    expect(
+      (await push(base, board(1, { ruleLabel: '三人场·2、3给1' }))).status
+    ).toBe(200);
+    expect((await read(base))!.ruleLabel).toBe('三人场·2、3给1');
+    const setupRes = await fetch(
+      `${base}/api/rooms/NIGHT1/assistant-setup`,
+      json({
+        active: true,
+        mode: 'solo',
+        modeLabel: '各自为战',
+        ruleLabel: '三人场·1收2跑3出',
+        soloPayout: 'head_tail',
+        players: [
+          { name: '阿乐', factorPct: 100 },
+          { name: '老陈', factorPct: 100 },
+          { name: '小宝', factorPct: 100 },
+        ],
+      })
+    );
+    expect(setupRes.status).toBe(200);
+    const snapWithSetup = (await (await fetch(`${base}/api/rooms/NIGHT1`)).json()) as {
+      assistantSetup: { ruleLabel?: string; soloPayout?: string } | null;
+    };
+    expect(snapWithSetup.assistantSetup?.ruleLabel).toBe('三人场·1收2跑3出');
+    expect(snapWithSetup.assistantSetup?.soloPayout).toBe('head_tail');
+
+    // Invalid soloPayout values are dropped safely
+    const badPayoutRes = await fetch(
+      `${base}/api/rooms/NIGHT1/assistant-setup`,
+      json({
+        active: true,
+        mode: 'solo',
+        modeLabel: '各自为战',
+        soloPayout: 'unknown_mode',
+        players: [{ name: '阿乐', factorPct: 100 }],
+      })
+    );
+    expect(badPayoutRes.status).toBe(200);
+    const snapBadPayout = (await (await fetch(`${base}/api/rooms/NIGHT1`)).json()) as {
+      assistantSetup: { soloPayout?: string } | null;
+    };
+    expect(snapBadPayout.assistantSetup?.soloPayout).toBeUndefined();
+
     // 内容没变：不重复广播，也不改更新时间
-    expect(await (await push(base, board(1))).json()).toEqual({ ok: true, changed: false });
-    expect((await read(base))!.updatedAt).toBe(shown!.updatedAt);
+    expect(await (await push(base, board(1, { ruleLabel: '三人场·2、3给1' }))).json()).toEqual({
+      ok: true,
+      changed: false,
+    });
+    const stableAt = (await read(base))!.updatedAt;
+    expect(await (await push(base, board(1, { ruleLabel: '三人场·2、3给1' }))).json()).toEqual({
+      ok: true,
+      changed: false,
+    });
+    expect((await read(base))!.updatedAt).toBe(stableAt);
   });
 
   it('keeps the result after a server restart and after the computer says goodbye', async () => {
@@ -291,6 +343,10 @@ describe('POST /api/rooms/:code/night-board', () => {
     await push(base, board(1));
     fs.rmSync(dir, { recursive: true, force: true });
     expect((await push(base, board(2))).status).toBe(500);
+    const health = (await (await fetch(`${base}/api/health`)).json()) as {
+      metrics: { errors5xx: number };
+    };
+    expect(health.metrics.errors5xx).toBeGreaterThanOrEqual(1);
     expect((await read(base))!.rounds).toBe(1);
     fs.mkdirSync(dir, { recursive: true });
     expect((await push(base, board(2))).status).toBe(200);

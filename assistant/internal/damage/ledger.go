@@ -6,14 +6,34 @@ import (
 	"strings"
 )
 
+// SoloPayoutMode selects how a settled ModeSolo (各自为战) round turns rank order into point deltas.
+type SoloPayoutMode string
+
+const (
+	// SoloPayoutGrab1 (default): last place records one MainStake to every other player.
+	// 3p: +1, +1, -2 (3 → 1/2); 4p: 3抓1; 5p: 4抓1.
+	SoloPayoutGrab1 SoloPayoutMode = "grab_1"
+	// SoloPayoutHeadTail: only #1 receives one MainStake from last place; all middle ranks stay neutral.
+	// 3p: +1, 0, -1 (1收2跑3出); 4p: +1, 0, 0, -1; 5p: +1, 0, 0, 0, -1.
+	SoloPayoutHeadTail SoloPayoutMode = "head_tail"
+	// SoloPayoutWinnerTakesAll: every non-first player records one MainStake to #1.
+	// 3p: +2, -1, -1 (2、3给1); 4p: +3, -1, -1, -1; 5p: +4, -1, -1, -1, -1.
+	SoloPayoutWinnerTakesAll SoloPayoutMode = "winner_all"
+	// SoloPayoutKeepMid: top 2 receive from bottom 2 (last→#1, 2nd-last→#2, middle neutral).
+	// 3p: +1, 0, -1 (1收2跑3出); 4p: +1, +1, -1, -1 (2抓2); 5p: +1, +1, 0, -1, -1 (保三对位).
+	SoloPayoutKeepMid SoloPayoutMode = "keep_mid"
+)
+
 // LedgerRule turns every settled game into point deltas. Games are accumulated automatically and
 // cleared in minimum steps at the end of the night. Amounts are in hundredths of a unit (100 = 1 分).
 // The desktop app keeps neutral wording (分 / 主局 / 清分); the table may rename the unit (e.g. 鸡).
 type LedgerRule struct {
-	Unit         string `json:"unit"`         // display unit, 「分」 by default
-	MainStake    int    `json:"mainStake"`    // 主局: 抓1 lowest records this for each other player; team games per two-person member
-	HookStake    int    `json:"hookStake"`    // 单挑: per pair per game, the lower records this to the higher
-	AllPairsHook bool   `json:"allPairsHook"` // 全员互挂: with 3+ players, every pair of them also has a 1v1 单挑
+	Unit         string         `json:"unit"`                // display unit, 「分」 by default
+	MainStake    int            `json:"mainStake"`           // 主局 per-unit stake (hundredths)
+	HookStake    int            `json:"hookStake"`           // 单挑: per pair per game, the lower records this to the higher
+	AllPairsHook bool           `json:"allPairsHook"`        // 全员互挂: with 3+ players, every pair of them also has a 1v1 单挑
+	SoloMode     SoloPayoutMode `json:"soloMode,omitempty"`  // 各自为战口径: grab_1 | head_tail | winner_all | keep_mid
+	Solo3Mode    SoloPayoutMode `json:"solo3Mode,omitempty"` // 三人场专属口径: "" (follow SoloMode) | grab_1 | head_tail | winner_all
 }
 
 const (
@@ -22,9 +42,226 @@ const (
 	ledgerKindHook = "hook"
 )
 
-// DefaultLedgerRule: 主局 1 分, 单挑 1 分, no automatic all-pairs hooks.
+// DefaultLedgerRule: 主局 1 分, 单挑 1 分, 抓1口径, no automatic all-pairs hooks.
 func DefaultLedgerRule() LedgerRule {
-	return LedgerRule{Unit: "分", MainStake: 100, HookStake: 100}
+	return LedgerRule{Unit: "分", MainStake: 100, HookStake: 100, SoloMode: SoloPayoutGrab1}
+}
+
+// IsDefault reports whether r has identical effective scoring behavior to DefaultLedgerRule
+// (for example, SoloMode=grab_1 with Solo3Mode=grab_1 is functionally identical to default).
+func (r LedgerRule) IsDefault() bool {
+	nr := normalizeLedgerRule(r)
+	def := DefaultLedgerRule()
+	return nr.Unit == def.Unit &&
+		nr.MainStake == def.MainStake &&
+		nr.HookStake == def.HookStake &&
+		nr.AllPairsHook == def.AllPairsHook &&
+		nr.EffectiveSoloMode(5) == SoloPayoutGrab1 &&
+		nr.EffectiveSoloMode(3) == SoloPayoutGrab1
+}
+
+// NormalizeSoloPayoutMode maps empty/unknown solo payout modes to SoloPayoutGrab1 for backward compatibility.
+func NormalizeSoloPayoutMode(m SoloPayoutMode) SoloPayoutMode {
+	switch SoloPayoutMode(strings.ToLower(strings.TrimSpace(string(m)))) {
+	case SoloPayoutHeadTail:
+		return SoloPayoutHeadTail
+	case SoloPayoutWinnerTakesAll:
+		return SoloPayoutWinnerTakesAll
+	case SoloPayoutKeepMid:
+		return SoloPayoutKeepMid
+	default:
+		return SoloPayoutGrab1
+	}
+}
+
+// NormalizeSolo3PayoutMode validates the optional 3-player override ("" means follow SoloMode).
+func NormalizeSolo3PayoutMode(m SoloPayoutMode) SoloPayoutMode {
+	switch SoloPayoutMode(strings.ToLower(strings.TrimSpace(string(m)))) {
+	case SoloPayoutGrab1:
+		return SoloPayoutGrab1
+	case SoloPayoutHeadTail, SoloPayoutKeepMid:
+		return SoloPayoutHeadTail
+	case SoloPayoutWinnerTakesAll:
+		return SoloPayoutWinnerTakesAll
+	default:
+		return ""
+	}
+}
+
+// EffectiveSoloMode returns the solo payout rule applied for a ModeSolo round of playerCount people.
+func (r LedgerRule) EffectiveSoloMode(playerCount int) SoloPayoutMode {
+	if playerCount == 3 {
+		if m3 := NormalizeSolo3PayoutMode(r.Solo3Mode); m3 != "" {
+			return m3
+		}
+	}
+	return NormalizeSoloPayoutMode(r.SoloMode)
+}
+
+// SoloPayoutShortLabel returns a concise, neutral label for a solo payout mode at the given head count.
+func SoloPayoutShortLabel(m SoloPayoutMode, playerCount int) string {
+	switch NormalizeSoloPayoutMode(m) {
+	case SoloPayoutHeadTail:
+		if playerCount == 3 {
+			return "1收2跑3出"
+		}
+		return "首尾对决"
+	case SoloPayoutWinnerTakesAll:
+		if playerCount == 3 {
+			return "2、3给1"
+		}
+		return "首位独收"
+	case SoloPayoutKeepMid:
+		if playerCount == 3 {
+			return "1收2跑3出"
+		}
+		if playerCount == 4 {
+			return "2抓2对位"
+		}
+		return "保三对位"
+	default:
+		if playerCount == 3 {
+			return "3给1、2"
+		}
+		if playerCount == 4 {
+			return "3抓1"
+		}
+		if playerCount == 5 {
+			return "4抓1"
+		}
+		return "抓1"
+	}
+}
+
+func canonical3pSoloMode(m SoloPayoutMode) SoloPayoutMode {
+	nm := NormalizeSoloPayoutMode(m)
+	if nm == SoloPayoutKeepMid {
+		return SoloPayoutHeadTail
+	}
+	return nm
+}
+
+// SoloSummaryTag returns a compact tag when any non-default solo rule is active, or "" when default.
+func (r LedgerRule) SoloSummaryTag() string {
+	sm := r.EffectiveSoloMode(5)
+	s3 := canonical3pSoloMode(r.EffectiveSoloMode(3))
+	sm3 := canonical3pSoloMode(sm)
+	if sm == SoloPayoutGrab1 && s3 == SoloPayoutGrab1 {
+		return ""
+	}
+	var parts []string
+	if sm != SoloPayoutGrab1 {
+		parts = append(parts, SoloPayoutShortLabel(sm, 0))
+	}
+	if s3 != sm3 {
+		parts = append(parts, "三人场"+SoloPayoutShortLabel(s3, 3))
+	}
+	return strings.Join(parts, " · ")
+}
+
+// nightSoloRuleLabel builds a concise label describing the solo payout rules that actually applied
+// to non-remake ModeSolo rounds in history. When onlyNonDefault is true, returns "" if all active
+// solo rounds used the default grab_1 rule.
+func nightSoloRuleLabel(history []RoundResult, rule LedgerRule, onlyNonDefault bool) string {
+	hasSolo3, hasSoloOther := false, false
+	soloOtherCount := 0
+	soloOtherMixed := false
+	for _, r := range history {
+		if r.IsRemake || r.Mode != ModeSolo {
+			continue
+		}
+		cnt := 0
+		for _, g := range r.Groups {
+			if len(g.Players) > 0 {
+				cnt++
+			}
+		}
+		if cnt == 3 {
+			hasSolo3 = true
+		} else if cnt >= 4 {
+			hasSoloOther = true
+			if soloOtherCount == 0 {
+				soloOtherCount = cnt
+			} else if soloOtherCount != cnt {
+				soloOtherMixed = true
+			}
+		}
+	}
+	if !hasSolo3 && !hasSoloOther {
+		return ""
+	}
+	otherCountForLabel := soloOtherCount
+	if soloOtherMixed {
+		otherCountForLabel = 0
+	}
+	smOther := rule.EffectiveSoloMode(5)
+	sm3 := canonical3pSoloMode(rule.EffectiveSoloMode(3))
+	if onlyNonDefault {
+		otherNonDef := hasSoloOther && smOther != SoloPayoutGrab1
+		threeNonDef := hasSolo3 && sm3 != SoloPayoutGrab1
+		if !otherNonDef && !threeNonDef {
+			return ""
+		}
+	}
+	var parts []string
+	if hasSoloOther {
+		if !onlyNonDefault || smOther != SoloPayoutGrab1 {
+			parts = append(parts, "各自为战·"+SoloPayoutShortLabel(smOther, otherCountForLabel))
+		}
+	}
+	if hasSolo3 {
+		lbl3 := SoloPayoutShortLabel(sm3, 3)
+		if !hasSoloOther {
+			parts = append(parts, "三人场·"+lbl3)
+		} else if sm3 != smOther || (onlyNonDefault && len(parts) == 0) {
+			parts = append(parts, "三人场·"+lbl3)
+		}
+	}
+	return strings.Join(parts, " / ")
+}
+
+func formatSoloFormula(picked Mode, activeCount, excludedCount int, rule LedgerRule) string {
+	exNote := ""
+	if excludedCount > 0 {
+		exNote = fmt.Sprintf("（已排除 %d 位路人不计入）", excludedCount)
+	}
+	auto := ""
+	if picked != "" && picked != ModeSolo {
+		need := 5
+		if picked == Mode22 {
+			need = 4
+		}
+		auto = fmt.Sprintf("当前 %d 人 · %s 要 %d 人，自动各自为战 · ", activeCount, ModeDisplayName(picked), need)
+	}
+	if activeCount == 2 {
+		return fmt.Sprintf("%s各自为战 · 共 2 人 · 个人计分 = 原始伤害 × 个人系数 · 较低者向较高者记一份主局%s", auto, exNote)
+	}
+	eff := rule.EffectiveSoloMode(activeCount)
+	switch eff {
+	case SoloPayoutHeadTail:
+		if activeCount == 3 {
+			return fmt.Sprintf("%s各自为战（1收2跑3出）· 共 3 人 · 个人计分 = 原始伤害 × 个人系数 · 第3名向第1名记一份，第2名持平%s", auto, exNote)
+		}
+		return fmt.Sprintf("%s各自为战（首尾对决）· 共 %d 人 · 个人计分 = 原始伤害 × 个人系数 · 末位向第1名记一份，中间名次持平%s", auto, activeCount, exNote)
+	case SoloPayoutWinnerTakesAll:
+		if activeCount == 3 {
+			return fmt.Sprintf("%s各自为战（2、3给1）· 共 3 人 · 个人计分 = 原始伤害 × 个人系数 · 第2、3名各向第1名记一份主局%s", auto, exNote)
+		}
+		return fmt.Sprintf("%s各自为战（首位独收）· 共 %d 人 · 个人计分 = 原始伤害 × 个人系数 · 其余每人各向第1名记一份主局%s", auto, activeCount, exNote)
+	case SoloPayoutKeepMid:
+		if activeCount == 3 {
+			return fmt.Sprintf("%s各自为战（1收2跑3出）· 共 3 人 · 个人计分 = 原始伤害 × 个人系数 · 第3名向第1名记一份，第2名持平%s", auto, exNote)
+		}
+		if activeCount == 4 {
+			return fmt.Sprintf("%s各自为战（2抓2对位）· 共 4 人 · 个人计分 = 原始伤害 × 个人系数 · 第4→第1、第3→第2各记一份%s", auto, exNote)
+		}
+		return fmt.Sprintf("%s各自为战（保三对位）· 共 %d 人 · 个人计分 = 原始伤害 × 个人系数 · 末两位向头两位对位记分，中间名次持平%s", auto, activeCount, exNote)
+	default:
+		if activeCount == 3 {
+			return fmt.Sprintf("%s各自为战（抓1 · 3给1、2）· 共 3 人 · 个人计分 = 原始伤害 × 个人系数 · 末位向其余每人记一份主局%s", auto, exNote)
+		}
+		return fmt.Sprintf("%s各自为战（抓1）· 共 %d 人 · 个人计分 = 原始伤害 × 个人系数 · 最低的给其余每人记一份主局%s", auto, activeCount, exNote)
+	}
 }
 
 func normalizeLedgerRule(r LedgerRule) LedgerRule {
@@ -38,6 +275,8 @@ func normalizeLedgerRule(r LedgerRule) LedgerRule {
 	r.Unit = unit
 	r.MainStake = clampLedgerStake(r.MainStake)
 	r.HookStake = clampLedgerStake(r.HookStake)
+	r.SoloMode = NormalizeSoloPayoutMode(r.SoloMode)
+	r.Solo3Mode = NormalizeSolo3PayoutMode(r.Solo3Mode)
 	return r
 }
 
@@ -255,13 +494,68 @@ func computeRoundLedgerWithRemarks(rr RoundResult, rule LedgerRule, remarkedName
 			case top.ScoredDamage == bottom.ScoredDamage:
 				note = "全员计分相同，本局主局作废"
 			case rr.Mode == ModeSolo:
-				if groups[len(groups)-2].ScoredDamage == bottom.ScoredDamage {
-					note = "垫底并列，本局主局作废（单挑照常）"
-					break
-				}
-				loser := bottom.Players[0]
-				for _, g := range groups[:len(groups)-1] {
-					add(ledgerKindMain, loser, g.Players[0], rule.MainStake, "主局 · 垫底")
+				n := len(groups)
+				soloMode := rule.EffectiveSoloMode(n)
+				switch soloMode {
+				case SoloPayoutHeadTail:
+					if groups[1].ScoredDamage == top.ScoredDamage {
+						note = "第一名并列，本局主局作废（单挑照常）"
+						break
+					}
+					if groups[n-2].ScoredDamage == bottom.ScoredDamage {
+						note = "垫底并列，本局主局作废（单挑照常）"
+						break
+					}
+					why := "主局 · 首尾对决"
+					if n == 3 {
+						why = "主局 · 1收2跑3出"
+					}
+					add(ledgerKindMain, bottom.Players[0], top.Players[0], rule.MainStake, why)
+				case SoloPayoutWinnerTakesAll:
+					if groups[1].ScoredDamage == top.ScoredDamage {
+						note = "第一名并列，本局主局作废（单挑照常）"
+						break
+					}
+					why := "主局 · 首位独收"
+					if n == 3 {
+						why = "主局 · 2、3给1"
+					}
+					winner := top.Players[0]
+					for _, g := range groups[1:] {
+						add(ledgerKindMain, g.Players[0], winner, rule.MainStake, why)
+					}
+				case SoloPayoutKeepMid:
+					if n < 4 {
+						if groups[1].ScoredDamage == top.ScoredDamage {
+							note = "第一名并列，本局主局作废（单挑照常）"
+							break
+						}
+						if groups[n-2].ScoredDamage == bottom.ScoredDamage {
+							note = "垫底并列，本局主局作废（单挑照常）"
+							break
+						}
+						why := "主局 · 首尾对决"
+						if n == 3 {
+							why = "主局 · 1收2跑3出"
+						}
+						add(ledgerKindMain, bottom.Players[0], top.Players[0], rule.MainStake, why)
+						break
+					}
+					if groups[1].ScoredDamage == groups[2].ScoredDamage || groups[n-3].ScoredDamage == groups[n-2].ScoredDamage {
+						note = "关键名次并列，本局主局作废（单挑照常）"
+						break
+					}
+					add(ledgerKindMain, groups[n-1].Players[0], groups[0].Players[0], rule.MainStake, "主局 · 末位→第1")
+					add(ledgerKindMain, groups[n-2].Players[0], groups[1].Players[0], rule.MainStake, "主局 · 倒数第2→第2")
+				default: // SoloPayoutGrab1
+					if groups[n-2].ScoredDamage == bottom.ScoredDamage {
+						note = "垫底并列，本局主局作废（单挑照常）"
+						break
+					}
+					loser := bottom.Players[0]
+					for _, g := range groups[:n-1] {
+						add(ledgerKindMain, loser, g.Players[0], rule.MainStake, "主局 · 垫底")
+					}
 				}
 			default:
 				if groups[1].ScoredDamage == top.ScoredDamage {
@@ -384,6 +678,21 @@ func (e *Engine) applyLedgerLocked(rr *RoundResult) {
 	rr.Ledger, rr.LedgerNote = computeRoundLedgerWithRemarks(*rr, e.ledgerRule, e.remarkedNamesLocked())
 	rr.LedgerUnit = e.ledgerRule.Unit
 	if !rr.IsRemake {
+		if rr.Mode == ModeSolo {
+			exCount := len(rr.ExcludedPlayers)
+			if exCount == 0 {
+				exCount = len(rr.ExcludedNames)
+			}
+			activeCount := 0
+			for _, g := range rr.Groups {
+				if len(g.Players) > 0 {
+					activeCount++
+				}
+			}
+			if activeCount > 0 {
+				rr.FormulaSummary = formatSoloFormula(rr.PickedMode, activeCount, exCount, e.ledgerRule)
+			}
+		}
 		rr.ReportText = formatRoundReport(*rr)
 	}
 }
@@ -478,7 +787,7 @@ func (e *Engine) computeNightLedgerLocked() NightLedger {
 	}
 	sort.SliceStable(nl.Balances, func(i, j int) bool { return nl.Balances[i].Net > nl.Balances[j].Net })
 	nl.Transfers = settleBalances(nl.Balances)
-	nl.Text = formatNightLedgerText(nl, e.sessionDate)
+	nl.Text = formatNightLedgerText(nl, e.sessionDate, nightSoloRuleLabel(e.history, e.ledgerRule, true))
 	return nl
 }
 
@@ -643,7 +952,7 @@ func formatSignedLedgerAmount(v int) string {
 	return FormatLedgerAmount(v)
 }
 
-func formatNightLedgerText(nl NightLedger, sessionDate string) string {
+func formatNightLedgerText(nl NightLedger, sessionDate, activeSoloRuleTag string) string {
 	if nl.Rounds == 0 {
 		return ""
 	}
@@ -653,7 +962,11 @@ func formatNightLedgerText(nl NightLedger, sessionDate string) string {
 	if len(sessionDate) == len("2006-01-02") {
 		dateLabel = " · " + sessionDate[5:]
 	}
-	fmt.Fprintf(&b, "【今晚算分%s · 共 %d 局 · 单位：%s】\n", dateLabel, nl.Rounds, unit)
+	ruleTag := ""
+	if strings.TrimSpace(activeSoloRuleTag) != "" {
+		ruleTag = " · " + strings.TrimSpace(activeSoloRuleTag)
+	}
+	fmt.Fprintf(&b, "【今晚算分%s · 共 %d 局 · 单位：%s%s】\n", dateLabel, nl.Rounds, unit, ruleTag)
 	parts := make([]string, 0, len(nl.Balances))
 	for _, bal := range nl.Balances {
 		parts = append(parts, fmt.Sprintf("%s %s", bal.Name, formatSignedLedgerAmount(bal.Net)))

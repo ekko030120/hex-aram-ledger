@@ -611,3 +611,236 @@ func TestArchivedGameIsNotCountedTwice(t *testing.T) {
 		t.Fatalf("expected one archived game, got %+v (%v)", view.Nights, err)
 	}
 }
+
+func TestSoloPayoutModesThreePlayersMultiHeadcountAndTies(t *testing.T) {
+	// 1. Three-player solo: test all three core rules (3给1/2, 1收2跑3出, 2/3给1).
+	eng3 := rosterEngine(t, "甲", "乙", "丙")
+	if err := eng3.SetMode(ModeSolo); err != nil {
+		t.Fatal(err)
+	}
+	r3 := settleByName(t, eng3, map[string]int{"甲": 40000, "乙": 25000, "丙": 10000})
+	// Default grab_1: 丙 gives 1 to 甲 and 1 to 乙.
+	wantNet(t, "3p grab_1", netByName(r3.Ledger), map[string]int{"甲": 100, "乙": 100, "丙": -200})
+
+	// Switch to head_tail (1收2跑3出): 丙 -> 甲 1, 乙 0.
+	eng3.SetLedgerRule(LedgerRule{Unit: "分", MainStake: 100, HookStake: 100, SoloMode: SoloPayoutHeadTail})
+	snap := eng3.Snapshot()
+	wantNet(t, "3p head_tail", netByName(snap.History[0].Ledger), map[string]int{"甲": 100, "乙": 0, "丙": -100})
+	if !strings.Contains(snap.ModeFormula, "1收2跑3出") || !strings.Contains(snap.History[0].FormulaSummary, "1收2跑3出") {
+		t.Fatalf("expected formula refreshed to 1收2跑3出, got mode=%q round=%q", snap.ModeFormula, snap.History[0].FormulaSummary)
+	}
+	if !strings.Contains(snap.History[0].ReportText, "1收2跑3出") {
+		t.Fatalf("expected report text updated with 1收2跑3出, got:\n%s", snap.History[0].ReportText)
+	}
+	if nb, ok, _ := eng3.NightBoard(); !ok || !strings.Contains(nb.RuleLabel, "1收2跑3出") {
+		t.Fatalf("expected NightBoard.RuleLabel to mention 1收2跑3出, got ok=%v label=%q", ok, nb.RuleLabel)
+	}
+
+	// Switch to winner_all (三人场 2、3给1): 乙 -> 甲 1, 丙 -> 甲 1.
+	eng3.SetLedgerRule(LedgerRule{Unit: "分", MainStake: 100, HookStake: 100, SoloMode: SoloPayoutWinnerTakesAll})
+	snap = eng3.Snapshot()
+	wantNet(t, "3p winner_all", netByName(snap.History[0].Ledger), map[string]int{"甲": 200, "乙": -100, "丙": -100})
+	if !strings.Contains(snap.ModeFormula, "2、3给1") || !strings.Contains(snap.History[0].FormulaSummary, "2、3给1") {
+		t.Fatalf("expected formula refreshed to 2、3给1, got mode=%q round=%q", snap.ModeFormula, snap.History[0].FormulaSummary)
+	}
+	if nb, ok, _ := eng3.NightBoard(); !ok || !strings.Contains(nb.RuleLabel, "2、3给1") {
+		t.Fatalf("expected NightBoard.RuleLabel to mention 2、3给1, got ok=%v label=%q", ok, nb.RuleLabel)
+	}
+
+	// 2. Three-player tie edge cases across head_tail and winner_all.
+	eng3.SetLedgerRule(LedgerRule{Unit: "分", MainStake: 100, HookStake: 100, SoloMode: SoloPayoutHeadTail})
+	rTieTop := settleByName(t, eng3, map[string]int{"甲": 40000, "乙": 40000, "丙": 10000})
+	if len(rTieTop.Ledger) != 0 || !strings.Contains(rTieTop.LedgerNote, "第一名并列") {
+		t.Fatalf("head_tail top tie must void, got lines=%+v note=%q", rTieTop.Ledger, rTieTop.LedgerNote)
+	}
+	rTieBot := settleByName(t, eng3, map[string]int{"甲": 40000, "乙": 10000, "丙": 10000})
+	if len(rTieBot.Ledger) != 0 || !strings.Contains(rTieBot.LedgerNote, "垫底并列") {
+		t.Fatalf("head_tail bottom tie must void, got lines=%+v note=%q", rTieBot.Ledger, rTieBot.LedgerNote)
+	}
+	// Switch to winner_all: top tie still voids, but bottom tie (2nd==3rd) is VALID (both pay #1).
+	eng3.SetLedgerRule(LedgerRule{Unit: "分", MainStake: 100, HookStake: 100, SoloMode: SoloPayoutWinnerTakesAll})
+	snap = eng3.Snapshot()
+	if len(snap.History[1].Ledger) != 0 || !strings.Contains(snap.History[1].LedgerNote, "第一名并列") {
+		t.Fatalf("winner_all top tie must void, got %+v %q", snap.History[1].Ledger, snap.History[1].LedgerNote)
+	}
+	wantNet(t, "winner_all bottom tie valid", netByName(snap.History[2].Ledger), map[string]int{"甲": 200, "乙": -100, "丙": -100})
+
+	// 3. Four-player & five-player solo across all four modes + boundary tie checks.
+	eng5 := rosterEngine(t, "甲", "乙", "丙", "丁", "戊")
+	if err := eng5.SetMode(ModeSolo); err != nil {
+		t.Fatal(err)
+	}
+	settleByName(t, eng5, map[string]int{"甲": 50000, "乙": 40000, "丙": 30000, "丁": 20000, "戊": 10000})
+	eng5.SetLedgerRule(LedgerRule{Unit: "分", MainStake: 100, SoloMode: SoloPayoutHeadTail})
+	wantNet(t, "5p head_tail", netByName(eng5.Snapshot().History[0].Ledger), map[string]int{"甲": 100, "乙": 0, "丙": 0, "丁": 0, "戊": -100})
+	eng5.SetLedgerRule(LedgerRule{Unit: "分", MainStake: 100, SoloMode: SoloPayoutWinnerTakesAll})
+	wantNet(t, "5p winner_all", netByName(eng5.Snapshot().History[0].Ledger), map[string]int{"甲": 400, "乙": -100, "丙": -100, "丁": -100, "戊": -100})
+	eng5.SetLedgerRule(LedgerRule{Unit: "分", MainStake: 100, SoloMode: SoloPayoutKeepMid})
+	wantNet(t, "5p keep_mid", netByName(eng5.Snapshot().History[0].Ledger), map[string]int{"甲": 100, "乙": 100, "丙": 0, "丁": -100, "戊": -100})
+
+	// 5p keep_mid boundary ties (#2==#3 or #3==#4 void; #1==#2 or #4==#5 valid).
+	rMidTie1 := settleByName(t, eng5, map[string]int{"甲": 50000, "乙": 30000, "丙": 30000, "丁": 20000, "戊": 10000})
+	if len(rMidTie1.Ledger) != 0 || !strings.Contains(rMidTie1.LedgerNote, "关键名次并列") {
+		t.Fatalf("5p keep_mid #2==#3 must void, got %+v %q", rMidTie1.Ledger, rMidTie1.LedgerNote)
+	}
+	rMidTie2 := settleByName(t, eng5, map[string]int{"甲": 50000, "乙": 40000, "丙": 20000, "丁": 20000, "戊": 10000})
+	if len(rMidTie2.Ledger) != 0 || !strings.Contains(rMidTie2.LedgerNote, "关键名次并列") {
+		t.Fatalf("5p keep_mid #3==#4 must void, got %+v %q", rMidTie2.Ledger, rMidTie2.LedgerNote)
+	}
+	rTopSym := settleByName(t, eng5, map[string]int{"甲": 50000, "乙": 50000, "丙": 30000, "丁": 20000, "戊": 10000})
+	wantNet(t, "5p keep_mid #1==#2 valid", netByName(rTopSym.Ledger), map[string]int{"甲": 100, "乙": 100, "丙": 0, "丁": -100, "戊": -100})
+
+	// 4p keep_mid (2抓2对位) and boundary tie (#2==#3 void) + head_tail middle tie valid.
+	eng4 := rosterEngine(t, "甲", "乙", "丙", "丁")
+	_ = eng4.SetMode(ModeSolo)
+	eng4.SetLedgerRule(LedgerRule{Unit: "分", MainStake: 100, SoloMode: SoloPayoutKeepMid})
+	r4 := settleByName(t, eng4, map[string]int{"甲": 40000, "乙": 30000, "丙": 20000, "丁": 10000})
+	wantNet(t, "4p keep_mid", netByName(r4.Ledger), map[string]int{"甲": 100, "乙": 100, "丙": -100, "丁": -100})
+	r4Tie := settleByName(t, eng4, map[string]int{"甲": 40000, "乙": 25000, "丙": 25000, "丁": 10000})
+	if len(r4Tie.Ledger) != 0 || !strings.Contains(r4Tie.LedgerNote, "关键名次并列") {
+		t.Fatalf("4p keep_mid #2==#3 must void, got %+v %q", r4Tie.Ledger, r4Tie.LedgerNote)
+	}
+	eng4.SetLedgerRule(LedgerRule{Unit: "分", MainStake: 100, SoloMode: SoloPayoutHeadTail})
+	wantNet(t, "4p head_tail middle tie valid", netByName(eng4.Snapshot().History[1].Ledger), map[string]int{"甲": 100, "乙": 0, "丙": 0, "丁": -100})
+
+	// 4. Dedicated 3-player override (Solo3Mode) in a mixed 4p + 3p night + persistence across restart.
+	mixPath := filepath.Join(t.TempDir(), "mixed.json")
+	mix := NewEngine(mixPath)
+	mix.SetLedgerRule(LedgerRule{Unit: "鸡", MainStake: 100, HookStake: 100, SoloMode: SoloPayoutGrab1, Solo3Mode: SoloPayoutWinnerTakesAll})
+	if _, err := mix.ApplyMatchIngestWithOptions(cloud.MatchIngestPayload{
+		Source: "lcu", GameID: "MIX_4P", MatchOutcome: "win",
+		Players: []cloud.MatchIngestPlayer{
+			{PUUID: "p1", SummonerName: "甲", Damage: 40000},
+			{PUUID: "p2", SummonerName: "乙", Damage: 30000},
+			{PUUID: "p3", SummonerName: "丙", Damage: 20000},
+			{PUUID: "p4", SummonerName: "丁", Damage: 10000},
+		},
+	}, IngestOptions{Historical: true, KeepLiveRoster: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mix.ApplyMatchIngestWithOptions(cloud.MatchIngestPayload{
+		Source: "lcu", GameID: "MIX_3P", MatchOutcome: "win",
+		Players: []cloud.MatchIngestPlayer{
+			{PUUID: "p1", SummonerName: "甲", Damage: 40000},
+			{PUUID: "p2", SummonerName: "乙", Damage: 25000},
+			{PUUID: "p3", SummonerName: "丙", Damage: 10000},
+		},
+	}, IngestOptions{Historical: true, KeepLiveRoster: true}); err != nil {
+		t.Fatal(err)
+	}
+	mixSnap := mix.Snapshot()
+	// 4p stays 3抓1; 3p uses Solo3Mode (2、3给1).
+	wantNet(t, "mix 4p grab_1", netByName(mixSnap.History[0].Ledger), map[string]int{"甲": 100, "乙": 100, "丙": 100, "丁": -300})
+	wantNet(t, "mix 3p winner_all", netByName(mixSnap.History[1].Ledger), map[string]int{"甲": 200, "乙": -100, "丙": -100})
+	if nb, ok, _ := mix.NightBoard(); !ok || !strings.Contains(nb.RuleLabel, "三人场·2、3给1") {
+		t.Fatalf("expected mixed NightBoard.RuleLabel to include 三人场·2、3给1, got %q", nb.RuleLabel)
+	}
+
+	// Reload from disk: SoloMode and Solo3Mode must persist intact.
+	reloaded := NewEngine(mixPath)
+	if r := reloaded.LedgerRule(); r.SoloMode != SoloPayoutGrab1 || r.Solo3Mode != SoloPayoutWinnerTakesAll || r.Unit != "鸡" {
+		t.Fatalf("expected persisted solo rules, got %+v", r)
+	}
+
+	// 5. Demo isolation regression (BUG #5): editing LedgerRule inside Demo mode must NOT overwrite real rule on exit.
+	if err := reloaded.LoadDemoPreset("solo"); err != nil {
+		t.Fatal(err)
+	}
+	reloaded.SetLedgerRule(LedgerRule{Unit: "牛", MainStake: 900, SoloMode: SoloPayoutHeadTail, Solo3Mode: SoloPayoutHeadTail})
+	if err := reloaded.LoadDemoPreset("exit"); err != nil {
+		t.Fatal(err)
+	}
+	if r := reloaded.LedgerRule(); r.Unit != "鸡" || r.MainStake != 100 || r.SoloMode != SoloPayoutGrab1 || r.Solo3Mode != SoloPayoutWinnerTakesAll {
+		t.Fatalf("demo mode leaked LedgerRule into real session: %+v", r)
+	}
+
+	// 6. SoloSummaryTag / IsDefault / nl.Text accuracy across modes & headcounts.
+	defExplicit3 := LedgerRule{Unit: "分", MainStake: 100, HookStake: 100, SoloMode: SoloPayoutGrab1, Solo3Mode: SoloPayoutGrab1}
+	if !defExplicit3.IsDefault() {
+		t.Fatalf("expected (grab_1, grab_1) rule to satisfy IsDefault()")
+	}
+	if tag := defExplicit3.SoloSummaryTag(); tag != "" {
+		t.Fatalf("expected empty SoloSummaryTag for (grab_1, grab_1), got %q", tag)
+	}
+	kmWithHT3 := LedgerRule{Unit: "分", MainStake: 100, HookStake: 100, SoloMode: SoloPayoutKeepMid, Solo3Mode: SoloPayoutHeadTail}
+	if tag := kmWithHT3.SoloSummaryTag(); tag != "保三对位" {
+		t.Fatalf("expected compact 保三对位 for (keep_mid, head_tail), got %q", tag)
+	}
+	// Pure 212 night must NOT display solo3 rule tag in nl.Text or NightBoard.RuleLabel.
+	eng212 := rosterEngine(t, "甲", "乙", "丙", "丁", "戊")
+	_ = eng212.SetMode(Mode221)
+	eng212.SetLedgerRule(LedgerRule{Unit: "分", MainStake: 100, HookStake: 100, SoloMode: SoloPayoutGrab1, Solo3Mode: SoloPayoutWinnerTakesAll})
+	settleByName(t, eng212, map[string]int{"甲": 50000, "乙": 40000, "丙": 30000, "丁": 20000, "戊": 10000})
+	snap212 := eng212.Snapshot()
+	if strings.Contains(snap212.NightLedger.Text, "三人场") || strings.Contains(snap212.NightLedger.Text, "2、3给1") {
+		t.Fatalf("pure 212 night must not print solo3 tag in nl.Text, got:\n%s", snap212.NightLedger.Text)
+	}
+	if nb, ok, _ := eng212.NightBoard(); !ok || nb.RuleLabel != "" {
+		t.Fatalf("pure 212 night must have empty NightBoard.RuleLabel, got ok=%v label=%q", ok, nb.RuleLabel)
+	}
+	// 4p-only keep_mid night uses 2抓2对位 label cleanly.
+	if nb4, ok, _ := eng4.NightBoard(); !ok || nb4.RuleLabel != "各自为战·首尾对决" {
+		t.Fatalf("expected 4p head_tail NightBoard.RuleLabel=各自为战·首尾对决, got ok=%v label=%q", ok, nb4.RuleLabel)
+	}
+	eng4.SetLedgerRule(LedgerRule{Unit: "分", MainStake: 100, SoloMode: SoloPayoutKeepMid})
+	if nb4km, ok, _ := eng4.NightBoard(); !ok || nb4km.RuleLabel != "各自为战·2抓2对位" {
+		t.Fatalf("expected 4p keep_mid NightBoard.RuleLabel=各自为战·2抓2对位, got ok=%v label=%q", ok, nb4km.RuleLabel)
+	}
+
+	// 7. Workspace merge: legacy v2.6.0 session (no soloMode) absorbed into empty v2.6.1 workspace
+	// whose user toggled solo3Mode back to grab_1 (still functionally default) adopts src's unit cleanly,
+	// while a newer v2.6.1 workspace with custom solo3Mode=winner_all keeps its custom rule.
+	mergeDir := t.TempDir()
+	srcPath := filepath.Join(mergeDir, "src_v260.json")
+	dstPath := filepath.Join(mergeDir, "dst_v261.json")
+	srcEng := NewEngine(srcPath)
+	srcEng.SetLedgerRule(LedgerRule{Unit: "鸡", MainStake: 100, HookStake: 100})
+	if _, err := srcEng.ApplyMatchIngestWithOptions(cloud.MatchIngestPayload{
+		Source: "lcu", GameID: "LEG_M1", MatchOutcome: "win",
+		Players: []cloud.MatchIngestPlayer{
+			{PUUID: "m1", SummonerName: "甲", Damage: 30000},
+			{PUUID: "m2", SummonerName: "乙", Damage: 20000},
+			{PUUID: "m3", SummonerName: "丙", Damage: 10000},
+		},
+	}, IngestOptions{Historical: true, KeepLiveRoster: true, PlayedAtMs: 1735000000000}); err != nil {
+		t.Fatal(err)
+	}
+	dstEng := NewEngine(dstPath)
+	dstEng.SetLedgerRule(defExplicit3) // empty dst toggled back to default grab_1/grab_1
+	if _, err := dstEng.AbsorbWorkspaces([]WorkspaceSource{{SessionPath: srcPath}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := dstEng.LedgerRule(); got.Unit != "鸡" {
+		t.Fatalf("expected empty default-equivalent dst to adopt src unit 鸡, got %+v", got)
+	}
+	// Now give dst a newer round with Solo3Mode=winner_all and absorb an older legacy workspace: custom rule survives.
+	dstEng.SetLedgerRule(LedgerRule{Unit: "羊", MainStake: 100, HookStake: 100, SoloMode: SoloPayoutGrab1, Solo3Mode: SoloPayoutWinnerTakesAll})
+	if _, err := dstEng.ApplyMatchIngestWithOptions(cloud.MatchIngestPayload{
+		Source: "lcu", GameID: "NEW_M2", MatchOutcome: "win",
+		Players: []cloud.MatchIngestPlayer{
+			{PUUID: "m1", SummonerName: "甲", Damage: 40000},
+			{PUUID: "m2", SummonerName: "乙", Damage: 25000},
+			{PUUID: "m3", SummonerName: "丙", Damage: 10000},
+		},
+	}, IngestOptions{Historical: true, KeepLiveRoster: true, PlayedAtMs: 1735100000000}); err != nil {
+		t.Fatal(err)
+	}
+	olderPath := filepath.Join(mergeDir, "older_v260.json")
+	olderEng := NewEngine(olderPath)
+	olderEng.SetLedgerRule(LedgerRule{Unit: "牛", MainStake: 100, HookStake: 100})
+	if _, err := olderEng.ApplyMatchIngestWithOptions(cloud.MatchIngestPayload{
+		Source: "lcu", GameID: "OLD_M0", MatchOutcome: "win",
+		Players: []cloud.MatchIngestPlayer{
+			{PUUID: "m1", SummonerName: "甲", Damage: 25000},
+			{PUUID: "m2", SummonerName: "乙", Damage: 15000},
+		},
+	}, IngestOptions{Historical: true, KeepLiveRoster: true, PlayedAtMs: 1734900000000}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dstEng.AbsorbWorkspaces([]WorkspaceSource{{SessionPath: olderPath}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := dstEng.LedgerRule(); got.Unit != "羊" || got.Solo3Mode != SoloPayoutWinnerTakesAll {
+		t.Fatalf("older workspace overwrote newer solo3Mode rule: %+v", got)
+	}
+}

@@ -176,6 +176,10 @@ func hudSetupLines(ds damage.StateSnapshot) (string, string) {
 				names = append(names, p.Name)
 			}
 		}
+		if len(names) >= 3 {
+			lbl := damage.SoloPayoutShortLabel(ds.LedgerRule.EffectiveSoloMode(len(names)), len(names))
+			return title + fmt.Sprintf(" · %d人 %s", len(names), lbl), strings.Join(names, " / ")
+		}
 		return title + fmt.Sprintf(" · %d 人各自排名", len(names)), strings.Join(names, " / ")
 	}
 	if ds.GroupsLocked {
@@ -250,10 +254,27 @@ func (e *Engine) BuildAssistantSetup() cloud.AssistantSetupPayload {
 	}
 	isSoloOrEmptyLCU := ds.RosterSource == "lcu" && activeCount < 2
 	play := playedMode(ds)
+	ruleLabel := ""
+	soloPayout := ""
+	if play == damage.ModeSolo && activeCount >= 3 {
+		eff := ds.LedgerRule.EffectiveSoloMode(activeCount)
+		if activeCount == 3 && eff == damage.SoloPayoutKeepMid {
+			eff = damage.SoloPayoutHeadTail
+		}
+		soloPayout = string(eff)
+		lbl := damage.SoloPayoutShortLabel(eff, activeCount)
+		if activeCount == 3 {
+			ruleLabel = "三人场·" + lbl
+		} else {
+			ruleLabel = lbl
+		}
+	}
 	out := cloud.AssistantSetupPayload{
 		Active:       !ds.IsDemo && !ds.Placeholder && !ds.ReadOnly && len(ds.Players) > 0 && !isSoloOrEmptyLCU,
 		Mode:         string(play),
 		ModeLabel:    ModeLabel(play),
+		RuleLabel:    ruleLabel,
+		SoloPayout:   soloPayout,
 		Formula:      ds.ModeFormula,
 		GroupsLocked: ds.GroupsLocked,
 		FloorOrdered: ds.FloorOrdered,

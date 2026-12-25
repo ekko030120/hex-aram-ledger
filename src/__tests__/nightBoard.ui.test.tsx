@@ -97,6 +97,10 @@ describe('Tonight result from the desktop assistant on the web', () => {
     expect(html).toContain('生成战报图');
     expect(html).not.toContain('在桌面助手里改');
     expect(renderToStaticMarkup(<NightBoardSummary board={board} canEdit />)).toContain('在桌面助手里改');
+    const withRule = renderToStaticMarkup(
+      <NightBoardSummary board={{ ...board, ruleLabel: '三人场·2、3给1' }} />
+    );
+    expect(withRule).toContain('口径：三人场·2、3给1');
   });
 
   it('says so when everybody is even or only remakes were played', () => {

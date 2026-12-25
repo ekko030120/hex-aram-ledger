@@ -83,11 +83,15 @@ export interface AssistantSetupHook {
   active: boolean;
 }
 
+export type AssistantSoloPayout = 'grab_1' | 'head_tail' | 'winner_all' | 'keep_mid';
+
 /** What the host currently picked in the desktop assistant, mirrored live to every viewer. */
 export interface AssistantSetupPayload {
   active: boolean;
   mode: AssistantMode;
   modeLabel: string;
+  ruleLabel?: string;
+  soloPayout?: AssistantSoloPayout;
   formula: string;
   groupsLocked: boolean;
   floorOrdered?: boolean;
@@ -277,6 +281,7 @@ export interface NightBoardGame {
 export interface NightBoard {
   date: string;
   unit: string;
+  ruleLabel?: string;
   rounds: number;
   remakes: number;
   lastGameAtMs: number;

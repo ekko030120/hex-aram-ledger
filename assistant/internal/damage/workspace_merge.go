@@ -212,7 +212,7 @@ func (e *Engine) absorbWorkspacesLocked(sources []WorkspaceSource, absorbed map[
 	// Scoring rule (unit, stakes): the one of the most recently played ledger wins, so a unit picked
 	// on an account's own ledger is kept after folding it in.
 	ruleChanged := false
-	if bestRule != nil && ((!hadData && e.ledgerRule == DefaultLedgerRule()) || bestRuleAt > dstLastAt) {
+	if bestRule != nil && ((!hadData && e.ledgerRule.IsDefault()) || bestRuleAt > dstLastAt) {
 		if r := normalizeLedgerRule(*bestRule); r != e.ledgerRule {
 			e.ledgerRule = r
 			ruleChanged = true
