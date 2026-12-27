@@ -609,7 +609,7 @@ func (e *Engine) recomputeRoundWithLayoutLocked(rIdx int, layout []Group, custom
 	e.groupsSwapped = savedSwapped
 
 	e.persistLocked()
-	cp := rebuilt
+	cp := cloneRoundResult(rebuilt)
 	return &cp, nil
 }
 
@@ -776,7 +776,7 @@ func (e *Engine) ConfirmRoundGroups(roundID string) (*RoundResult, error) {
 		e.activeRoundID = orig.ID
 		e.persistLocked()
 	}
-	cp := e.history[rIdx]
+	cp := cloneRoundResult(e.history[rIdx])
 	return &cp, nil
 }
 

@@ -222,7 +222,7 @@ export function App() {
     onAutoJoinSuccess: handleAutoJoinSuccess,
     onRoomUnavailable: setLostRoom,
   });
-  if (lostRoom && liveSync.session) setLostRoom(null); // 已经连上别的房间，旧提示作废
+  const visibleLostRoom = liveSync.session ? null : lostRoom;
 
   useEffect(() => {
     cloudSyncedRoomIdRef.current = liveSync.session?.localRoomId ?? null;
@@ -864,24 +864,24 @@ export function App() {
             <span>正在连接云端房间…</span>
           </div>
         )}
-        {lostRoom && (
+        {visibleLostRoom && (
           <div
             role="alert"
             className="mb-4 px-4 py-3 rounded-xl bg-[#d8b56c]/12 border border-[#d8b56c]/40 text-[#f5e3b3] text-xs flex flex-wrap items-center justify-between gap-2"
           >
             <span className="font-medium">
-              {lostRoom.gone
-                ? `房间 ${lostRoom.roomCode} 已过期或被解散，要请开桌的人重新开一间、再发一次链接。`
-                : `暂时连不上房间 ${lostRoom.roomCode}，可能是网络不好，稍后再试。`}
+              {visibleLostRoom.gone
+                ? `房间 ${visibleLostRoom.roomCode} 已过期或被解散，要请开桌的人重新开一间、再发一次链接。`
+                : `暂时连不上房间 ${visibleLostRoom.roomCode}，可能是网络不好，稍后再试。`}
             </span>
             <button
               type="button"
               onClick={() =>
-                lostRoom.gone ? setLostRoom(null) : window.location.reload()
+                visibleLostRoom.gone ? setLostRoom(null) : window.location.reload()
               }
               className="px-3 py-1 rounded-lg btn-gold font-semibold cursor-pointer"
             >
-              {lostRoom.gone ? '知道了' : '重试'}
+              {visibleLostRoom.gone ? '知道了' : '重试'}
             </button>
           </div>
         )}

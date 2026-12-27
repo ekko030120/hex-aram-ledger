@@ -351,8 +351,11 @@ export function validateRoomPayload(room) {
     !Array.isArray(room.unitPreset.units) ||
     room.unitPreset.units.length === 0 ||
     !room.defaultRules ||
+    typeof room.defaultRules !== 'object' ||
     !room.defaultRules.main ||
-    !room.defaultRules.metric
+    typeof room.defaultRules.main !== 'object' ||
+    !room.defaultRules.metric ||
+    typeof room.defaultRules.metric !== 'object'
   ) {
     return { ok: false, error: '房间数据结构不完整，拒绝同步。' };
   }
@@ -391,7 +394,7 @@ export function validateRoomPayload(room) {
     if (rd.voidScope !== 'all') {
       let sum = 0;
       for (const bd of rd.result.playerBreakdowns) {
-        if (!Number.isFinite(bd.totalCents)) {
+        if (!bd || typeof bd !== 'object' || !Number.isFinite(bd.totalCents)) {
           return {
             ok: false,
             error: `第 ${rd.roundNumber} 局存在非法分值，拒绝同步。`,
@@ -762,6 +765,20 @@ export function validateMatchIngestPayload(raw) {
         }))
     : [];
 
+  const assistantMode = normalizeAssistantMode(raw.assistantMode) || undefined;
+  const rawSoloPayout =
+    typeof raw.assistantSoloPayout === 'string'
+      ? raw.assistantSoloPayout.trim().toLowerCase()
+      : '';
+  const assistantSoloPayout =
+    assistantMode === 'solo' &&
+    (rawSoloPayout === 'grab_1' ||
+      rawSoloPayout === 'head_tail' ||
+      rawSoloPayout === 'winner_all' ||
+      rawSoloPayout === 'keep_mid')
+      ? rawSoloPayout
+      : undefined;
+
   return {
     ok: true,
     ingest: {
@@ -777,8 +794,9 @@ export function validateMatchIngestPayload(raw) {
       createdAt: new Date().toISOString(),
       players,
       bannedAugmentsDetected,
-      assistantMode: normalizeAssistantMode(raw.assistantMode) || undefined,
+      assistantMode,
       assistantModeLabel: clampText(raw.assistantModeLabel, 24) || undefined,
+      assistantSoloPayout,
       winnerLabels: Array.isArray(raw.winnerLabels)
         ? raw.winnerLabels
             .slice(0, 10)
@@ -974,6 +992,7 @@ export function getLanIpv4Addresses() {
 }
 
 function sendJson(res, statusCode, payload) {
+  if (!res || res.writableEnded || res.destroyed || res.headersSent) return;
   const body = JSON.stringify(payload);
   res.writeHead(statusCode, {
     ...SECURITY_HEADERS,
@@ -991,16 +1010,26 @@ function readJsonBody(req, maxBodyBytes) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let total = 0;
-    let aborted = false;
+    let settled = false;
+
+    const finishResolve = (val) => {
+      if (settled) return;
+      settled = true;
+      resolve(val);
+    };
+    const finishReject = (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
 
     req.on('data', (chunk) => {
-      if (aborted) return;
+      if (settled) return;
       total += chunk.length;
       if (total > maxBodyBytes) {
-        aborted = true;
         const err = new Error('PAYLOAD_TOO_LARGE');
         err.statusCode = 413;
-        reject(err);
+        finishReject(err);
         req.resume();
         return;
       }
@@ -1008,23 +1037,38 @@ function readJsonBody(req, maxBodyBytes) {
     });
 
     req.on('end', () => {
-      if (aborted) return;
+      if (settled) return;
       const text = Buffer.concat(chunks).toString('utf8').trim();
       if (!text) {
-        resolve({});
+        finishResolve({});
         return;
       }
       try {
-        resolve(JSON.parse(text));
+        finishResolve(JSON.parse(text));
       } catch {
         const err = new Error('INVALID_JSON');
         err.statusCode = 400;
-        reject(err);
+        finishReject(err);
       }
     });
 
     req.on('error', (err) => {
-      if (!aborted) reject(err);
+      const clientErr =
+        err instanceof Error ? err : new Error(String(err || 'CLIENT_ABORTED'));
+      if (!clientErr.statusCode) {
+        clientErr.statusCode = 400;
+      }
+      clientErr.clientAborted = true;
+      finishReject(clientErr);
+    });
+
+    req.on('close', () => {
+      if (!settled && !req.complete) {
+        const err = new Error('CLIENT_ABORTED');
+        err.statusCode = 400;
+        err.clientAborted = true;
+        finishReject(err);
+      }
     });
   });
 }
@@ -3261,7 +3305,8 @@ export function createSyncServer(options = {}) {
                   body.forceRepush === true ||
                   (!existing.consumed &&
                     validated.ingest.assistantMode &&
-                    validated.ingest.assistantMode !== existing.assistantMode);
+                    (validated.ingest.assistantMode !== existing.assistantMode ||
+                      validated.ingest.assistantSoloPayout !== existing.assistantSoloPayout));
                 if (!shouldReplace) {
                   sendJson(res, 200, { ingest: existing, duplicate: true });
                   return;

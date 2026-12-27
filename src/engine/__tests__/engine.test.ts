@@ -1768,5 +1768,61 @@ describe('additional edge cases & adversarial checks', () => {
     );
     expect(adhocWeightedTx?.amountCents).toBe(500);
   });
+
+  it('voids 4p/5p grab_2 keep3_* main pots on boundary ties (matching Desktop SoloPayoutKeepMid)', () => {
+    const run = (
+      variant: 'keep3_paired' | 'keep3_pool_equal' | 'keep3_pool_lucky' | 'keep3_double_last',
+      damages: number[]
+    ) => {
+      const players = makePlayers(damages.length);
+      const rules = makeRuleSnapshot((r) => {
+        r.main.mode = 'grab_2';
+        r.main.grab2Variant = variant;
+        r.main.baseStakeCents = 10000;
+      });
+      return calculateRoundSettlement(
+        {
+          id: `r_tie_${variant}_${damages.length}`,
+          roundNumber: 1,
+          createdAt: new Date().toISOString(),
+          matchOutcome: 'win',
+          variantTags: [],
+          note: '',
+          voidScope: 'none',
+          luckySeed: 42,
+          ruleSnapshot: rules,
+          playerStats: makeStats(damages),
+          persistentHookEntries: [],
+          adhocHooks: [],
+          bonusFines: [],
+          sideBets: [],
+        },
+        players,
+        []
+      );
+    };
+
+    for (const variant of ['keep3_paired', 'keep3_pool_equal', 'keep3_pool_lucky'] as const) {
+      // 4p middle tie (#2 == #3) must void instead of arbitrary playerId tiebreak
+      const r4MidTie = run(variant, [50000, 25000, 25000, 10000]);
+      expect(r4MidTie.transfers).toHaveLength(0);
+      expect(r4MidTie.mainAppliedReasons).toContain('关键名次并列主局作废');
+
+      // 5p top-2 vs #3 tie (#2 == #3) and #3 vs bottom-2 tie (#3 == #4) must both void
+      expect(run(variant, [50000, 30000, 30000, 20000, 10000]).transfers).toHaveLength(0);
+      expect(run(variant, [50000, 40000, 20000, 20000, 10000]).transfers).toHaveLength(0);
+
+      // 5p non-boundary ties (#1 == #2 or #4 == #5) stay valid because net payouts are identical
+      const r5TopPair = run(variant, [50000, 50000, 30000, 20000, 10000]);
+      expect(r5TopPair.transfers.length).toBeGreaterThan(0);
+      expect(r5TopPair.zeroSumCheckCents).toBe(0);
+    }
+
+    // keep3_double_last has unequal payouts between #1(2x) vs #2(1x) and #5(-2x) vs #4(-1x),
+    // so ties at (0,1) and (n-2,n-1) must ALSO void cleanly.
+    expect(run('keep3_double_last', [50000, 50000, 30000, 20000, 10000]).transfers).toHaveLength(0);
+    expect(run('keep3_double_last', [50000, 40000, 30000, 10000, 10000]).transfers).toHaveLength(0);
+    expect(run('keep3_double_last', [50000, 40000, 30000, 20000, 10000]).transfers).toHaveLength(2);
+  });
 });
 

@@ -112,6 +112,13 @@ func (e *Engine) Close() {
 			e.setup.inFlightCancel = nil
 		}
 		e.setup.mu.Unlock()
+		e.crew.mu.Lock()
+		e.crew.closed = true
+		if e.crew.warmCancel != nil {
+			e.crew.warmCancel()
+			e.crew.warmCancel = nil
+		}
+		e.crew.mu.Unlock()
 		e.stopNightSync(true)
 	})
 }
@@ -258,9 +265,6 @@ func (e *Engine) BuildAssistantSetup() cloud.AssistantSetupPayload {
 	soloPayout := ""
 	if play == damage.ModeSolo && activeCount >= 3 {
 		eff := ds.LedgerRule.EffectiveSoloMode(activeCount)
-		if activeCount == 3 && eff == damage.SoloPayoutKeepMid {
-			eff = damage.SoloPayoutHeadTail
-		}
 		soloPayout = string(eff)
 		lbl := damage.SoloPayoutShortLabel(eff, activeCount)
 		if activeCount == 3 {
@@ -650,6 +654,28 @@ func (e *Engine) NotifyShutdownDisconnect() {
 	e.setup.sendMu.Unlock()
 }
 
+// annotateIngestWithRoundAndSnapshot stamps grouping, nicknames, personal factors, verdict,
+// and the active solo payout rule (when settled in ModeSolo) onto the cloud ingest payload.
+func annotateIngestWithRoundAndSnapshot(payload *cloud.MatchIngestPayload, rr *damage.RoundResult, snap damage.StateSnapshot) {
+	annotateIngestWithRoundAndRoster(payload, rr, snap.Players)
+	if payload == nil || rr == nil || rr.IsRemake {
+		return
+	}
+	if rr.Mode == damage.ModeSolo {
+		soloCount := len(rr.SoloRanking)
+		if soloCount == 0 {
+			for _, g := range rr.Groups {
+				soloCount += len(g.Players)
+			}
+		}
+		if soloCount >= 2 {
+			payload.AssistantSoloPayout = string(snap.LedgerRule.EffectiveSoloMode(soloCount))
+		}
+	} else {
+		payload.AssistantSoloPayout = ""
+	}
+}
+
 // annotateIngestWithRound stamps the cloud ingest with the assistant's grouping, nicknames, personal
 // factors and verdict for this round, so the web ledger records exactly the same match setup.
 func annotateIngestWithRound(payload *cloud.MatchIngestPayload, rr *damage.RoundResult) {
@@ -860,17 +886,45 @@ func buildCloudRoomPayload(ds damage.StateSnapshot, roomName, hostName string, n
 	}
 
 	play := playedMode(ds)
+	rule := ds.NightLedger.Rule
+
+	var realPlayers []damage.Player
+	if !ds.IsDemo && !ds.Placeholder {
+		for _, p := range ds.Players {
+			if p.Excluded || strings.TrimSpace(p.Name) == "" {
+				continue
+			}
+			realPlayers = append(realPlayers, p)
+		}
+	}
+
 	webMode := "grab_1"
+	grab2Variant := "keep3_paired"
 	switch play {
 	case damage.Mode221, damage.Mode22:
 		webMode = "mode_212"
 	case damage.ModeCustom10:
 		webMode = "custom_10p"
 	default:
-		webMode = "grab_1"
+		soloCount := len(realPlayers)
+		if soloCount < 2 {
+			soloCount = 5
+		}
+		switch rule.EffectiveSoloMode(soloCount) {
+		case damage.SoloPayoutHeadTail:
+			webMode = "grab_2"
+			grab2Variant = "head_tail"
+		case damage.SoloPayoutWinnerTakesAll:
+			webMode = "grab_2"
+			grab2Variant = "winner_takes_all"
+		case damage.SoloPayoutKeepMid:
+			webMode = "grab_2"
+			grab2Variant = "keep3_paired"
+		default:
+			webMode = "grab_1"
+		}
 	}
 
-	rule := ds.NightLedger.Rule
 	unit := strings.TrimSpace(rule.Unit)
 	if unit == "" {
 		unit = "分"
@@ -922,15 +976,6 @@ func buildCloudRoomPayload(ds damage.StateSnapshot, roomName, hostName string, n
 		baseStakeCents = perMemberCents * 2
 	}
 
-	var realPlayers []damage.Player
-	if !ds.IsDemo && !ds.Placeholder {
-		for _, p := range ds.Players {
-			if p.Excluded || strings.TrimSpace(p.Name) == "" {
-				continue
-			}
-			realPlayers = append(realPlayers, p)
-		}
-	}
 	if len(realPlayers) >= 2 && ds.FloorOrdered {
 		sort.SliceStable(realPlayers, func(i, j int) bool {
 			fi, fj := realPlayers[i].Floor, realPlayers[j].Floor
@@ -1088,7 +1133,7 @@ func buildCloudRoomPayload(ds damage.StateSnapshot, roomName, hostName string, n
 			"baseStakeCents":      baseStakeCents,
 			"grab1PayoutStyle":    "per_winner",
 			"grab1TiePolicy":      "void",
-			"grab2Variant":        "keep3_paired",
+			"grab2Variant":        grab2Variant,
 			"ladderWeights":       []int{2, 1, 0, -1, -2},
 			"mode212VoidOnTie":    true,
 			"custom10pVariant":    "team_5v5_damage",

@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { createDemoRoom } from '../../engine/demoData';
+import { parseAndValidateImportJson } from '../../engine/export';
 import {
   findNewNightGame,
   formatNightPoints,
@@ -105,5 +107,58 @@ describe('tonight result sent by the desktop assistant', () => {
     expect(nightGroupLabel('2+2+1', 'B')).toBe('B 组 ×2');
     expect(nightGroupLabel('2+2', 'B')).toBe('B 组');
     expect(nightGroupLabel('solo', '')).toBe('');
+  });
+
+  it('normalizes missing hooks in older/partial nightBoard payloads and rejects null breakdown entries cleanly on JSON import', () => {
+    const partial = { ...board([game(1)]) } as Record<string, unknown>;
+    delete partial.hooks;
+    const normalized = readNightBoard(partial);
+    expect(normalized).not.toBeNull();
+    expect(Array.isArray(normalized?.hooks)).toBe(true);
+    expect(normalized?.hooks).toHaveLength(0);
+
+    const demo = createDemoRoom();
+    const badBackup = JSON.stringify({
+      schemaVersion: 1,
+      activeRoomId: demo.id,
+      displayMode: 'both',
+      rooms: [
+        {
+          ...demo,
+          rounds: [
+            {
+              id: 'r1',
+              roundNumber: 1,
+              createdAt: new Date().toISOString(),
+              matchOutcome: 'win',
+              voidScope: 'none',
+              variantTags: [],
+              playerStats: [],
+              ruleSnapshot: demo.defaultRules,
+              persistentHookEntries: [],
+              adhocHooks: [],
+              bonusFines: [],
+              sideBets: [],
+              result: {
+                transfers: [],
+                playerBreakdowns: [null],
+                mainAppliedMultiplier: 1,
+                mainAppliedReasons: [],
+                luckySplits: [],
+                niuniuResults: [],
+                jinhuaResults: [],
+                persistentHookResults: [],
+                zeroSumCheckCents: 0,
+              },
+            },
+          ],
+        },
+      ],
+    });
+    const res = parseAndValidateImportJson(badBackup);
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.error).toContain('非法分值');
+    }
   });
 });

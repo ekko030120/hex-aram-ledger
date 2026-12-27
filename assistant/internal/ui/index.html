@@ -1021,6 +1021,7 @@
       font-size: 11.5px;
       color: var(--text-muted);
       font-weight: 600;
+      overflow-wrap: anywhere;
     }
 
     .player-list { display: flex; flex-direction: column; gap: 10px; flex: 1; min-width: 0; }
@@ -1134,13 +1135,17 @@
       text-overflow: ellipsis;
     }
     .factor-chip {
-      display: inline-flex;
-      align-items: center;
+      display: inline-block;
+      vertical-align: middle;
+      max-width: 100%;
       padding: 1px 6px;
       border-radius: 6px;
       font-size: 11px;
       font-weight: 700;
+      line-height: 1.45;
       white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
       font-variant-numeric: tabular-nums;
       background: var(--bar-track);
       color: var(--text-sec);
@@ -1323,6 +1328,7 @@
       display: flex;
       flex-direction: column;
       gap: 6px;
+      min-width: 0;
     }
     .hook-card.paused { opacity: 0.62; border-style: dashed; }
     .hook-card.settled-card {
@@ -1335,6 +1341,7 @@
       align-items: center;
       justify-content: space-between;
       gap: 8px;
+      min-width: 0;
     }
     .hook-matchup {
       display: flex;
@@ -1343,7 +1350,11 @@
       gap: 7px;
       font-weight: 700;
       font-size: 13px;
+      min-width: 0;
+      max-width: 100%;
+      overflow-wrap: anywhere;
     }
+    .hook-matchup > span { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
     .ratio-badge {
       display: inline-flex;
       align-items: center;
@@ -1447,6 +1458,7 @@
       display: flex;
       flex-direction: column;
       gap: 7px;
+      min-width: 0;
     }
     .solo-rank-card.winner { border-color: var(--accent-border); box-shadow: var(--accent-glow); }
     .solo-rank-top {
@@ -1455,12 +1467,15 @@
       align-items: center;
       justify-content: space-between;
       gap: 10px;
+      min-width: 0;
     }
     .solo-rank-left {
       display: flex;
       align-items: center;
       gap: 10px;
       min-width: 0;
+      max-width: 100%;
+      overflow-wrap: anywhere;
     }
 
     /* Non-blocking Bottom Factor & Vote Drawer */
@@ -1849,13 +1864,16 @@
       padding: 13px 16px;
       box-shadow: var(--shadow-card);
       backdrop-filter: blur(12px);
+      min-width: 0;
     }
     .panel-head {
       display: flex;
       align-items: center;
       justify-content: space-between;
+      flex-wrap: wrap;
       margin-bottom: 9px;
-      gap: 10px;
+      gap: 8px 10px;
+      min-width: 0;
     }
     .panel-title { font-size: 14px; font-weight: 700; }
 
@@ -1887,7 +1905,7 @@
 
     .history-list { display: flex; flex-direction: column; gap: 8px; }
     .ledger-lines { display: flex; flex-direction: column; gap: 4px; }
-    .ledger-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; font-variant-numeric: tabular-nums; padding: 2px 0; }
+    .ledger-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; font-variant-numeric: tabular-nums; padding: 2px 0; min-width: 0; overflow-wrap: anywhere; }
     .ledger-line strong { color: var(--text); }
     .ledger-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
     .ledger-grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 14px; align-items: start; }
@@ -1916,14 +1934,18 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
+      flex-wrap: wrap;
+      gap: 8px 12px;
       padding: 10px 14px;
       border-radius: 12px;
       background: var(--bg-recess);
       border: 1px solid var(--border);
       cursor: pointer;
+      min-width: 0;
+      overflow-wrap: anywhere;
       transition: all 0.15s;
     }
+    .history-item > div { min-width: 0; max-width: 100%; }
     .history-item:hover { border-color: var(--accent-border); }
 
     /* Right Slide-Over Management Drawer */
@@ -2722,7 +2744,7 @@
           <span class="sub-tag" id="sideUpdateStatusTag">检测中</span>
         </div>
         <div style="font-size:12px;color:var(--text-sec);" id="sideUpdateSummary">
-          当前版本 v2.6.1 · 支持内置校验与一键热更新
+          当前版本 v2.6.2 · 支持内置校验与一键热更新
         </div>
         <div class="btn-row">
           <button type="button" class="btn btn-sm" id="sideCheckUpdateBtn" onclick="checkForUpdates(true)">检查更新</button>
@@ -2742,7 +2764,7 @@
       <div class="side-sec">
         <div class="side-sec-title">
           <span>客户端连接诊断</span>
-          <span class="sub-tag" id="verTag">v2.6.1</span>
+          <span class="sub-tag" id="verTag">v2.6.2</span>
         </div>
         <div class="diag-row"><span>本机客户端 (LCU)</span><strong id="diagLcu">检测中</strong></div>
         <div class="diag-row"><span>WebSocket 实时流</span><strong id="diagWs">待机</strong></div>
@@ -2944,6 +2966,15 @@
       activeAccountMode: '',
       offlineArchiveArmed: false,
       offlineArchiveTimer: null,
+      archiveView: null,
+      archiveLoadedAt: 0,
+      archiveStamp: '',
+      archiveReqSeq: 0,
+      archiveInFlight: false,
+      archiveRefreshTimer: null,
+      archiveDeletePending: 0,
+      archiveDeleteArmed: '',
+      archiveDeleteTimer: null,
       roundHookFormOpen: false,
       roundHookRoundId: '',
       roundHookDraft: {
@@ -2964,6 +2995,56 @@
     let currentDamage = null;
     function damageKey(d) {
       return d ? `${d.instance || ''}:${d.rev || 0}` : '';
+    }
+    function parseDamageStamp(stamp) {
+      if (!stamp) return null;
+      const idx = stamp.lastIndexOf(':');
+      if (idx < 0) return null;
+      const rev = Number(stamp.slice(idx + 1));
+      return { instance: stamp.slice(0, idx), rev: Number.isFinite(rev) ? rev : 0 };
+    }
+    function isDamageStampNewer(candidate, baseline) {
+      if (!candidate) return false;
+      if (!baseline) return true;
+      if (candidate === baseline) return false;
+      const a = parseDamageStamp(candidate);
+      const b = parseDamageStamp(baseline);
+      if (!a || !b) return true;
+      if (a.instance !== b.instance) return true;
+      return a.rev > b.rev;
+    }
+    function archiveViewKey(v) {
+      if (!v) return '';
+      if (v.instance || v.rev) return `${v.instance || ''}:${v.rev || 0}`;
+      return state.damage ? damageKey(state.damage) : '';
+    }
+    function clearArchiveRefreshTimer() {
+      if (state.archiveRefreshTimer) {
+        clearTimeout(state.archiveRefreshTimer);
+        state.archiveRefreshTimer = null;
+      }
+    }
+    function scheduleArchiveRefresh(stamp) {
+      if (!stamp || state.tab !== 2) return;
+      if (!isDamageStampNewer(stamp, state.archiveStamp)) return;
+      if (state.archiveDeletePending > 0) return;
+      // Boot load (before state.damage arrived) is already in-flight; let its response reconcile first.
+      if (state.archiveInFlight && !state.archiveStamp) return;
+      const elapsed = Date.now() - (state.archiveLoadedAt || 0);
+      if (elapsed >= 250) {
+        clearArchiveRefreshTimer();
+        loadArchive(false);
+        return;
+      }
+      if (state.archiveRefreshTimer) return;
+      state.archiveRefreshTimer = setTimeout(() => {
+        state.archiveRefreshTimer = null;
+        if (state.tab !== 2 || state.archiveDeletePending > 0) return;
+        const curStamp = damageKey(state.damage);
+        if (curStamp && isDamageStampNewer(curStamp, state.archiveStamp)) {
+          loadArchive(false);
+        }
+      }, Math.max(40, 250 - elapsed));
     }
     function isSameOrNewerDamage(next, cur) {
       if (!next || typeof next !== 'object') return false;
@@ -3124,7 +3205,19 @@
       if (accountSwitched) {
         state.recentMatchesData = null;
         state.archiveLoadedAt = 0;
+        state.archiveStamp = '';
         state.archiveView = null;
+        state.archiveInFlight = false;
+        state.archiveReqSeq++;
+        clearArchiveRefreshTimer();
+        state.archiveDeleteArmed = '';
+        clearTimeout(state.archiveDeleteTimer);
+        const archiveWrap = document.getElementById('archiveWrap');
+        if (archiveWrap) {
+          setHTML(archiveWrap, state.tab === 2
+            ? '<div class="sub-tag">正在切换账号记录…</div>'
+            : '<div class="sub-tag">切到这一页时自动读取…</div>');
+        }
         state.swapSourceId = null;
         state.roundSwapPick = null;
         state.editingPlayerId = null;
@@ -3175,7 +3268,7 @@
           }
         }
         if (state.tab === 2) {
-          loadArchive(false);
+          loadArchive(false, nextDamage || null);
         }
       } else if (modeChanged && nextMode === 'offline_checkout') {
         state.recentMatchesData = null;
@@ -3303,6 +3396,7 @@
         b.classList.toggle('active', Number(b.dataset.tab) === state.tab);
       });
       if (state.tab === 2) loadArchive(false);
+      else clearArchiveRefreshTimer();
       for (let i = 0; i < 3; i++) {
         document.getElementById('pane' + i).classList.toggle('active', i === state.tab);
       }
@@ -3373,6 +3467,7 @@
       state.disclaimerLocalAccepted = true;
       try { localStorage.setItem('hex_aram_disclaimer_v', state.disclaimerVersion); } catch {}
       closeDisclaimerModal();
+      renderUpdateUI();
       try {
         const res = await fetch('/api/disclaimer/accept', {
           method: 'POST',
@@ -5020,7 +5115,7 @@
       const chips = Object.keys(net).sort((a, b) => net[b] - net[a]).map(k =>
         `<span class="factor-chip ${net[k] > 0 ? 'boosted' : ''}">${esc(names[k])} ${fmtLedgerSigned(net[k])}</span>`
       ).join('');
-      const roundCount = (r.groups || []).filter(g => (g.players || []).length > 0).length;
+      const roundCount = (r.soloRanking || []).length || (r.groups || []).filter(g => (g.players || []).length > 0).length;
       const soloTag = (r.mode === 'solo' && roundCount >= 3)
         ? ` · 口径：${soloRuleShortLabel(effectiveSoloRuleFor(rule, roundCount), roundCount)}`
         : '';
@@ -5141,10 +5236,9 @@
 
       renderNightLedger(dmg);
       if (state.tab === 2) {
-        const stamp = `${dmg.instance || ''}:${dmg.rev || 0}`;
-        if (state.archiveStamp !== stamp && Date.now() - (state.archiveLoadedAt || 0) > 2500) {
-          state.archiveStamp = stamp;
-          loadArchive(false);
+        const stamp = damageKey(dmg);
+        if (stamp && isDamageStampNewer(stamp, state.archiveStamp)) {
+          scheduleArchiveRefresh(stamp);
         }
       }
 
@@ -5344,6 +5438,7 @@
           if (s3El) s3El.value = normalizeSolo3ModeVal(nextRule.solo3Mode);
           updateLedgerRulePreview();
         }
+        if (state.tab === 2) loadArchive(false);
         renderAll();
         const lbl = soloRuleShortLabel(modeVal, is3p ? 3 : (state.damage?.players || []).filter(p => !p.excluded).length);
         showToast(is3p ? `三人场口径已切为「${lbl}」，今晚对局已实时重算` : `各自为战口径已切为「${lbl}」，今晚对局已实时重算`);
@@ -5475,6 +5570,7 @@
           allPairsHook: document.getElementById('ledgerAllPairsInput').checked
         });
         toggleLedgerRuleForm(false);
+        if (state.tab === 2) loadArchive(false);
         renderAll();
         showToast('算分规则已保存，今晚每一局已按新规则重算');
       } catch (e) { showToast(e.message); }
@@ -5485,18 +5581,36 @@
     }
 
     // 按日期: archived nights (newest first) and all-time totals per person.
-    async function loadArchive(showMsg) {
+    async function loadArchive(showMsg, targetDamage) {
       const wrap = document.getElementById('archiveWrap');
       if (!wrap) return;
+      clearArchiveRefreshTimer();
+      const seq = ++state.archiveReqSeq;
       state.archiveLoadedAt = Date.now();
+      state.archiveInFlight = true;
+      const refDmg = targetDamage !== undefined ? targetDamage : state.damage;
+      state.archiveStamp = refDmg ? damageKey(refDmg) : '';
       try {
-        const res = await fetch('/api/damage/archive');
+        const res = await fetch('/api/damage/archive', { cache: 'no-store' });
         const data = await res.json().catch(() => ({}));
+        if (seq !== state.archiveReqSeq) return;
+        state.archiveInFlight = false;
         if (!res.ok) throw new Error(data.error || ('读取失败 (' + res.status + ')'));
         state.archiveView = data;
+        const resolvedStamp = archiveViewKey(data);
+        if (resolvedStamp) state.archiveStamp = resolvedStamp;
         renderArchive();
         if (showMsg) showToast('已刷新按日期记录');
+        const latestStamp = damageKey(state.damage);
+        if (state.tab === 2 && latestStamp && isDamageStampNewer(latestStamp, state.archiveStamp)) {
+          scheduleArchiveRefresh(latestStamp);
+        }
       } catch (e) {
+        if (seq !== state.archiveReqSeq) return;
+        state.archiveInFlight = false;
+        // Keep the failed stamp (if known) so unrelated status polls do not retry-spam a broken archive;
+        // any newer damage rev, tab re-entry, or manual Refresh will retry cleanly.
+        if (!state.archiveStamp && state.damage) state.archiveStamp = damageKey(state.damage);
         setHTML(wrap, `<div class="sub-tag" style="color:var(--warn);">按日期记录读取失败：${esc(e.message)}</div>`);
       }
     }
@@ -5513,18 +5627,20 @@
         return;
       }
       const totalsHtml = totals.length ? `
-        <table>
-          <thead><tr><th>谁</th><th class="num">晚数</th><th class="num">局数</th><th class="num">胜场</th><th class="num">累计净分</th></tr></thead>
-          <tbody>${totals.map(t => `
-            <tr>
-              <td style="font-weight:700;">${esc(t.name)}</td>
-              <td class="num">${t.nights}</td>
-              <td class="num">${t.games}</td>
-              <td class="num">${t.wins}</td>
-              <td class="num"><strong style="color:${netColor(t.net)};">${fmtLedgerSigned(t.net)}</strong></td>
-            </tr>`).join('')}
-          </tbody>
-        </table>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th>谁</th><th class="num">晚数</th><th class="num">局数</th><th class="num">胜场</th><th class="num">累计净分</th></tr></thead>
+            <tbody>${totals.map(t => `
+              <tr>
+                <td style="font-weight:700;">${esc(t.name)}</td>
+                <td class="num">${t.nights}</td>
+                <td class="num">${t.games}</td>
+                <td class="num">${t.wins}</td>
+                <td class="num"><strong style="color:${netColor(t.net)};">${fmtLedgerSigned(t.net)}</strong></td>
+              </tr>`).join('')}
+            </tbody>
+          </table>
+        </div>
         <div class="sub-tag" style="margin:6px 2px 10px;">累计含今晚还没存档的对局；每晚按当晚的算分规则算（当前单位：${esc(unit)}）</div>` : '';
       const nightsHtml = nights.map(n => {
         const people = (n.people || []).map(p =>
@@ -5565,11 +5681,32 @@
       }
       state.archiveDeleteArmed = '';
       clearTimeout(state.archiveDeleteTimer);
+      clearArchiveRefreshTimer();
+      const seq = ++state.archiveReqSeq;
+      state.archiveLoadedAt = Date.now();
+      state.archiveInFlight = false;
+      state.archiveDeletePending++;
       try {
-        state.archiveView = await postJSON('/api/damage/archive/delete', { date });
-        renderArchive();
+        const nextArchive = await postJSON('/api/damage/archive/delete', { date });
+        if (seq === state.archiveReqSeq) {
+          state.archiveView = nextArchive;
+          state.archiveLoadedAt = Date.now();
+          const resolvedStamp = archiveViewKey(nextArchive);
+          if (resolvedStamp) state.archiveStamp = resolvedStamp;
+          renderArchive();
+        }
         showToast(`已删除 ${date} 的存档`);
-      } catch (e) { showToast(e.message); }
+      } catch (e) {
+        showToast(e.message);
+      } finally {
+        state.archiveDeletePending = Math.max(0, state.archiveDeletePending - 1);
+        if (state.archiveDeletePending === 0 && state.tab === 2) {
+          const latestStamp = damageKey(state.damage);
+          if (latestStamp && isDamageStampNewer(latestStamp, state.archiveStamp)) {
+            scheduleArchiveRefresh(latestStamp);
+          }
+        }
+      }
     }
 
     // 备注: one game account gets a name everybody knows; same remark = same person.
@@ -5594,8 +5731,8 @@
       try {
         state.damage = await postJSON('/api/damage/remark', { puuid: t.puuid, gameName: t.gameName, remark });
         closeRemarkModal();
-        renderAll();
         if (state.tab === 2) loadArchive(false);
+        renderAll();
         showToast(remark ? `已备注为「${remark}」` : '已去掉备注，恢复显示游戏ID');
       } catch (e) { showToast(e.message); }
     }
@@ -5633,7 +5770,7 @@
     function renderSideDiagnostics() {
       const sys = state.sys;
       if (!sys) return;
-      document.getElementById('verTag').textContent = 'v' + (sys.version || '2.6.1');
+      document.getElementById('verTag').textContent = 'v' + (sys.version || '2.6.2');
       const autoSoloChk = document.getElementById('autoRecordSoloChk');
       if (autoSoloChk) autoSoloChk.checked = Boolean(sys.autoRecordSolo);
       const sepLedgersChk = document.getElementById('separateLedgersChk');
@@ -6435,8 +6572,8 @@
       try {
         state.damage = await postJSON('/api/damage/reset-tonight', {});
         syncKnownRoundFromDamage(state.damage);
-        renderAll();
         loadArchive(false);
+        renderAll();
         showToast('上一桌已独立存档，已开启新桌');
       } catch (e) { showToast(e.message); }
     }
@@ -6469,8 +6606,8 @@
       try {
         state.damage = await postJSON('/api/damage/reset-tonight', {});
         syncKnownRoundFromDamage(state.damage);
-        renderAll();
         loadArchive(false);
+        renderAll();
         showToast('昨日记录已存进「按日期」，开启今晚新局');
       } catch (e) { showToast(e.message); }
     }
@@ -6533,9 +6670,21 @@
       try {
         applyDirectSysSnapshot(await postJSON('/api/prefs/account-ledgers', { separateAccountLedgers: Boolean(enabled) }));
         state.archiveLoadedAt = 0;
+        state.archiveStamp = '';
         state.archiveView = null;
+        state.archiveInFlight = false;
+        state.archiveDeleteArmed = '';
+        clearTimeout(state.archiveDeleteTimer);
+        clearArchiveRefreshTimer();
+        const archiveWrap = document.getElementById('archiveWrap');
+        if (archiveWrap) {
+          setHTML(archiveWrap, state.tab === 2
+            ? '<div class="sub-tag">正在读取按日期记录…</div>'
+            : '<div class="sub-tag">切到这一页时自动读取…</div>');
+        }
+        const prevArchiveSeq = ++state.archiveReqSeq;
         await refreshData({ force: true, damage: true });
-        if (state.tab === 2) loadArchive(false);
+        if (state.tab === 2 && state.archiveReqSeq === prevArchiveSeq) loadArchive(false);
         showToast(enabled
           ? '已打开：之后每个账号各用各的算分板；之前的记录留在共用算分板里，关掉这个选项会合并回来'
           : '已改回共用同一个算分板：各账号的记录已合并（重复的局不会算两次）');
@@ -7050,9 +7199,13 @@
           syncKnownRoundFromDamage(res.damage);
         }
         closeRecentMatchesModal();
-        await refreshData();
-        loadArchive(false);
-        switchTab(2);
+        const prevArchiveSeq = state.archiveReqSeq;
+        await refreshData({ force: true });
+        if (state.tab !== 2) {
+          switchTab(2);
+        } else if (state.archiveReqSeq === prevArchiveSeq) {
+          loadArchive(false);
+        }
         const tblName = tbl.tableNumber > 0 ? `第 ${tbl.tableNumber} 桌` : '该疑似车友组';
         const parts = [`已导入${tblName}共 ${res.importedCount || 0} 局到本地算分板`];
         if (res.skippedImported) parts.push(`跳过已导入 ${res.skippedImported} 局`);
@@ -7078,7 +7231,7 @@
           syncKnownRoundFromDamage(res.damage);
         }
         closeRecentMatchesModal();
-        await refreshData();
+        await refreshData({ force: true });
         if (state.damage?.activeRound) {
           switchTab(1);
         }
@@ -7217,8 +7370,8 @@
           showToast('已归档该账号今晚记录，并切换至离线手动工作区');
           return;
         }
-        renderAll();
         loadArchive(false);
+        renderAll();
         showToast('今晚已存进「按日期」，开始新的一晚');
       } catch (e) { showToast(e.message); }
     }
@@ -7714,7 +7867,7 @@
         }
       }
       if (sideSum) {
-        const curV = u.currentVersion || sys.version || '2.6.1';
+        const curV = u.currentVersion || sys.version || '2.6.2';
         const checked = u.checkedAt ? ` · 上次检查 ${u.checkedAt}` : '';
         if (u.updateAvailable && u.latestVersion) {
           sideSum.textContent = `当前 v${curV} → 最新 v${u.latestVersion}${u.downloadSize ? ' (' + fmtMB(u.downloadSize) + ')' : ''}${checked}`;
@@ -7734,12 +7887,15 @@
       }
 
       // 5. Auto-open desktop popup once per newly discovered (non-skipped) version
+      // (wait until the first-run disclaimer is accepted so modals never stack).
       if (
         u.updateAvailable &&
         u.latestVersion &&
         u.skippedVersion !== u.latestVersion &&
         state.updateModalAutoShownVer !== u.latestVersion &&
-        !state.damage?.isDemo
+        !state.damage?.isDemo &&
+        !state.disclaimerModalOpen &&
+        (state.disclaimerLocalAccepted || state.sys?.acceptedDisclaimerVersion === state.disclaimerVersion)
       ) {
         state.updateModalAutoShownVer = u.latestVersion;
         state.updateModalOpen = true;
@@ -7854,7 +8010,7 @@
         } else if (res.phase === 'error') {
           showToast('检查更新失败：' + (res.error || '网络异常'));
         } else {
-          showToast(`当前 v${res.currentVersion || state.sys?.version || '2.6.1'} 已是最新版本`);
+          showToast(`当前 v${res.currentVersion || state.sys?.version || '2.6.2'} 已是最新版本`);
         }
       } catch (e) {
         showToast('检查更新失败：' + e.message);

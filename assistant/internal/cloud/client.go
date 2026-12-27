@@ -15,7 +15,7 @@ import (
 	"hex-aram-assistant/internal/protocol"
 )
 
-const defaultUserAgent = "HexAramAssistant/2.6.1 (OfficialReadOnly)"
+const defaultUserAgent = "HexAramAssistant/2.6.2 (OfficialReadOnly)"
 
 // HTTPError represents a non-2xx response from the cloud sync server.
 type HTTPError struct {
@@ -76,11 +76,12 @@ type MatchIngestPayload struct {
 	BannedAugmentsDetected []BannedAugmentHit  `json:"bannedAugmentsDetected"`
 
 	// Optional desktop-assistant verdict (mode + winners) attached when the match was settled locally.
-	AssistantMode      string   `json:"assistantMode,omitempty"`      // 2+2+1 / 2+2 / solo / custom10
-	AssistantModeLabel string   `json:"assistantModeLabel,omitempty"` // 2+2+1 / 2+2 / 个人赛 / 十人自定义
-	WinnerLabels       []string `json:"winnerLabels,omitempty"`
-	ForceRepush        bool     `json:"forceRepush,omitempty"` // explicit user re-push / manual pull updates an existing cloud ingest
-	AssistantVersion   string   `json:"assistantVersion,omitempty"`
+	AssistantMode       string   `json:"assistantMode,omitempty"`       // 2+2+1 / 2+2 / solo / custom10
+	AssistantModeLabel  string   `json:"assistantModeLabel,omitempty"`  // 2+2+1 / 2+2 / 个人赛 / 十人自定义
+	AssistantSoloPayout string   `json:"assistantSoloPayout,omitempty"` // grab_1 / head_tail / winner_all / keep_mid when AssistantMode == solo
+	WinnerLabels        []string `json:"winnerLabels,omitempty"`
+	ForceRepush         bool     `json:"forceRepush,omitempty"` // explicit user re-push / manual pull updates an existing cloud ingest
+	AssistantVersion    string   `json:"assistantVersion,omitempty"`
 }
 
 // AssistantSetupPlayer describes one roster member exactly as the desktop assistant currently groups them.

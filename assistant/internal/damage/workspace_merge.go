@@ -296,6 +296,7 @@ func (e *Engine) absorbWorkspacesLocked(sources []WorkspaceSource, absorbed map[
 		}
 		all = append(all, add...)
 		e.history = sortByTime(all)
+		e.nightEmptied = false
 		e.sessionDate = tonight
 		last := e.history[len(e.history)-1]
 		e.activeRoundID = last.ID

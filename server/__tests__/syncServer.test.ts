@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -2384,5 +2385,166 @@ describe('Multi-device real-time sync server (HTTP + SSE + persistence + PIN + i
       oldSse.close();
       newSse.close();
     }
+  });
+
+  it('returns HTTP 400 (never 500) on null entry in playerBreakdowns and preserves validated assistantSoloPayout on ingest', async () => {
+    const { instance, baseUrl } = await startTestServer({});
+    activeServers.push(instance);
+
+    const demo = createDemoRoom();
+    const malformedRoom = {
+      ...demo,
+      rounds: [
+        {
+          id: 'r_bad',
+          roundNumber: 1,
+          createdAt: new Date().toISOString(),
+          matchOutcome: 'win',
+          voidScope: 'none',
+          variantTags: [],
+          playerStats: [],
+          ruleSnapshot: demo.defaultRules,
+          persistentHookEntries: [],
+          adhocHooks: [],
+          bonusFines: [],
+          sideBets: [],
+          result: {
+            transfers: [],
+            playerBreakdowns: [null],
+            mainAppliedMultiplier: 1,
+            mainAppliedReasons: [],
+            luckySplits: [],
+            niuniuResults: [],
+            jinhuaResults: [],
+            persistentHookResults: [],
+            zeroSumCheckCents: 0,
+          },
+        },
+      ],
+    };
+
+    const badRes = await fetch(`${baseUrl}/api/rooms`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ room: malformedRoom }),
+    });
+    expect(badRes.status).toBe(400);
+
+    const healthRes = await fetch(`${baseUrl}/api/health`);
+    const health = (await healthRes.json()) as { metrics: { errors5xx: number } };
+    expect(health.metrics.errors5xx).toBe(0);
+
+    // Verify assistantSoloPayout passthrough & sanitization on /ingest
+    const created = await createRemoteRoom(baseUrl, {
+      room: demo,
+      roomCode: 'SOLO3P',
+      pin: '1234',
+    });
+    expect(created.ok).toBe(true);
+
+    const ingRes = await fetch(`${baseUrl}/api/rooms/SOLO3P/ingest`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Room-Pin': '1234' },
+      body: JSON.stringify({
+        source: 'lcu',
+        gameId: 'g-solo-3p-v262',
+        queueName: '海克斯大乱斗',
+        gameDurationSec: 810,
+        matchOutcome: 'win',
+        assistantMode: 'solo',
+        assistantModeLabel: '个人赛',
+        assistantSoloPayout: 'winner_all',
+        players: [
+          { summonerName: '阿乐', damage: 40000, damageTaken: 12000, gold: 13000, kills: 10, deaths: 3, assists: 12, healing: 0, pentakills: 0 },
+          { summonerName: '小陈', damage: 25000, damageTaken: 14000, gold: 12000, kills: 6, deaths: 5, assists: 14, healing: 0, pentakills: 0 },
+          { summonerName: '大飞', damage: 15000, damageTaken: 16000, gold: 11000, kills: 3, deaths: 7, assists: 11, healing: 0, pentakills: 0 },
+        ],
+      }),
+    });
+    expect(ingRes.status).toBe(201);
+    const ingJson = (await ingRes.json()) as { ingest: { assistantSoloPayout?: string } };
+    expect(ingJson.ingest.assistantSoloPayout).toBe('winner_all');
+
+    // Updating an unconsumed duplicate gameId with a changed assistantSoloPayout (same solo mode,
+    // without forceRepush) must replace the pending ingest rather than dropping it as duplicate.
+    const ingUpdateRes = await fetch(`${baseUrl}/api/rooms/SOLO3P/ingest`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Room-Pin': '1234' },
+      body: JSON.stringify({
+        source: 'lcu',
+        gameId: 'g-solo-3p-v262',
+        queueName: '海克斯大乱斗',
+        gameDurationSec: 810,
+        matchOutcome: 'win',
+        assistantMode: 'solo',
+        assistantModeLabel: '个人赛',
+        assistantSoloPayout: 'head_tail',
+        players: [
+          { summonerName: '阿乐', damage: 40000, damageTaken: 12000, gold: 13000, kills: 10, deaths: 3, assists: 12, healing: 0, pentakills: 0 },
+          { summonerName: '小陈', damage: 25000, damageTaken: 14000, gold: 12000, kills: 6, deaths: 5, assists: 14, healing: 0, pentakills: 0 },
+          { summonerName: '大飞', damage: 15000, damageTaken: 16000, gold: 11000, kills: 3, deaths: 7, assists: 11, healing: 0, pentakills: 0 },
+        ],
+      }),
+    });
+    expect(ingUpdateRes.status).toBe(200);
+    const ingUpdateJson = (await ingUpdateRes.json()) as {
+      duplicate: boolean;
+      updated?: boolean;
+      ingest: { assistantSoloPayout?: string };
+    };
+    expect(ingUpdateJson.duplicate).toBe(false);
+    expect(ingUpdateJson.updated).toBe(true);
+    expect(ingUpdateJson.ingest.assistantSoloPayout).toBe('head_tail');
+
+    // Primitive defaultRules.main must return HTTP 400 cleanly (never 500)
+    const primRes = await fetch(`${baseUrl}/api/rooms`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        room: { ...demo, defaultRules: { main: true, metric: true } },
+      }),
+    });
+    expect(primRes.status).toBe(400);
+
+    // Raw TCP client aborts & TCP RST mid-body must NOT trigger 5xx or crash sendJson
+    const parsedUrl = new URL(baseUrl);
+    const sendTruncatedAndAbort = (useRst: boolean) =>
+      new Promise<void>((resolve) => {
+        const sock = net.createConnection(
+          { host: parsedUrl.hostname, port: Number(parsedUrl.port) },
+          () => {
+            sock.write(
+              'POST /api/rooms HTTP/1.1\r\n' +
+                `Host: ${parsedUrl.host}\r\n` +
+                'Content-Type: application/json\r\n' +
+                'Content-Length: 512\r\n\r\n' +
+                '{"room":{"partial":'
+            );
+            setTimeout(() => {
+              if (useRst) {
+                sock.resetAndDestroy();
+              } else {
+                sock.destroy();
+              }
+              setTimeout(resolve, 120);
+            }, 25);
+          }
+        );
+        sock.on('error', () => {
+          // expected on resetAndDestroy
+        });
+      });
+
+    await sendTruncatedAndAbort(true);
+    await sendTruncatedAndAbort(false);
+
+    const healthAfter = await fetch(`${baseUrl}/api/health`);
+    expect(healthAfter.status).toBe(200);
+    const healthAfterJson = (await healthAfter.json()) as {
+      ok: boolean;
+      metrics: { errors5xx: number };
+    };
+    expect(healthAfterJson.ok).toBe(true);
+    expect(healthAfterJson.metrics.errors5xx).toBe(0);
   });
 });

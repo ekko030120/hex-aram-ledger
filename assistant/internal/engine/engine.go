@@ -24,7 +24,7 @@ import (
 )
 
 // AppVersion is the semantic version of this binary (overridable via -ldflags -X).
-var AppVersion = "2.6.1"
+var AppVersion = "2.6.2"
 
 // SavedConfig persists non-sensitive assistant settings under %LOCALAPPDATA%\HexAramAssistant.
 type SavedConfig struct {
@@ -1019,7 +1019,7 @@ func (e *Engine) RepushLastIngest(ctx context.Context) error {
 	payloadToPush := *ing
 	payloadToPush.Players = append([]cloud.MatchIngestPlayer(nil), ing.Players...)
 	if rr := e.damage.RoundByGameID(payloadToPush.GameID); rr != nil && !rr.IsRemake {
-		annotateIngestWithRoundAndRoster(&payloadToPush, rr, e.damage.Snapshot().Players)
+		annotateIngestWithRoundAndSnapshot(&payloadToPush, rr, e.damage.Snapshot())
 	}
 	payloadToPush.ForceRepush = true
 	pCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
@@ -4120,7 +4120,7 @@ func (e *Engine) deliverMatchIngestFullWithLiveGroups(ctx context.Context, clien
 			// so the web ledger records the same mode and the same groups the host clicked.
 			annotated := payload
 			annotated.Players = append([]cloud.MatchIngestPlayer(nil), payload.Players...)
-			annotateIngestWithRoundAndRoster(&annotated, rr, e.damage.Snapshot().Players)
+			annotateIngestWithRoundAndSnapshot(&annotated, rr, e.damage.Snapshot())
 			payload = annotated
 			e.mu.Lock()
 			stored := annotated

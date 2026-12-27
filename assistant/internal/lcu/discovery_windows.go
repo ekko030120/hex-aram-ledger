@@ -559,11 +559,7 @@ func RelaunchElevated(extraArgs []string) error {
 
 	quoted := make([]string, 0, len(extraArgs))
 	for _, a := range extraArgs {
-		if strings.ContainsAny(a, " \t\"") {
-			quoted = append(quoted, `"`+strings.ReplaceAll(a, `"`, `\"`)+`"`)
-		} else {
-			quoted = append(quoted, a)
-		}
+		quoted = append(quoted, syscall.EscapeArg(a))
 	}
 	paramStr := strings.Join(quoted, " ")
 

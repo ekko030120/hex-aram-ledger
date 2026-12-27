@@ -854,7 +854,7 @@ func (e *Engine) RestorePlayerToRound(roundID, playerID string) (*RoundResult, e
 	e.groupsSwapped = savedSwapped
 
 	e.persistLocked()
-	cp := rebuilt
+	cp := cloneRoundResult(rebuilt)
 	return &cp, nil
 }
 
@@ -966,7 +966,7 @@ func (e *Engine) AddRoundHook(roundID, playerAID, playerBID string, ratioA, rati
 	e.history[rIdx] = rr
 	e.activeRoundID = rr.ID
 	e.persistLocked()
-	cp := rr
+	cp := cloneRoundResult(rr)
 	return &cp, nil
 }
 
@@ -1010,7 +1010,7 @@ func (e *Engine) DeleteRoundHook(roundID, hookID string) (*RoundResult, error) {
 	e.applyLedgerLocked(&rr)
 	e.history[rIdx] = rr
 	e.persistLocked()
-	cp := rr
+	cp := cloneRoundResult(rr)
 	return &cp, nil
 }
 

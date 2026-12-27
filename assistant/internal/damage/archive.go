@@ -87,9 +87,11 @@ type ArchiveTotal struct {
 
 // ArchiveView is what the 「按日期」 view shows: nights newest first, and all-time totals.
 type ArchiveView struct {
-	Unit   string          `json:"unit"`
-	Nights []ArchivedNight `json:"nights"`
-	Totals []ArchiveTotal  `json:"totals"`
+	Instance string          `json:"instance,omitempty"`
+	Rev      uint64          `json:"rev,omitempty"`
+	Unit     string          `json:"unit"`
+	Nights   []ArchivedNight `json:"nights"`
+	Totals   []ArchiveTotal  `json:"totals"`
 }
 
 func (e *Engine) archivePathLocked() string {
@@ -523,7 +525,11 @@ func (e *Engine) rollNightIfNeededLocked() {
 func (e *Engine) ArchiveView() (ArchiveView, error) {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	view := ArchiveView{Unit: e.ledgerRule.Unit}
+	view := ArchiveView{
+		Instance: e.instance,
+		Rev:      e.rev,
+		Unit:     e.ledgerRule.Unit,
+	}
 	af, err := e.readArchiveLocked()
 	if err != nil {
 		return view, err
@@ -682,5 +688,9 @@ func (e *Engine) DeleteArchivedNight(key string) error {
 		return fmt.Errorf("没有 %s 这场存档记录", key)
 	}
 	af.Nights = kept
-	return e.writeArchiveLocked(af)
+	if err := e.writeArchiveLocked(af); err != nil {
+		return err
+	}
+	e.bumpLocked()
+	return nil
 }

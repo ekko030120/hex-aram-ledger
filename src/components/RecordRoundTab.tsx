@@ -79,7 +79,6 @@ import {
   adjustBaseStakeForModeSwitch,
   alignStatsWithAssistantSetup,
   assistantMetric,
-  assistantModeToMainMode,
   assistantSetupSignature,
   assistantSetupToWebMainRule,
   computePlaceholderRenamesFromSetup,
@@ -1250,9 +1249,20 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
         (autoEntryIngest?.id === payload.consumedIngestId ? autoEntryIngest : null)
       : null;
     const assistantMode = sourceIngest?.assistantMode;
-    const targetMode = assistantMode
-      ? assistantModeToMainMode(assistantMode, rules.main.mode)
-      : rules.main.mode;
+    const assistantSoloPayout =
+      sourceIngest?.assistantSoloPayout ??
+      (assistantMode === 'solo' && assistantSetup?.mode === 'solo'
+        ? assistantSetup.soloPayout
+        : undefined);
+    const mappedMainRule = assistantMode
+      ? assistantSetupToWebMainRule(
+          { mode: assistantMode, soloPayout: assistantSoloPayout },
+          rules.main.mode,
+          rules.main.grab2Variant
+        )
+      : { mode: rules.main.mode, grab2Variant: rules.main.grab2Variant };
+    const targetMode = mappedMainRule.mode;
+    const targetGrab2Variant = mappedMainRule.grab2Variant;
     const hasAssistantFactors = payload.mappings.some(
       (m) => m.targetPlayerId && m.assistantFactorPct && m.assistantFactorPct !== 100
     );
@@ -1296,7 +1306,12 @@ export const RecordRoundTab: React.FC<RecordRoundTabProps> = ({
         );
         nextRules = {
           ...prev.ruleSnapshot,
-          main: { ...prev.ruleSnapshot.main, mode: targetMode, baseStakeCents: nextBaseStake },
+          main: {
+            ...prev.ruleSnapshot.main,
+            mode: targetMode,
+            grab2Variant: targetGrab2Variant,
+            baseStakeCents: nextBaseStake,
+          },
           metric: assistantMetric(prev.ruleSnapshot.metric, hasAssistantFactors),
         };
         if (targetMode === 'custom_10p' && nextRules.main.custom10pVariant === 'escort_prince') {

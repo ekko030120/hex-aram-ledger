@@ -220,6 +220,7 @@ export interface MatchIngestPayload {
   /** Mode the desktop assistant settled this game with (absent for OCR / old assistants). */
   assistantMode?: AssistantMode;
   assistantModeLabel?: string;
+  assistantSoloPayout?: AssistantSoloPayout;
   winnerLabels?: string[];
   consumed: boolean;
 }

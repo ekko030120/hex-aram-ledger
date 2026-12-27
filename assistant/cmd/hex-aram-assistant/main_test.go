@@ -1520,3 +1520,143 @@ func TestV261_SoloScoringRuleHTTPAPIAndUIElements(t *testing.T) {
 		}
 	}
 }
+
+func TestV262_ArchiveScrollWrapperAndSequenceGuard(t *testing.T) {
+	raw, err := ui.Files.ReadFile("index.html")
+	if err != nil {
+		t.Fatalf("failed to read embedded index.html: %v", err)
+	}
+	html := string(raw)
+
+	sliceBetween := func(startMarker, endMarker string) string {
+		t.Helper()
+		i := strings.Index(html, startMarker)
+		if i < 0 {
+			t.Fatalf("missing marker %q in index.html", startMarker)
+		}
+		j := strings.Index(html[i:], endMarker)
+		if j < 0 {
+			t.Fatalf("missing end marker %q after %q in index.html", endMarker, startMarker)
+		}
+		return html[i : i+j]
+	}
+
+	// 1. renderArchive() must wrap its totals <table> in .table-scroll to prevent narrow viewport overflow.
+	renderArchiveFn := sliceBetween("function renderArchive()", "async function deleteArchivedNight(")
+	scrollIdx := strings.Index(renderArchiveFn, `<div class="table-scroll">`)
+	tableIdx := strings.Index(renderArchiveFn, `<table>`)
+	if scrollIdx < 0 || tableIdx < 0 || scrollIdx > tableIdx {
+		t.Fatalf("renderArchive() must wrap totals <table> inside <div class=\"table-scroll\">")
+	}
+
+	// 2. loadArchive() must guard both success and error paths with monotonic state.archiveReqSeq.
+	loadArchiveFn := sliceBetween("async function loadArchive(", "function renderArchive()")
+	if !strings.Contains(loadArchiveFn, "const seq = ++state.archiveReqSeq;") {
+		t.Fatalf("loadArchive() must allocate monotonic seq from state.archiveReqSeq")
+	}
+	if strings.Count(loadArchiveFn, "if (seq !== state.archiveReqSeq) return;") < 2 {
+		t.Fatalf("loadArchive() must guard both try and catch branches with seq !== state.archiveReqSeq")
+	}
+
+	// 3. quickSetSoloRule() and saveLedgerRule() must trigger loadArchive(false) before renderAll()
+	//    so Tab 2 does not dispatch two parallel /api/damage/archive requests.
+	for _, tc := range []struct {
+		name, start, end string
+	}{
+		{"quickSetSoloRule", "async function quickSetSoloRule(", "function openLedgerRulePanel()"},
+		{"saveLedgerRule", "async function saveLedgerRule()", "async function copyNightLedger()"},
+	} {
+		fn := sliceBetween(tc.start, tc.end)
+		la := strings.Index(fn, "loadArchive(false)")
+		ra := strings.Index(fn, "renderAll()")
+		if la < 0 || ra < 0 || la >= ra {
+			t.Errorf("%s must call loadArchive(false) before renderAll() (loadArchive=%d, renderAll=%d)", tc.name, la, ra)
+		}
+	}
+
+	// 4. Trailing refresh + atomic archiveViewKey + in-flight delete guard prevent permanently stale
+	//    archive totals on SSE updates within the debounce window and prevent post-delete spurious fetches.
+	for _, needle := range []string{
+		"function isDamageStampNewer(",
+		"function archiveViewKey(",
+		"function scheduleArchiveRefresh(",
+		"state.archiveDeletePending",
+	} {
+		if !strings.Contains(html, needle) {
+			t.Errorf("expected embedded index.html to contain %q", needle)
+		}
+	}
+}
+
+func TestV262_ArchiveAPIReturnsAtomicInstanceAndRev(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	eng := engine.New(engine.Options{ConfigDir: t.TempDir(), DisableAutoUpdate: true})
+	defer eng.Close()
+	if err := eng.Damage().SetManualRoster([]string{"甲", "乙", "丙"}, 0); err != nil {
+		t.Fatal(err)
+	}
+	h := buildHandler(ctx, eng, 24680, cancel)
+	doReq := func(method, path, body string) *httptest.ResponseRecorder {
+		var r io.Reader
+		if body != "" {
+			r = strings.NewReader(body)
+		}
+		req := httptest.NewRequest(method, "http://127.0.0.1:24680"+path, r)
+		req.Host = "127.0.0.1:24680"
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	if rec := doReq(http.MethodPost, "/api/damage/settle", `{"mode":"solo","players":[{"name":"甲","rawDamage":45000},{"name":"乙","rawDamage":30000},{"name":"丙","rawDamage":15000}]}`); rec.Code != http.StatusOK {
+		t.Fatalf("settle failed: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := doReq(http.MethodPost, "/api/damage/reset-tonight", `{}`); rec.Code != http.StatusOK {
+		t.Fatalf("reset-tonight failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	recGet := doReq(http.MethodGet, "/api/damage/archive", "")
+	if recGet.Code != http.StatusOK {
+		t.Fatalf("GET /api/damage/archive failed: %d %s", recGet.Code, recGet.Body.String())
+	}
+	var view damage.ArchiveView
+	if err := json.Unmarshal(recGet.Body.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	if view.Instance == "" || view.Instance != eng.Damage().Instance() {
+		t.Fatalf("expected ArchiveView.Instance=%q, got %q", eng.Damage().Instance(), view.Instance)
+	}
+	if view.Rev != eng.Damage().Rev() {
+		t.Fatalf("expected ArchiveView.Rev=%d, got %d", eng.Damage().Rev(), view.Rev)
+	}
+	if len(view.Nights) != 1 {
+		t.Fatalf("expected 1 archived night, got %d", len(view.Nights))
+	}
+
+	revBeforeDelete := view.Rev
+	nightKey := view.Nights[0].ID
+	if nightKey == "" {
+		nightKey = view.Nights[0].Date
+	}
+	recDel := doReq(http.MethodPost, "/api/damage/archive/delete", `{"date":"`+nightKey+`"}`)
+	if recDel.Code != http.StatusOK {
+		t.Fatalf("POST /api/damage/archive/delete failed: %d %s", recDel.Code, recDel.Body.String())
+	}
+	var afterDel damage.ArchiveView
+	if err := json.Unmarshal(recDel.Body.Bytes(), &afterDel); err != nil {
+		t.Fatal(err)
+	}
+	if afterDel.Instance != eng.Damage().Instance() {
+		t.Fatalf("expected post-delete Instance=%q, got %q", eng.Damage().Instance(), afterDel.Instance)
+	}
+	if afterDel.Rev != eng.Damage().Rev() || afterDel.Rev <= revBeforeDelete {
+		t.Fatalf("expected post-delete Rev=%d (> %d), got %d", eng.Damage().Rev(), revBeforeDelete, afterDel.Rev)
+	}
+	if len(afterDel.Nights) != 0 {
+		t.Fatalf("expected 0 archived nights after delete, got %d", len(afterDel.Nights))
+	}
+}

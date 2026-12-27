@@ -202,8 +202,8 @@ export interface UseLiveRoomSyncOptions {
     role: SyncRole;
     autoScored: boolean;
   }) => void;
-  /** 分享链接打不开，或正看着的房间没了：gone = 已过期或被解散，否则是暂时连不上 */
-  onRoomUnavailable?: (info: { roomCode: string; gone: boolean }) => void;
+  /** 分享链接打不开，或正看着的房间没了：gone = 已过期或被解散，否则是暂时连不上；成功连上新房时传 null 清除旧提示 */
+  onRoomUnavailable?: (info: { roomCode: string; gone: boolean } | null) => void;
 }
 
 /**
@@ -371,6 +371,9 @@ export function useLiveRoomSync({
       const next = updater(sessionRef.current);
       sessionRef.current = next;
       setSession(next);
+      if (next) {
+        onRoomUnavailableRef.current?.(null);
+      }
     },
     []
   );
@@ -914,6 +917,7 @@ export function useLiveRoomSync({
       };
       sessionRef.current = nextSess;
       setSession(nextSess);
+      onRoomUnavailableRef.current?.(null);
       setParticipants(res.snapshot.participants);
       setPendingIngests(res.snapshot.pendingIngests);
       setLiveTelemetry(res.snapshot.liveTelemetry ?? null);
@@ -1035,6 +1039,7 @@ export function useLiveRoomSync({
       };
       sessionRef.current = nextSess;
       setSession(nextSess);
+      onRoomUnavailableRef.current?.(null);
       setParticipants(res.snapshot.participants);
       setPendingIngests(res.snapshot.pendingIngests);
       setLiveTelemetry(res.snapshot.liveTelemetry ?? null);

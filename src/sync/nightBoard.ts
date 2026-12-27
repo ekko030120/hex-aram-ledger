@@ -4,13 +4,18 @@ import { AssistantGroupId, AssistantMode, NightBoard, NightBoardGame } from './t
 /** 服务器给的「今晚结果」。没有对局、或服务器版本较旧没有这个字段时返回 null。 */
 export function readNightBoard(raw: unknown): NightBoard | null {
   const b = raw as Partial<NightBoard> | null | undefined;
-  return b &&
-    Array.isArray(b.games) &&
-    b.games.length > 0 &&
-    Array.isArray(b.people) &&
-    Array.isArray(b.transfers)
+  if (
+    !b ||
+    !Array.isArray(b.games) ||
+    b.games.length === 0 ||
+    !Array.isArray(b.people) ||
+    !Array.isArray(b.transfers)
+  ) {
+    return null;
+  }
+  return Array.isArray(b.hooks)
     ? (b as NightBoard)
-    : null;
+    : ({ ...(b as NightBoard), hooks: [] } as NightBoard);
 }
 
 /** 这一局是否已经算进桌面助手的总分（算过的就不用再请人填一遍）。 */

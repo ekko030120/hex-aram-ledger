@@ -1434,6 +1434,119 @@ func cloneExcludedMemory(src map[string]bool) map[string]bool {
 	return dst
 }
 
+func cloneSettledPlayer(sp SettledPlayer) SettledPlayer {
+	cp := sp
+	if len(sp.BannedAugments) > 0 {
+		cp.BannedAugments = append([]cloud.BannedAugmentHit(nil), sp.BannedAugments...)
+	} else {
+		cp.BannedAugments = nil
+	}
+	return cp
+}
+
+func cloneRoundResult(r RoundResult) RoundResult {
+	cp := r
+	if len(r.WinnerLabels) > 0 {
+		cp.WinnerLabels = append([]string(nil), r.WinnerLabels...)
+	} else if r.WinnerLabels != nil {
+		cp.WinnerLabels = []string{}
+	}
+	if len(r.Groups) > 0 {
+		groups := make([]SettledGroup, len(r.Groups))
+		for i, g := range r.Groups {
+			gc := g
+			if len(g.Players) > 0 {
+				pls := make([]SettledPlayer, len(g.Players))
+				for j, sp := range g.Players {
+					pls[j] = cloneSettledPlayer(sp)
+				}
+				gc.Players = pls
+			} else if g.Players != nil {
+				gc.Players = []SettledPlayer{}
+			}
+			groups[i] = gc
+		}
+		cp.Groups = groups
+	} else if r.Groups != nil {
+		cp.Groups = []SettledGroup{}
+	}
+	if len(r.SoloRanking) > 0 {
+		sr := make([]SettledSoloPlayer, len(r.SoloRanking))
+		for i, item := range r.SoloRanking {
+			ic := item
+			ic.Player = cloneSettledPlayer(item.Player)
+			sr[i] = ic
+		}
+		cp.SoloRanking = sr
+	} else if r.SoloRanking != nil {
+		cp.SoloRanking = []SettledSoloPlayer{}
+	}
+	if len(r.OutsidePlayers) > 0 {
+		op := make([]SettledPlayer, len(r.OutsidePlayers))
+		for i, sp := range r.OutsidePlayers {
+			op[i] = cloneSettledPlayer(sp)
+		}
+		cp.OutsidePlayers = op
+	} else if r.OutsidePlayers != nil {
+		cp.OutsidePlayers = []SettledPlayer{}
+	}
+	if len(r.HookResults) > 0 {
+		cp.HookResults = append([]SettledHook(nil), r.HookResults...)
+	} else if r.HookResults != nil {
+		cp.HookResults = []SettledHook{}
+	}
+	if len(r.ExcludedNames) > 0 {
+		cp.ExcludedNames = append([]string(nil), r.ExcludedNames...)
+	} else if r.ExcludedNames != nil {
+		cp.ExcludedNames = []string{}
+	}
+	if len(r.ExcludedPlayers) > 0 {
+		ep := make([]SettledPlayer, len(r.ExcludedPlayers))
+		for i, sp := range r.ExcludedPlayers {
+			ep[i] = cloneSettledPlayer(sp)
+		}
+		cp.ExcludedPlayers = ep
+	} else if r.ExcludedPlayers != nil {
+		cp.ExcludedPlayers = []SettledPlayer{}
+	}
+	if len(r.BannedAugments) > 0 {
+		cp.BannedAugments = append([]cloud.BannedAugmentHit(nil), r.BannedAugments...)
+	} else if r.BannedAugments != nil {
+		cp.BannedAugments = []cloud.BannedAugmentHit{}
+	}
+	if r.RawInputs != nil {
+		rawInputs := make(map[string]ManualSettlePlayer, len(r.RawInputs))
+		for k, v := range r.RawInputs {
+			rawInputs[k] = v
+		}
+		cp.RawInputs = rawInputs
+	}
+	if len(r.Ledger) > 0 {
+		cp.Ledger = append([]LedgerLine(nil), r.Ledger...)
+	} else if r.Ledger != nil {
+		cp.Ledger = []LedgerLine{}
+	}
+	if r.LayoutsBeforeExclude != nil {
+		layouts := make(map[string][]Group, len(r.LayoutsBeforeExclude))
+		for k, v := range r.LayoutsBeforeExclude {
+			layouts[k] = cloneGroupsSlice(v)
+		}
+		cp.LayoutsBeforeExclude = layouts
+	}
+	return cp
+}
+
+func cloneRoundResults(src []RoundResult) []RoundResult {
+	if src == nil {
+		return nil
+	}
+	out := make([]RoundResult, len(src))
+	for i, r := range src {
+		out[i] = cloneRoundResult(r)
+	}
+	return out
+}
+
 // stashRealSessionLocked snapshots the real tonight's session before entering demo mode
 // so leaving demo mode NEVER wipes tonight's persisted history or approved factors.
 func (e *Engine) stashRealSessionLocked() {
@@ -1456,7 +1569,7 @@ func (e *Engine) stashRealSessionLocked() {
 		players:                 append([]Player(nil), e.players...),
 		groups:                  cloneGroupsSlice(e.groups),
 		hooks:                   append([]SideHook(nil), e.hooks...),
-		history:                 append([]RoundResult(nil), e.history...),
+		history:                 cloneRoundResults(e.history),
 		nightEmptied:            e.nightEmptied,
 		activeRoundID:           e.activeRoundID,
 		factorMemory:            cloneFactorMemory(e.factorMemory),
@@ -1502,7 +1615,7 @@ func (e *Engine) exitDemoLocked() {
 		e.players = append([]Player(nil), st.players...)
 		e.groups = cloneGroupsSlice(st.groups)
 		e.hooks = append([]SideHook(nil), st.hooks...)
-		e.history = append([]RoundResult(nil), st.history...)
+		e.history = cloneRoundResults(st.history)
 		e.nightEmptied = st.nightEmptied
 		e.activeRoundID = st.activeRoundID
 		e.factorMemory = cloneFactorMemory(st.factorMemory)
@@ -3285,7 +3398,7 @@ func (e *Engine) ApplyMatchIngestWithOptions(ing cloud.MatchIngestPayload, opts 
 			if e.history[i].GameID == ing.GameID {
 				e.activeRoundID = e.history[i].ID
 				e.bumpLocked()
-				cp := e.history[i]
+				cp := cloneRoundResult(e.history[i])
 				return &cp, nil
 			}
 		}
@@ -3313,7 +3426,8 @@ func (e *Engine) ApplyMatchIngestWithOptions(ing cloud.MatchIngestPayload, opts 
 			e.overnightDismissedDate = e.todayDateStr()
 		}
 		e.persistLocked()
-		return &rr, nil
+		cp := cloneRoundResult(rr)
+		return &cp, nil
 	}
 
 	// Remember live factors/aliases so self-contained rounds recall them accurately.
@@ -3491,13 +3605,15 @@ func (e *Engine) ApplyMatchIngestWithOptions(ing cloud.MatchIngestPayload, opts 
 	}
 	wasEmpty := len(e.history) == 0
 	e.history = append(e.history, rr)
+	e.nightEmptied = false
 	e.activeRoundID = rr.ID
 	e.syncSessionTimestampsLocked()
 	if opts.Historical && wasEmpty && rr.SessionDate < e.todayDateStr() {
 		e.overnightDismissedDate = e.todayDateStr()
 	}
 	e.persistLocked()
-	return &rr, nil
+	cp := cloneRoundResult(rr)
+	return &cp, nil
 }
 
 func (e *Engine) settleDecoupledIngestLocked(ing cloud.MatchIngestPayload, queueName string, opts IngestOptions) (*RoundResult, error) {
@@ -3768,6 +3884,7 @@ func (e *Engine) settleDecoupledIngestLocked(ing cloud.MatchIngestPayload, queue
 	}
 	wasEmpty := len(e.history) == 0
 	e.history = append(e.history, rr)
+	e.nightEmptied = false
 	e.activeRoundID = rr.ID
 	e.syncSessionTimestampsLocked()
 	if opts.Historical && wasEmpty && rr.SessionDate < e.todayDateStr() {
@@ -3775,7 +3892,8 @@ func (e *Engine) settleDecoupledIngestLocked(ing cloud.MatchIngestPayload, queue
 		e.overnightDismissedDate = e.todayDateStr()
 	}
 	e.persistLocked()
-	return &rr, nil
+	cp := cloneRoundResult(rr)
+	return &cp, nil
 }
 
 func firstPositiveIntLocal(vals ...int) int {
@@ -4297,7 +4415,8 @@ func (e *Engine) SettleManual(in ManualSettleInput) (*RoundResult, error) {
 	if in.IsRemake {
 		rr := e.recordRemakeLocked("", queueName, 195, "本局已标记为重开作废，不计入今晚胜场与场次，已通过的个人系数原样保留")
 		e.persistLocked()
-		return &rr, nil
+		cp := cloneRoundResult(rr)
+		return &cp, nil
 	}
 
 	rr := e.buildSettledRoundLocked("", queueName, dur, inputs, nil, nil, nil)
@@ -4306,11 +4425,13 @@ func (e *Engine) SettleManual(in ManualSettleInput) (*RoundResult, error) {
 	}
 	e.completeSingleRoundHooksLocked(rr.HookResults)
 	e.history = append(e.history, rr)
+	e.nightEmptied = false
 	e.activeRoundID = rr.ID
 	e.sessionDate = e.todayDateStr()
 	e.lastRoundAt = rr.CreatedAt
 	e.persistLocked()
-	return &rr, nil
+	cp := cloneRoundResult(rr)
+	return &cp, nil
 }
 
 // RecomputeRound recalculates an already-settled round under a chosen mode (2+2+1 / 2+2 / solo / custom10)
@@ -4356,7 +4477,7 @@ func (e *Engine) RecomputeRound(roundID string, mode Mode, syncLiveMode bool, sy
 		orig.Mode = mode
 		e.history[rIdx] = orig
 		e.persistLocked()
-		cp := orig
+		cp := cloneRoundResult(orig)
 		return &cp, nil
 	}
 
@@ -4595,7 +4716,7 @@ func (e *Engine) RecomputeRound(roundID string, mode Mode, syncLiveMode bool, sy
 	}
 
 	e.persistLocked()
-	cp := rebuilt
+	cp := cloneRoundResult(rebuilt)
 	return &cp, nil
 }
 
@@ -4608,7 +4729,7 @@ func (e *Engine) RoundByGameID(gameID string) *RoundResult {
 	defer e.mu.RUnlock()
 	for i := len(e.history) - 1; i >= 0; i-- {
 		if e.history[i].GameID == gameID {
-			cp := e.history[i]
+			cp := cloneRoundResult(e.history[i])
 			return &cp
 		}
 	}
@@ -4936,7 +5057,7 @@ func (e *Engine) ExcludePlayerFromRound(roundID, playerID string) (*RoundResult,
 	e.groupsSwapped = savedSwapped
 
 	e.persistLocked()
-	cp := rebuilt
+	cp := cloneRoundResult(rebuilt)
 	return &cp, nil
 }
 
@@ -5037,6 +5158,7 @@ func (e *Engine) recordRemakeLocked(gameID, queueName string, durSec int, reason
 		ReportText:   fmt.Sprintf("【海克斯大乱斗 · 第 %d 局】重开作废（不计胜场，个人系数保留）", roundNum),
 	}
 	e.history = append(e.history, rr)
+	e.nightEmptied = false
 	e.activeRoundID = rr.ID
 	e.sessionDate = rr.SessionDate
 	e.lastRoundAt = rr.CreatedAt
@@ -5883,18 +6005,20 @@ func (e *Engine) Snapshot() StateSnapshot {
 	hooks := make([]SideHook, len(e.hooks))
 	copy(hooks, e.hooks)
 	history := make([]RoundResult, len(e.history))
-	copy(history, e.history)
+	for i, r := range e.history {
+		history[i] = cloneRoundResult(r)
+	}
 
 	var activeRound *RoundResult
 	for i := range history {
 		if history[i].ID == e.activeRoundID {
-			cp := history[i]
+			cp := cloneRoundResult(history[i])
 			activeRound = &cp
 			break
 		}
 	}
 	if activeRound == nil && len(history) > 0 {
-		cp := history[len(history)-1]
+		cp := cloneRoundResult(history[len(history)-1])
 		activeRound = &cp
 	}
 

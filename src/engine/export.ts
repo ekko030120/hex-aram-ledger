@@ -607,7 +607,7 @@ export function parseAndValidateImportJson(
         if (rd.voidScope !== 'all') {
           let roundSum = 0;
           for (const bd of rd.result.playerBreakdowns) {
-            if (!Number.isFinite(bd.totalCents)) {
+            if (!bd || typeof bd !== 'object' || !Number.isFinite(bd.totalCents)) {
               return {
                 ok: false,
                 error: `房间 "${room.name}" 第 ${rd.roundNumber} 局存在非法分值，拒绝导入。`,

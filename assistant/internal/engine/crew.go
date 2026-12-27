@@ -103,6 +103,7 @@ type crewState struct {
 	recentGameOrder []string
 	coplayWarmedAt  time.Time
 	warming         bool
+	closed          bool
 	warmDoneCh      chan struct{}
 	warmCancel      context.CancelFunc
 	pendingWarmIDs  []string
@@ -486,6 +487,10 @@ func (e *Engine) warmCoplayCacheWithOptions(ctx context.Context, client *lcu.Cli
 	}
 
 	e.crew.mu.Lock()
+	if e.crew.closed {
+		e.crew.mu.Unlock()
+		return
+	}
 	e.crew.initLocked()
 	gen := e.crew.generation
 	if updateWindowOrder && len(trimmedIDs) > 0 {
@@ -566,25 +571,30 @@ func (e *Engine) warmCoplayCacheWithOptions(ctx context.Context, client *lcu.Cli
 			var errMu sync.Mutex
 			consecRateErr := 0
 			abortedByRate := false
+		fetchLoop:
 			for _, gid := range batch {
 				if bgCtx.Err() != nil {
-					break
+					break fetchLoop
 				}
 				errMu.Lock()
 				stop := abortedByRate
 				errMu.Unlock()
 				if stop {
-					break
+					break fetchLoop
 				}
 				if stepDelay > 0 {
 					select {
 					case <-bgCtx.Done():
-						break
+						break fetchLoop
 					case <-time.After(stepDelay):
 					}
 				}
+				select {
+				case sem <- struct{}{}:
+				case <-bgCtx.Done():
+					break fetchLoop
+				}
 				wg.Add(1)
-				sem <- struct{}{}
 				go func(targetGID string) {
 					defer wg.Done()
 					defer func() { <-sem }()
@@ -2176,7 +2186,7 @@ func (e *Engine) ResolvePendingCrewConfirm(ctx context.Context, gameID string, a
 
 	annotated := pending.payload
 	annotated.Players = append([]cloud.MatchIngestPlayer(nil), pending.payload.Players...)
-	annotateIngestWithRoundAndRoster(&annotated, rr, e.damage.Snapshot().Players)
+	annotateIngestWithRoundAndSnapshot(&annotated, rr, e.damage.Snapshot())
 	e.mu.Lock()
 	stored := annotated
 	e.lastIngest = &stored
@@ -2248,7 +2258,7 @@ func (e *Engine) AcceptLastSoloSkip(ctx context.Context, gameID string) (*damage
 
 	annotated := payload
 	annotated.Players = append([]cloud.MatchIngestPlayer(nil), payload.Players...)
-	annotateIngestWithRoundAndRoster(&annotated, rr, e.damage.Snapshot().Players)
+	annotateIngestWithRoundAndSnapshot(&annotated, rr, e.damage.Snapshot())
 	e.mu.Lock()
 	srv := e.cfg.ServerURL
 	code := e.cfg.RoomCode

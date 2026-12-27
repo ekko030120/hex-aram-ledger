@@ -89,11 +89,14 @@ func NormalizeSolo3PayoutMode(m SoloPayoutMode) SoloPayoutMode {
 }
 
 // EffectiveSoloMode returns the solo payout rule applied for a ModeSolo round of playerCount people.
+// For 3-player rounds, SoloPayoutKeepMid canonicalizes to SoloPayoutHeadTail (1收2跑3出) so
+// setup sync, one-click cloud room creation, ingest stamping, and local settlement always match.
 func (r LedgerRule) EffectiveSoloMode(playerCount int) SoloPayoutMode {
 	if playerCount == 3 {
 		if m3 := NormalizeSolo3PayoutMode(r.Solo3Mode); m3 != "" {
 			return m3
 		}
+		return canonical3pSoloMode(r.SoloMode)
 	}
 	return NormalizeSoloPayoutMode(r.SoloMode)
 }

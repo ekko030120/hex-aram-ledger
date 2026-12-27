@@ -10,8 +10,9 @@ const toneOf = (value: number) => (value > 0 ? '#34d399' : value < 0 ? '#fb7185'
 
 /** 桌面助手算好的今晚结果画成一张竖图，发到群里手机上也看得清。 */
 export function renderNightBoardCard(canvas: HTMLCanvasElement, board: NightBoard): void {
+  const hooks = Array.isArray(board.hooks) ? board.hooks : [];
   const transferRows = Math.max(1, board.transfers.length);
-  const hookRows = board.hooks.length;
+  const hookRows = hooks.length;
   const height =
     PAD +
     96 +
@@ -101,7 +102,7 @@ export function renderNightBoardCard(canvas: HTMLCanvasElement, board: NightBoar
   if (hookRows > 0) {
     y += 20;
     panel(y, 56 + hookRows * 40, '把挂 / 单挑大比分');
-    board.hooks.forEach((h, idx) => {
+    hooks.forEach((h, idx) => {
       const line = y + 74 + idx * 40;
       const score = `${h.winsA} : ${h.winsB}${h.draws > 0 ? `（平 ${h.draws}）` : ''}`;
       text(`${h.a}  vs  ${h.b}`, PAD + 20, line, 430, '500 18px', '#e4e4e7');

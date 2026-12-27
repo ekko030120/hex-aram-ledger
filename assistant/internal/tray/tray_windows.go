@@ -4,9 +4,11 @@ package tray
 
 import (
 	"runtime"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf16"
 	"unsafe"
 )
 
@@ -253,14 +255,20 @@ func copyUTF16Bounded(dst []uint16, s string) {
 	for i := range dst {
 		dst[i] = 0
 	}
-	u16 := syscall.StringToUTF16(s)
+	// Strip embedded NUL runes so Win32 UTF-16 buffers never panic or truncate unexpectedly.
+	clean := strings.ReplaceAll(s, "\x00", "")
+	u16 := utf16.Encode([]rune(clean))
 	maxChars := len(dst) - 1
-	if len(u16) > maxChars {
-		copy(dst[:maxChars], u16[:maxChars])
-		dst[maxChars] = 0
-		return
+	n := len(u16)
+	if n > maxChars {
+		n = maxChars
+		// Avoid splitting a UTF-16 surrogate pair (high surrogate 0xD800..0xDBFF at the cut edge).
+		if n > 0 && u16[n-1] >= 0xD800 && u16[n-1] <= 0xDBFF {
+			n--
+		}
 	}
-	copy(dst, u16)
+	copy(dst[:n], u16[:n])
+	dst[n] = 0
 }
 
 // ShowBalloon displays a native Windows taskbar notification toast above the tray icon.

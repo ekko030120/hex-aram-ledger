@@ -704,8 +704,26 @@ export function calculateRoundSettlement(
             break;
           }
 
+          const sameRankTie = (
+            a: (typeof ranked)[number],
+            b: (typeof ranked)[number]
+          ) =>
+            a.forcedBottom === b.forcedBottom &&
+            compareMetricScore(a.score, b.score, rules.metric.rankDirection) === 0;
+          const hasKeep3OuterBoundaryTie =
+            sameRankTie(ranked[1], ranked[2]) ||
+            sameRankTie(ranked[n - 3], ranked[n - 2]);
+
           switch (rules.main.grab2Variant) {
             case 'keep3_paired': {
+              if (isAllForcedBottom) {
+                mainAppliedReasons.push('全员违约垫底主局作废');
+                break;
+              }
+              if (hasKeep3OuterBoundaryTie) {
+                mainAppliedReasons.push('关键名次并列主局作废');
+                break;
+              }
               // Last -> 1st, 2nd-last -> 2nd; middle (3rd in 5p) breaks even
               transfers.push({
                 fromPlayerId: ranked[n - 1].playerId,
@@ -724,6 +742,14 @@ export function calculateRoundSettlement(
               break;
             }
             case 'keep3_pool_equal': {
+              if (isAllForcedBottom) {
+                mainAppliedReasons.push('全员违约垫底主局作废');
+                break;
+              }
+              if (hasKeep3OuterBoundaryTie) {
+                mainAppliedReasons.push('关键名次并列主局作废');
+                break;
+              }
               const total = effectiveStake * 2;
               const winShares = splitEvenCents(total, 2);
               transfers.push(
@@ -743,6 +769,14 @@ export function calculateRoundSettlement(
               break;
             }
             case 'keep3_pool_lucky': {
+              if (isAllForcedBottom) {
+                mainAppliedReasons.push('全员违约垫底主局作废');
+                break;
+              }
+              if (hasKeep3OuterBoundaryTie) {
+                mainAppliedReasons.push('关键名次并列主局作废');
+                break;
+              }
               const total = effectiveStake * 2;
               const winShares = splitLuckyRedPacketCents(total, 2, rng);
               luckySplits.push({
@@ -771,6 +805,18 @@ export function calculateRoundSettlement(
               break;
             }
             case 'keep3_double_last': {
+              if (isAllForcedBottom) {
+                mainAppliedReasons.push('全员违约垫底主局作废');
+                break;
+              }
+              if (
+                hasKeep3OuterBoundaryTie ||
+                sameRankTie(ranked[0], ranked[1]) ||
+                sameRankTie(ranked[n - 2], ranked[n - 1])
+              ) {
+                mainAppliedReasons.push('关键名次并列主局作废');
+                break;
+              }
               // Last pays 2x, 2nd-last pays 1x; 1st gets 2x, 2nd gets 1x
               transfers.push({
                 fromPlayerId: ranked[n - 1].playerId,

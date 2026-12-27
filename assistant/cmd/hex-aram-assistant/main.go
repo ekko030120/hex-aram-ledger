@@ -1285,7 +1285,7 @@ func buildHandlerWithOptions(
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
-		aCtx, aCancel := context.WithTimeout(ctx, 4*time.Second)
+		aCtx, aCancel := context.WithTimeout(r.Context(), 4*time.Second)
 		defer aCancel()
 		data, ct, err := eng.FetchLCUBackdrop(aCtx)
 		if err != nil || len(data) == 0 {
@@ -1307,7 +1307,7 @@ func buildHandlerWithOptions(
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		aCtx, aCancel := context.WithTimeout(ctx, 4*time.Second)
+		aCtx, aCancel := context.WithTimeout(r.Context(), 4*time.Second)
 		defer aCancel()
 		data, ct, err := eng.FetchLCUProfileIcon(aCtx, id)
 		if err != nil || len(data) == 0 {
@@ -1329,7 +1329,7 @@ func buildHandlerWithOptions(
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		aCtx, aCancel := context.WithTimeout(ctx, 4*time.Second)
+		aCtx, aCancel := context.WithTimeout(r.Context(), 4*time.Second)
 		defer aCancel()
 		data, ct, err := eng.FetchLCUChampionIcon(aCtx, id)
 		if err != nil || len(data) == 0 {
@@ -1991,6 +1991,7 @@ func main() {
 	var relaunching atomic.Bool
 	var uiConnected atomic.Bool
 	srv := &http.Server{
+		BaseContext:       func(net.Listener) context.Context { return ctx },
 		ReadHeaderTimeout: 10 * time.Second,
 		Handler: buildHandlerWithOptions(
 			ctx,
